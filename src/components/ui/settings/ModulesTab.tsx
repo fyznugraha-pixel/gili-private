@@ -7,6 +7,7 @@ import {
   loadPomodoroSettings,
   savePomodoroSettings,
 } from "../../../services/pomodoroService";
+import { ChatClickSettingsCard } from "./ChatClickSettingsCard";
 
 export interface ModulesTabProps {
   optVolume: boolean;
@@ -46,7 +47,8 @@ export const ModulesTab: React.FC<ModulesTabProps> = ({
   };
 
   return (
-    <div className="w-full rounded-[22px] bg-[#111114] border border-white/[0.06] p-2 flex flex-col justify-between shadow-[0_8px_30px_rgba(0,0,0,0.5)]">
+    <div className="flex flex-col gap-3 w-full">
+      <div className="w-full rounded-[22px] bg-[#111114] border border-white/[0.06] p-2 flex flex-col justify-between shadow-[0_8px_30px_rgba(0,0,0,0.5)]">
       {/* 1. Monitor volume */}
       <SettingRow
         icon={<Volume2 size={18} />}
@@ -143,6 +145,9 @@ export const ModulesTab: React.FC<ModulesTabProps> = ({
           />
         }
       />
+      </div>
+
+      <ChatClickSettingsCard />
     </div>
   );
 };

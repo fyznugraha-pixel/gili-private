@@ -3,7 +3,9 @@ use winreg::RegKey;
 
 const APP_SETTINGS_PATH: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings";
 const BACKUP_PATH: &str = "Software\\Gili\\ToastBannerBackup";
+const GILI_ROOT_PATH: &str = "Software\\Gili";
 const ACTIVE_MARKER: &str = "__active";
+const MIGRATED_DEFAULT_OFF_V2: &str = "BannerDefaultOffMigratedV2";
 const ABSENT: &str = "absent";
 
 // Hides the Windows popup banner per app but keeps toasts flowing into the Action Center,
@@ -59,6 +61,49 @@ fn restore_banners(hkcu: &RegKey) {
         }
     }
     let _ = hkcu.delete_subkey_all(BACKUP_PATH);
+}
+
+/// Ensures "Sembunyikan Banner Windows" defaults to OFF (disabled) on startup,
+/// restores any active backup from a previous session, and performs a one-time
+/// cleanup of global `ShowBanner=0` values left over from older Gili versions.
+pub fn init_banners_default_off() {
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+
+    // 1. Always restore any leftover session backup so default on startup is OFF
+    if hkcu.open_subkey_with_flags(BACKUP_PATH, KEY_READ).is_ok() {
+        restore_banners(&hkcu);
+    }
+
+    // 2. One-time migration: clean up global ShowBanner=0 values written by older Gili builds
+    let already_migrated = hkcu
+        .open_subkey_with_flags(GILI_ROOT_PATH, KEY_READ)
+        .and_then(|k| k.get_value::<String, _>(MIGRATED_DEFAULT_OFF_V2))
+        .map(|v| v == "1")
+        .unwrap_or(false);
+
+    if !already_migrated {
+        if let Ok(apps) = hkcu.open_subkey_with_flags(APP_SETTINGS_PATH, KEY_READ) {
+            for app_id in apps.enum_keys().flatten() {
+                if let Ok(app_key) = hkcu.open_subkey_with_flags(
+                    format!("{}\\{}", APP_SETTINGS_PATH, app_id),
+                    KEY_READ | KEY_SET_VALUE,
+                ) {
+                    if let Ok(0u32) = app_key.get_value::<u32, _>("ShowBanner") {
+                        let _ = app_key.delete_value("ShowBanner");
+                    }
+                }
+            }
+        }
+        if let Ok((gili_key, _)) = hkcu.create_subkey(GILI_ROOT_PATH) {
+            let _ = gili_key.set_value(MIGRATED_DEFAULT_OFF_V2, &"1");
+        }
+    }
+}
+
+/// Restores original ShowBanner registry values when Gili exits normally or is uninstalled.
+pub fn restore_banners_on_exit() {
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    restore_banners(&hkcu);
 }
 
 #[tauri::command]

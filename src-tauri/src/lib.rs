@@ -8,6 +8,7 @@ mod migration;
 mod windows_dnd;
 mod toast_banners;
 pub mod shelf_server;
+pub mod chat_click;
 
 #[derive(serde::Serialize, Clone)]
 struct AudioSessionInfo {
@@ -2994,9 +2995,20 @@ pub fn run() {
             shelf_server::start_shelf_send,
             shelf_server::start_shelf_receive,
             shelf_server::stop_shelf_transfer,
-            shelf_server::get_shelf_transfer_status
+            shelf_server::get_shelf_transfer_status,
+            chat_click::handle_chat_notification_click,
+            chat_click::save_chat_contact_and_open,
+            chat_click::open_whatsapp_chat,
+            chat_click::get_chat_click_settings,
+            chat_click::save_chat_click_settings,
+            chat_click::upsert_chat_contact,
+            chat_click::delete_chat_contact,
+            chat_click::dump_toast_tree,
+            chat_click::get_chat_click_debug_timings,
+            chat_click::clear_chat_click_debug_timings
         ])
         .setup(|app| {
+            toast_banners::init_banners_default_off();
             use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
             use tauri::tray::TrayIconBuilder;
             use tauri::Emitter;
@@ -3039,6 +3051,7 @@ pub fn run() {
                             show_or_create_settings_window(app, None);
                         }
                         "quit" => {
+                            toast_banners::restore_banners_on_exit();
                             app.exit(0);
                         }
                         _ => {}
@@ -3565,6 +3578,7 @@ pub fn run() {
                                                         body: String,
                                                         aumid: String,
                                                     }
+                                                    chat_click::on_notification_received(&app_name, &aumid, &title, &body);
                                                     let _ = app_handle.emit("real-notif", RealNotifPayload { app_name, title, body, aumid });
                                                 }
                                             }
@@ -4293,8 +4307,16 @@ pub fn run() {
 
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|_app, event| {
+            if matches!(
+                event,
+                tauri::RunEvent::Exit | tauri::RunEvent::ExitRequested { .. }
+            ) {
+                toast_banners::restore_banners_on_exit();
+            }
+        });
 }
 
 #[cfg(test)]

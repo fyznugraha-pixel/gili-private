@@ -20,6 +20,7 @@ import "./App.css";
 
 import { MediaPayload, NotifPayload } from "./types";
 import { NotifIcon } from "./components/ui/NotifIcon";
+import { handleChatNotificationClick } from "./services/chatClickService";
 import { MediaThumbnail, useResolvedThumbnail } from "./components/ui/MediaThumbnail";
 import { prefetchArtwork, getResolvedArtworkUrl } from "./services/artworkService";
 import { AudioVisualizer } from "./components/ui/AudioVisualizer";
@@ -3838,8 +3839,20 @@ export default function App() {
     }
 
     try {
+      const chatRes = await handleChatNotificationClick({
+        appName: active.appName || active.title,
+        aumid: active.aumid,
+        title: active.title,
+        body: active.body,
+      });
+      if (chatRes.status === "opened") return;
+    } catch (err) {
+      console.error("Failed to handle chat notification click:", err);
+    }
+
+    try {
       const activated = await invoke<boolean>("activate_notification_app", {
-        appName: active.title,
+        appName: active.appName || active.title,
         aumid: active.aumid || null,
       });
       if (activated) return;
@@ -4461,6 +4474,7 @@ export default function App() {
     media_expanded: { width: lyricsExpandedWidth, height: unifiedTabHeight, x: 0, y: currentY, opacity: 1, borderRadius: radius("32px") },
     media_expanded_lyrics: { width: lyricsExpandedWidth, height: unifiedTabHeight, x: 0, y: currentY, opacity: 1, borderRadius: radius("32px") },
     notif_greeting: { width: dynamicWidth, height: 52, x: 0, y: currentY, opacity: 1, borderRadius: radius("18px", "26px") },
+    chat_handle_prompt: { width: 356, height: 78, x: 0, y: currentY, opacity: 1, borderRadius: radius("20px", "24px") },
     notif: { width: dynamicWidth, height: Math.round((isMultilineBody ? 82 : 68) * (idleHeight / 32)), x: 0, y: currentY, opacity: 1, borderRadius: radius(isMultilineBody ? "22px" : "18px", "28px") },
     notif_small: { width: dynamicWidth, height: Math.round(48 * (idleHeight / 32)), x: 0, y: currentY, opacity: 1, borderRadius: radius("16px", "24px") },
     notif_volume: { width: dynamicWidth, height: Math.round(48 * (idleHeight / 32)), x: 0, y: currentY, opacity: 1, borderRadius: radius("16px", "24px") },
@@ -4986,6 +5000,7 @@ export default function App() {
             isVolumeMixer ||
             variant === "quick_todo" ||
             variant === "quick_note" ||
+            variant === "chat_handle_prompt" ||
             variant === "drag_over" ||
             variant === "pomo_complete_alert" ||
             (notif && !isSmallNotif && !isMediumNotif)
