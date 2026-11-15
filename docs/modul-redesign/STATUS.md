@@ -25,17 +25,19 @@
 | 2026-11-15 | `A5` Pencabutan gerbang kata persis Protokol P1 (`MEMEK HAPUS PROTOKOL`) | Cabut syarat henti kata persis `LANJUT Fx` agar instruksi pemilik tidak tertahan format ketat, sambil tetap menjaga branch `modul-redesign`, larangan push/tag, larangan hapus fitur, standar anti-slop, dan keakuratan | Aktif |
 | 2026-11-15 | `A6` Mode kerja Antislop | Mode `1` (**DURING**, pemeriksaan terpadu selama perancangan dan pembangunan UI/UX) | Aktif |
 | 2026-11-15 | `A7` Persetujuan `F2` menuju `F3` | Menyetujui bahasa desain `F2` (`92b1edf`) dan mengizinkan pengerjaan `F3` Modul Perintis (`lanjut`) | Selesai diterapkan |
+| 2026-11-15 | `A8` Perbaikan tombol `+ Add module` & sinkronisasi katalog Add Module F3 | Hapus ikon `+` ganda di `NavbarModulesOrderCard.tsx` (`3c9d57b`), sinkronkan HTML pratinjau 4 modul F3 di `modules.catalog.json` + `moduleI18n.ts`, dan kunci aturan `F4` agar setiap batch ikut menyinkronkan katalog Add Module | Selesai diterapkan |
 
 ## Perintah Build dan Uji Terverifikasi
 
 - TypeScript check (`F3` final): `npx tsc --noEmit` (Lulus, exit code `0`, 2026-11-15)
-- Frontend build (`F3` final): `npm run build` (`tsc && vite build`, lulus `951 modules transformed`, `2.88s`, `dist/` total `9,301,849` byte / `9,083.84 KiB`, CSS `260.68 kB` / gzip `36.53 kB`, 2026-11-15)
+- Frontend build (`F3` final): `npm run build` (`tsc && vite build`, lulus `951 modules transformed`, `3.55s`, 2026-11-15)
 - Rust library unit tests: `cargo test --manifest-path src-tauri/Cargo.toml --lib` (Lulus, `38 passed, 0 failed`, `0.07s`, 2026-11-15)
 - Rust debug build (baseline `a3b68c5`): `cargo build --manifest-path src-tauri/Cargo.toml` (Lulus, `1m 22s`, 2026-11-15)
 - Tangkapan layar SEBELUM Playwright (`F0`): `capture_f0_baseline.py` (`168` PNG pada `docs/modul-redesign/sebelum/`, `40` modul, `0` error boundary, `0` page error, `[BELUM DIVERIFIKASI DI DESKTOP ASLI]`, 2026-11-15)
 - Audit statis `F1`: pengecekan CSS/JSX/IPC seluruh `40` modul (`docs/modul-redesign/F1-audit.md`, baca saja, 2026-11-15)
 - Verifikasi spesimen `F2` Playwright: `verify_f2_specimen.py` (`docs/modul-redesign/spesimen/index.html`, `CONSOLE_ERRORS: 0`, `PAGE_ERRORS: 0`, `FAILED_REQUESTS: 0`, nol overflow `1366px`/`150%`/`375px`, `[BELUM DIVERIFIKASI DI DESKTOP ASLI]`, 2026-11-15)
 - Tangkapan layar SESUDAH & Gerbang Kualitas `F3` Playwright: `capture_f3_after.py` (`docs/modul-redesign/sesudah/f3/`, `console_errors: []`, `page_errors: []`, `9` sheet matriks DPI `100/150/200%` & skala `100/150%` + kartu `solid_normal`/`liquid_normal`/`hover`/`empty_error`/`popover`, `Q1`-`Q10` lulus di sandbox, `[BELUM DIVERIFIKASI DI DESKTOP ASLI]`, 2026-11-15)
+- Verifikasi Add Module F3 (EN & ID) Playwright: `capture_add_module_preview.py` (`console_errors: []`, `page_errors: []`, `+ Add module` / `+ Tambah modul`, `System monitor`/`Pantau sistem`, `Network`/`Jaringan`, `Focus mode`/`Mode fokus`, `Now playing`/`Sedang diputar` tersinkronisasi di [add_module_preview_en.png](file:///d:/kerjaan/projek-ndiri/island/docs/modul-redesign/sesudah/f3/add_module_preview_en.png) & [add_module_preview_id.png](file:///d:/kerjaan/projek-ndiri/island/docs/modul-redesign/sesudah/f3/add_module_preview_id.png), `[BELUM DIVERIFIKASI DI DESKTOP ASLI]`, 2026-11-15)
 
 ## Status Modul (Hasil Pemetaan F1 + Progres F3)
 

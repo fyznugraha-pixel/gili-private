@@ -53,16 +53,19 @@ Seluruh verifikasi otomatis dijalankan di Windows Chrome headless lewat `capture
 | `Q9` Stabilitas Konsol & Runtime | Error konsol dan halaman | `console_errors: []`, `page_errors: []` setelah perbaikan mock `plugin:store|get` | **LULUS** |
 | `Q10` Ukuran Bundel & Build | Dibandingkan garis dasar F0 | `dist/` total `9,301,849` byte (`9,083.84 KiB` vs F0 `9,074.18 KiB`, selisih `+9.66 KiB`); CSS `260.68 kB` (gzip `36.53 kB` vs F0 `35.29 kB`); TS `0` error; Vite `951 modules` (`2.88s`); Rust unit test `38 passed, 0 failed` | **LULUS** |
 
-## 5. Penemuan Selama Verifikasi Visual & Perbaikan Sebelum Commit
+## 5. Penemuan Selama Verifikasi Visual & Perbaikan
 
 1. **Bug double-toggle pada `useNavbarMediaState.ts`**: Panggilan `setMedia` setelah `await invoke("smtc_action")` berpotensi membalik state dua kali apabila event `"media-update"` datang sebelum promise selesai. Diperbaiki dengan pembaruan optimistik sebelum `invoke` lalu rollback hanya jika `invoke` gagal.
 2. **Pemotongan judul popover `jaringan` & `mode_fokus`**: Tangkapan layar awal memperlihatkan judul `"Jaringan (Gili-St..."` dan `"Mode Fokus (Ja..."` terpotong oleh kontrol `Ikon | Panjang`. Diringkas menjadi judul bersih `"Jaringan"` (dengan baris status SSID di badan popover) dan `"Mode Fokus"`, lalu diverifikasi ulang bebas potongan pada tangkapan layar sesudah.
+3. **Ikon `+ +` ganda di Pengaturan Taskbar (`3c9d57b`)**: Tombol tambah modul pada [NavbarModulesOrderCard.tsx](file:///d:/kerjaan/projek-ndiri/island/src/components/settingsWindow/navbar/NavbarModulesOrderCard.tsx) sebelumnya merender ikon `<Plus />` di samping teks `"+ Add module"` sehingga muncul ganda (`+ + Add module`). Ikon ekstra dihapus dan diverifikasi lewat tangkapan layar tombol [add_module_order_btn_en.png](file:///d:/kerjaan/projek-ndiri/island/docs/modul-redesign/sesudah/f3/add_module_order_btn_en.png).
+4. **Sinkronisasi pratinjau katalog Add Module (`modules.catalog.json` & `moduleI18n.ts`)**: Dialog Tambah Modul membaca cuplikan HTML statis (`previewHtml`, `tileHtml`, `pillHtml`) di [modules.catalog.json](file:///d:/kerjaan/projek-ndiri/island/src/modules/modules.catalog.json) melalui [localizePreviewHtml](file:///d:/kerjaan/projek-ndiri/island/src/modules/moduleI18n.ts) alih-alih komponen React live. Keempat entri F3 (`pantau_sistem`, `jaringan`, `mode_fokus`, `sedang_diputar`) telah disinkronkan 1:1 dengan desain F3 beserta terjemahan EN/ID (`"Focus"` / `"Active · muted"` dan `"Fokus"` / `"Aktif · bisu"`), lalu diverifikasi via Chrome Playwright (`console_errors: []`, `page_errors: []`) pada [add_module_preview_en.png](file:///d:/kerjaan/projek-ndiri/island/docs/modul-redesign/sesudah/f3/add_module_preview_en.png) dan [add_module_preview_id.png](file:///d:/kerjaan/projek-ndiri/island/docs/modul-redesign/sesudah/f3/add_module_preview_id.png). Mulai `F4`, setiap batch wajib menyinkronkan entri `modules.catalog.json` terkait dalam batch yang sama.
 
 ## 6. Lokasi Tangkapan Layar Sesudah F3
 
 - Folder ringkasan F3: `docs/modul-redesign/sesudah/f3/`
   - Kartu per modul: `solid_normal/`, `liquid_normal/`, `hover/`, `empty_error/`, `popover/` (`07_pantau_sistem.png`, `08_jaringan.png`, `12_mode_fokus.png`, `13_sedang_diputar.png`)
   - Lembar penuh matriks (`sheets/`): `01_solid_normal_dpi100_scale100.png` sampai `09_solid_normal_dpi200_scale100.png`
+  - Pratinjau Settings Add Module EN/ID: `add_module_order_btn_en.png`, `add_module_preview_en.png`, `add_module_preview_row2_en.png`, `add_module_preview_id.png`, `add_module_preview_row2_id.png`
   - Laporan metrik otomatis: `docs/modul-redesign/sesudah/f3/quality_gates.json`
 
 ## 7. Verifikasi yang Masih Tertunda (Desktop Windows Asli)

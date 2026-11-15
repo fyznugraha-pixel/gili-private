@@ -337,6 +337,8 @@ const PREVIEW_TEXT_EN_REPLACEMENTS: Array<[string, string]> = [
   ["Output", "Output"],
   ["dari 3", "of 3"],
   ["Sampai 15.00", "Until 15:00"],
+  ["Aktif · bisu", "Active · muted"],
+  [">Fokus<", ">Focus<"],
   ["Lagu Favorit", "Favorite Track"],
   ["Lirik tampil di sini", "Lyrics appear here"],
   ["Cerah berawan", "Partly cloudy"],
