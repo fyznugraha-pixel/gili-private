@@ -30,6 +30,13 @@ const MiniPlayerApp = lazy(() =>
     default: m.MiniPlayerApp,
   }))
 );
+const DevModuleGalleryHarness = import.meta.env.DEV
+  ? lazy(() =>
+      import("./components/navbar/DevModuleGalleryHarness").then((m) => ({
+        default: m.DevModuleGalleryHarness,
+      }))
+    )
+  : null;
 
 const isNavbarWindow = (() => {
   if (typeof window === "undefined") return false;
@@ -187,6 +194,11 @@ const isMiniPlayerWindow = (() => {
   );
 })();
 
+const isDevModuleGalleryWindow =
+  import.meta.env.DEV &&
+  typeof window !== "undefined" &&
+  new URLSearchParams(window.location.search).get("window") === "module-gallery";
+
 interface Props {
   children: ReactNode;
 }
@@ -226,7 +238,9 @@ class RootErrorBoundary extends Component<Props, State> {
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <RootErrorBoundary>
     <Suspense fallback={null}>
-      {isNavbarWindow ? (
+      {isDevModuleGalleryWindow && DevModuleGalleryHarness ? (
+        <DevModuleGalleryHarness />
+      ) : isNavbarWindow ? (
         <NavbarApp />
       ) : isSettingsWindow ? (
         <SettingsWindowApp />
