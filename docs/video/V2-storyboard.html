@@ -1,0 +1,1210 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Storyboard TikTok 9:16 Gili - UI Asli 100% & Vibes Gen Z Jaksel (V2)</title>
+  <style>
+    :root {
+      --bg: #05070c;
+      --surface: #0b0e15;
+      --card: #10141f;
+      --border: rgba(255, 255, 255, 0.09);
+      --border-strong: rgba(255, 255, 255, 0.17);
+      --text: #f4f4f5;
+      --muted: #b9c0cc;
+      --subtle: #7c8596;
+      --accent: #3882f6;
+      --accent-soft: rgba(56, 130, 246, 0.16);
+      --ok: #34c3a0;
+      --gpu: #a78bfa;
+      --warn: #f5b531;
+      --sapphire: radial-gradient(ellipse at 50% 92%, #12306a 0%, #070b16 55%, #04060c 100%);
+      --liquid-bg: radial-gradient(150px 120px at 20% 25%, #ff7a55 0%, rgba(255, 122, 85, 0) 68%),
+                   radial-gradient(180px 140px at 78% 18%, #6155ff 0%, rgba(97, 85, 255, 0) 72%),
+                   radial-gradient(180px 140px at 88% 82%, #e24fa9 0%, rgba(226, 79, 169, 0) 72%),
+                   radial-gradient(160px 100px at 42% 96%, #19b7ff 0%, rgba(25, 183, 255, 0) 70%),
+                   linear-gradient(135deg, #3b2f7a, #4a3a9a 55%, #6a3f9c);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+      line-height: 1.5;
+      padding: 36px 28px 64px;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    code {
+      background: rgba(56, 130, 246, 0.14);
+      border: 1px solid rgba(56, 130, 246, 0.25);
+      color: #dbeafe;
+      padding: 1px 5px;
+      border-radius: 5px;
+      font-family: ui-monospace, "Cascadia Code", monospace;
+      font-size: 0.88em;
+    }
+
+    .container { max-width: 1280px; margin: 0 auto; }
+
+    .header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+      padding: 24px 28px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      margin-bottom: 14px;
+    }
+
+    .brand-lockup { display: flex; align-items: center; gap: 14px; }
+
+    .brand-icon {
+      width: 44px;
+      height: 44px;
+      border-radius: 11px;
+      background: #0b0f14;
+      border: 1px solid var(--border-strong);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .header h1 { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; }
+    .header p { font-size: 13px; color: var(--muted); margin-top: 2px; }
+
+    .meta-grid { display: flex; flex-wrap: wrap; gap: 10px; }
+
+    .meta-pill {
+      padding: 8px 14px;
+      border-radius: 10px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+      color: var(--muted);
+    }
+    .meta-pill strong { color: var(--text); font-weight: 600; }
+    .meta-pill.gate {
+      background: var(--accent-soft);
+      border-color: rgba(56, 130, 246, 0.45);
+      color: #bfdbfe;
+    }
+
+    .mandate-banner {
+      padding: 14px 20px;
+      background: rgba(37, 99, 235, 0.12);
+      border: 1px solid rgba(56, 130, 246, 0.42);
+      border-radius: 14px;
+      font-size: 12.5px;
+      color: #dbeafe;
+      margin-bottom: 16px;
+    }
+
+    .mandate-banner strong { color: #ffffff; }
+
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 18px;
+      padding: 12px 18px;
+      border-radius: 12px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--muted);
+      margin-bottom: 24px;
+    }
+
+    .legend-item { display: flex; align-items: center; gap: 8px; }
+    .swatch-safe {
+      width: 14px; height: 18px;
+      border: 1.5px dashed rgba(56, 130, 246, 0.9);
+      border-radius: 3px;
+      background: rgba(56, 130, 246, 0.08);
+    }
+    .swatch-danger {
+      width: 14px; height: 14px; border-radius: 4px;
+      background: rgba(244, 63, 94, 0.18);
+      border: 1px solid rgba(244, 63, 94, 0.45);
+    }
+    .swatch-solid {
+      width: 14px; height: 14px; border-radius: 4px;
+      background: #111114;
+      border: 1px solid rgba(255, 255, 255, 0.2);
+    }
+    .swatch-liquid {
+      width: 14px; height: 14px; border-radius: 4px;
+      background: rgba(255, 255, 255, 0.25);
+      border: 1px solid rgba(255, 255, 255, 0.5);
+    }
+
+    .scenes-list { display: flex; flex-direction: column; gap: 20px; }
+
+    .scene-card {
+      display: grid;
+      grid-template-columns: 280px 1fr;
+      gap: 24px;
+      padding: 20px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      align-items: start;
+      page-break-inside: avoid;
+      break-inside: avoid;
+    }
+
+    @media (max-width: 860px) { .scene-card { grid-template-columns: 1fr; } }
+
+    .phone-wrap { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+
+    .phone-stage {
+      position: relative;
+      width: 270px;
+      height: 480px;
+      background: var(--sapphire);
+      border-radius: 22px;
+      border: 1.5px solid var(--border-strong);
+      overflow: hidden;
+      box-shadow: 0 18px 44px rgba(0, 0, 0, 0.65);
+    }
+
+    .phone-stage.dim-win { background: radial-gradient(circle at 50% 35%, #0c162b 0%, #05070c 72%); }
+    .phone-stage.liquid-demo { background: var(--liquid-bg); }
+
+    .tt-top-danger {
+      position: absolute; left: 0; right: 0; top: 0; height: 55px;
+      background: rgba(244, 63, 94, 0.08);
+      border-bottom: 1px dashed rgba(244, 63, 94, 0.32);
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 0 12px; font-size: 9px; color: rgba(254, 205, 211, 0.72);
+      pointer-events: none; z-index: 8;
+    }
+
+    .tt-right-danger {
+      position: absolute; right: 0; top: 205px; width: 35px; height: 185px;
+      background: rgba(244, 63, 94, 0.08);
+      border-left: 1px dashed rgba(244, 63, 94, 0.32);
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
+      pointer-events: none; z-index: 8;
+    }
+
+    .tt-icon-ghost {
+      width: 16px; height: 16px; border-radius: 50%;
+      background: rgba(255, 255, 255, 0.16);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+    }
+
+    .tt-bottom-danger {
+      position: absolute; left: 0; right: 0; bottom: 0; height: 90px;
+      background: rgba(244, 63, 94, 0.08);
+      border-top: 1px dashed rgba(244, 63, 94, 0.32);
+      padding: 10px 14px;
+      display: flex; flex-direction: column; justify-content: flex-end; gap: 4px;
+      pointer-events: none; z-index: 8;
+    }
+
+    .tt-bar-ghost { height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.14); }
+
+    .tt-safe-zone {
+      position: absolute; left: 18px; right: 35px; top: 55px; bottom: 90px;
+      border: 1px dashed rgba(56, 130, 246, 0.45);
+      border-radius: 8px; pointer-events: none; z-index: 7;
+    }
+
+    .phone-caption {
+      width: 270px;
+      display: flex; justify-content: space-between;
+      font-size: 11px; color: var(--subtle);
+      font-variant-numeric: tabular-nums;
+      padding: 0 2px;
+    }
+
+    .tt-copy-top {
+      position: absolute; left: 18px; right: 35px; top: 62px;
+      padding: 4px 6px; z-index: 5;
+    }
+
+    .tt-eyebrow {
+      display: block; font-size: 8.5px; font-weight: 700;
+      letter-spacing: 0.08em; color: #8db8ff; margin-bottom: 3px;
+    }
+
+    .tt-headline {
+      font-size: 13.5px; font-weight: 700; line-height: 1.22;
+      color: #ffffff; letter-spacing: -0.02em;
+      text-shadow: 0 2px 10px rgba(0, 0, 0, 0.75);
+    }
+
+    .tt-sub { font-size: 9.5px; color: var(--muted); margin-top: 3px; }
+
+    .tt-ui-stage {
+      position: absolute; left: 22px; right: 39px; top: 142px; bottom: 100px;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 9px; z-index: 5;
+    }
+
+    .sim-notch-box {
+      width: 100%; background: #000000;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 18px; padding: 9px 10px;
+      box-shadow: 0 14px 30px rgba(0, 0, 0, 0.75);
+    }
+
+    .sim-dock-916 {
+      width: 100%; height: 30px; background: #111114;
+      border: 1px solid rgba(255, 255, 255, 0.13);
+      border-radius: 10px;
+      display: flex; align-items: center; justify-content: center; gap: 5px;
+      padding: 0 8px; box-shadow: 0 8px 20px rgba(0, 0, 0, 0.65);
+    }
+
+    .sim-dot {
+      width: 12px; height: 12px; border-radius: 3.5px;
+      background: #1e2433; border: 1px solid rgba(255, 255, 255, 0.12);
+    }
+    .sim-dot.active { background: rgba(56, 130, 246, 0.28); border-color: var(--accent); }
+
+    .pill-mini {
+      display: inline-flex; align-items: center; gap: 3px;
+      padding: 2px 5.5px; border-radius: 5px;
+      background: #141720; border: 1px solid rgba(255, 255, 255, 0.1);
+      font-size: 7.5px; color: #e4e4e7;
+    }
+    .pill-mini.blue { background: rgba(37, 99, 235, 0.28); border-color: rgba(56, 130, 246, 0.6); color: #bfdbfe; }
+    .pill-mini.green { background: rgba(52, 195, 160, 0.14); border-color: rgba(52, 195, 160, 0.45); color: #a7f3d0; }
+    .pill-mini.gpu { background: rgba(167, 139, 250, 0.14); border-color: rgba(167, 139, 250, 0.45); color: #ddd6fe; }
+    .pill-mini.warn { background: rgba(245, 181, 49, 0.14); border-color: rgba(245, 181, 49, 0.45); color: #fde68a; }
+
+    /* Spec Column */
+    .spec-col { display: flex; flex-direction: column; gap: 11px; }
+
+    .spec-header {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 10px; padding-bottom: 10px; border-bottom: 1px solid var(--border);
+    }
+
+    .scene-id { display: inline-flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 700; }
+
+    .id-chip {
+      padding: 3px 9px; border-radius: 7px;
+      background: var(--accent-soft); border: 1px solid rgba(56, 130, 246, 0.35);
+      color: #93c5fd; font-size: 12px; font-variant-numeric: tabular-nums;
+    }
+
+    .timing-badge {
+      font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums;
+      color: var(--muted); background: var(--card); border: 1px solid var(--border);
+      padding: 4px 10px; border-radius: 8px;
+    }
+
+    .spec-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px; }
+    @media (max-width: 680px) { .spec-grid { grid-template-columns: 1fr; } }
+
+    .spec-block {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 10px; padding: 10px 12px;
+    }
+    .spec-block.full { grid-column: 1 / -1; }
+
+    .source-box {
+      background: #0a141c;
+      border: 1px solid rgba(52, 195, 160, 0.35);
+      border-radius: 10px;
+      padding: 9px 12px;
+    }
+    .source-box .spec-label { color: #67e8c9; }
+
+    .spec-label {
+      font-size: 10.5px; font-weight: 700; letter-spacing: 0.05em;
+      text-transform: uppercase; color: var(--subtle); margin-bottom: 4px;
+    }
+
+    .spec-val { font-size: 12.5px; color: var(--muted); }
+    .spec-val strong { color: var(--text); }
+
+    .copy-box {
+      background: #0b111e; border: 1px solid rgba(56, 130, 246, 0.32);
+      border-radius: 10px; padding: 10px 12px;
+    }
+    .copy-box .spec-label { color: #7cb3fa; }
+    .copy-quote { font-size: 13px; font-weight: 600; color: #ffffff; }
+
+    /* Bottom Matrix & Decisions */
+    .bottom-section {
+      margin-top: 28px; background: var(--surface); border: 1px solid var(--border);
+      border-radius: 18px; padding: 22px 24px;
+    }
+    .bottom-section h2 { font-size: 17px; font-weight: 700; margin-bottom: 6px; }
+    .bottom-section .sub { font-size: 13px; color: var(--muted); margin-bottom: 18px; }
+
+    .track-row {
+      display: grid; grid-template-columns: 185px 1fr 70px;
+      align-items: center; gap: 14px; margin-bottom: 12px;
+    }
+    .track-label { font-size: 12.5px; font-weight: 600; color: var(--text); }
+    .track-bar {
+      display: flex; height: 30px; border-radius: 8px; overflow: hidden;
+      background: var(--card); border: 1px solid var(--border);
+    }
+    .track-seg {
+      display: flex; align-items: center; justify-content: center;
+      font-size: 10px; font-weight: 600; color: #e4e4e7;
+      border-right: 1px solid rgba(5, 7, 12, 0.7);
+      font-variant-numeric: tabular-nums; overflow: hidden; white-space: nowrap;
+    }
+
+    .seg-hook { background: #1e293b; }
+    .seg-notch { background: #1d4ed8; }
+    .seg-cc { background: #1e40af; }
+    .seg-media { background: #0f766e; }
+    .seg-shelf { background: #2563eb; }
+    .seg-todo { background: #b45309; }
+    .seg-dock { background: #0369a1; }
+    .seg-mod { background: #4338ca; }
+    .seg-fly { background: #334155; }
+    .seg-theme { background: #6d28d9; }
+    .seg-ai { background: #374151; }
+    .seg-cta { background: #0f172a; border-right: 0; }
+
+    .track-total {
+      text-align: right; font-size: 12.5px; font-weight: 700;
+      font-variant-numeric: tabular-nums; color: #93c5fd;
+    }
+
+    .decisions-box {
+      margin-top: 18px; padding: 18px 20px; border-radius: 14px;
+      background: #0b111e; border: 1px solid rgba(56, 130, 246, 0.35);
+    }
+    .decisions-box h3 { font-size: 14px; font-weight: 700; color: #bfdbfe; margin-bottom: 10px; }
+    .decisions-box ol {
+      padding-left: 18px; font-size: 12.5px; color: var(--muted);
+      display: grid; gap: 6px;
+    }
+    .decisions-box strong { color: var(--text); }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header class="header">
+      <div class="brand-lockup">
+        <div class="brand-icon">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="28" height="28" aria-label="Logo Gili">
+            <g transform="translate(0 .5)">
+              <path d="M8 76A52 50 0 0 1 112 76Z" fill="#2F7BFF" />
+              <path d="M38 30.7A52 50 0 0 1 82 30.7V44A14 14 0 0 1 68 58H52A14 14 0 0 1 38 44Z" fill="#0B0F14" />
+            </g>
+          </svg>
+        </div>
+        <div>
+          <h1>Storyboard TikTok 9:16 Gili (V2 - UI Asli 100% & Vibes Gen Z Jaksel)</h1>
+          <p>Kanvas vertikal <code>1080 x 1920 px</code> buat TikTok, pake komponen UI asli Gili 100% tanpa desain ulang, plus copy santai yang gak kaku.</p>
+        </div>
+      </div>
+      <div class="meta-grid">
+        <div class="meta-pill"><strong>Target Utama</strong>: TikTok 9:16</div>
+        <div class="meta-pill"><strong>12 Adegan</strong> • 96 Detik (5.760f @ 60fps)</div>
+        <div class="meta-pill"><strong>Aturan</strong>: UI Asli Gili 100%</div>
+        <div class="meta-pill gate"><strong>Gerbang Keras V2</strong>: Menunggu Kunci Pemilik</div>
+      </div>
+    </header>
+
+    <div class="mandate-banner">
+      <strong>Catatan Penting Gambar Preview:</strong> Kotak HP <code>9:16</code> di sebelah kiri tiap adegan adalah <em>pemandu posisi kamera & area aman TikTok</em>. Pada tahap produksi (<code>V3+</code>), seluruh antarmuka Gili dirender langsung dari <strong>komponen React/CSS & artboard asli Gili 100%</strong> (tertera di kotak hijau tiap adegan), zero UI rekaan baru.
+    </div>
+
+    <div class="legend">
+      <div class="legend-item"><span class="swatch-safe"></span> <strong>Area Aman TikTok</strong> (<code>868 x 1340 px</code> bersih)</div>
+      <div class="legend-item"><span class="swatch-danger"></span> <strong>Zona UI TikTok</strong> (Atas 220px, Kanan tombol Like/Share, Bawah caption)</div>
+      <div class="legend-item"><span class="swatch-solid"></span> UI Solid Asli Gili</div>
+      <div class="legend-item"><span class="swatch-liquid"></span> UI Liquid Glass Asli (<code>artboard83</code>)</div>
+    </div>
+
+    <div class="scenes-list">
+
+      <!-- S01 -->
+      <article class="scene-card">
+        <div class="phone-wrap">
+          <div class="phone-stage dim-win">
+            <div class="tt-top-danger"><span>S01 • 00:00-00:04</span><span>TikTok UI Top</span></div>
+            <div class="tt-right-danger"><span class="tt-icon-ghost"></span><span class="tt-icon-ghost"></span><span class="tt-icon-ghost"></span></div>
+            <div class="tt-bottom-danger"><div class="tt-bar-ghost" style="width:45%"></div><div class="tt-bar-ghost" style="width:72%"></div></div>
+            <div class="tt-safe-zone"></div>
+
+            <div class="tt-copy-top">
+              <div class="tt-headline">Desktop Windows lo masih berantakan gini?</div>
+              <div class="tt-sub" style="color:#93c5fd;font-weight:700">Bikin jadi clean pake Gili.</div>
+            </div>
+
+            <div class="tt-ui-stage" style="justify-content:flex-start;padding-top:26px">
+              <div style="width:100%;height:145px;border-radius:12px;background:#070a12;border:1px solid rgba(255,255,255,0.14);position:relative;overflow:hidden;padding:10px">
+                <div style="width:48px;height:7px;border-radius:999px;background:#000;border:1px solid rgba(56,130,246,0.75);box-shadow:0 0 14px rgba(56,130,246,0.45);margin:0 auto"></div>
+                <div style="margin-top:16px;height:40px;border-radius:8px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.06)"></div>
+                <div style="position:absolute;left:8px;right:8px;bottom:8px;height:18px;border-radius:6px;background:rgba(255,255,255,0.05);display:flex;justify-content:center;align-items:center;gap:4px">
+                  <span class="sim-dot" style="width:8px;height:8px"></span><span class="sim-dot" style="width:8px;height:8px"></span><span class="sim-dot" style="width:8px;height:8px"></span>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="phone-caption"><span>4 dtk (240f)</span><span>Match zoom atas</span></div>
+        </div>
+        <div class="spec-col">
+          <div class="spec-header">
+            <div class="scene-id"><span class="id-chip">S01</span> Hook Pembuka (Thumb-Stopper)</div>
+            <span class="timing-badge">00:00 - 00:04 • 4 dtk</span>
+          </div>
+          <div class="spec-grid">
+            <div class="source-box spec-block full">
+              <div class="spec-label">Sumber UI Asli Gili (100% Sama)</div>
+              <div class="spec-val">Desktop Windows meredup + <code>src/components/ui/NotchSurface.tsx</code> mode <code>compact</code> (<code>52 x 7 px</code>) asli dari <code>src/App.tsx</code>.</div>
+            </div>
+            <div class="spec-block">
+              <div class="spec-label">Deskripsi Vibes & Kamera</div>
+              <div class="spec-val">Layar Windows awal yang rame & kaku mendadak gelap redup, terus muncul kapsul Notch asli Gili di atas layar biar langsung kerasa beda vibes-nya. Kamera <em>snap zoom-in</em> (0.96 ke 1.04).</div>
+            </div>
+            <div class="spec-block">
+              <div class="spec-label">Transisi & Audio</div>
+              <div class="spec-val">Match zoom ngangkat Notch ke posisi fokus atas. <strong>SFX:</strong> Sub-bass lembut + soft pulse di detik 2.0.</div>
+            </div>
+            <div class="copy-box spec-block full">
+              <div class="spec-label">Teks Layar (Gen Z Jaksel)</div>
+              <div class="copy-quote">"Desktop Windows lo masih berantakan gini?" &rarr; "Bikin jadi clean pake Gili."</div>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <!-- S02 -->
+      <article class="scene-card">
+        <div class="phone-wrap">
+          <div class="phone-stage">
+            <div class="tt-top-danger"><span>S02 • 00:04-00:11</span><span>Zoom Makro Asli</span></div>
+            <div class="tt-right-danger"><span class="tt-icon-ghost"></span><span class="tt-icon-ghost"></span><span class="tt-icon-ghost"></span></div>
+            <div class="tt-bottom-danger"><div class="tt-bar-ghost" style="width:45%"></div><div class="tt-bar-ghost" style="width:72%"></div></div>
+            <div class="tt-safe-zone"></div>
+
+            <div class="tt-copy-top">
+              <span class="tt-eyebrow">NOTCH ATAS LAYAR</span>
+              <div class="tt-headline">Standby super slim. Hover dikit, langsung kebuka smooth.</div>
+            </div>
+
+            <div class="tt-ui-stage" style="justify-content:flex-start;padding-top:16px">
+              <div style="width:76px;height:14px;border-radius:999px;background:#000;border:1px solid rgba(255,255,255,0.16);display:flex;align-items:center;justify-content:center;font-size:7.5px;color:#93c5fd">Hover 80ms</div>
+              <div class="sim-notch-box">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+                  <span style="font-size:9px;font-weight:700">PanelNavHeader asli</span>
+                  <span class="pill-mini blue">Atas / Bawah</span>
+                </div>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+                  <div style="background:#10131c;border:1px solid rgba(255,255,255,0.08);border-radius:9px;padding:7px">
+                    <div style="font-size:13px;font-weight:700;font-variant-numeric:tabular-nums">10:24</div>
+                    <div style="font-size:8px;color:#94a3b8">Sen, 12 Okt</div>
+                  </div>
+                  <div style="background:#10131c;border:1px solid rgba(255,255,255,0.08);border-radius:9px;padding:7px">
+                    <div style="font-size:9px;font-weight:600;color:#34c3a0">92%</div>
+                    <div style="font-size:7.5px;color:#94a3b8">Radius 32px</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="phone-caption"><span>7 dtk (420f)</span><span>Tab slide 200ms</span></div>
+        </div>
+        <div class="spec-col">
+          <div class="spec-header">
+            <div class="scene-id"><span class="id-chip">S02</span> Notch Inti: Ringkas, Hover, Diperluas</div>
+            <span class="timing-badge">00:04 - 00:11 • 7 dtk</span>
+          </div>
+          <div class="spec-grid">
+            <div class="source-box spec-block full">
+              <div class="spec-label">Sumber UI Asli Gili (100% Sama)</div>
+              <div class="spec-val"><code>NotchSurface.tsx</code>, <code>NotchEars.tsx</code>, <code>PanelNavHeader.tsx</code>, & <code>NotchPositionPreviewSelector.tsx</code> (680x292 px radius 32 px).</div>
+            </div>
+            <div class="spec-block">
+              <div class="spec-label">Deskripsi Vibes & Kamera</div>
+              <div class="spec-val">Notch aslinya mungil banget di atas layar, begitu kursor nyentuh dikit (80 ms) langsung mekar pakai pegas halus <code>smoothSpring</code> (290/24/0.76). Bisa ditaruh atas atau bawah juga.</div>
+            </div>
+            <div class="spec-block">
+              <div class="spec-label">Transisi & Audio</div>
+              <div class="spec-val">Geser tab internal asli (slide 16 px, 200 ms). <strong>SFX:</strong> Tactile hover tick (5.0s) & spring pop open (6.4s).</div>
+            </div>
+            <div class="copy-box spec-block full">
+              <div class="spec-label">Teks Layar (Gen Z Jaksel)</div>
+              <div class="copy-quote">NOTCH ATAS LAYAR: "Standby super slim. Hover dikit, langsung kebuka smooth."</div>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <!-- S03 -->
+      <article class="scene-card">
+        <div class="phone-wrap">
+          <div class="phone-stage">
+            <div class="tt-top-danger"><span>S03 • 00:11-00:18</span><span>Zoom 1.20x Asli</span></div>
+            <div class="tt-right-danger"><span class="tt-icon-ghost"></span><span class="tt-icon-ghost"></span><span class="tt-icon-ghost"></span></div>
+            <div class="tt-bottom-danger"><div class="tt-bar-ghost" style="width:45%"></div><div class="tt-bar-ghost" style="width:72%"></div></div>
+            <div class="tt-safe-zone"></div>
+
+            <div class="tt-copy-top">
+              <span class="tt-eyebrow">CONTROL CENTER</span>
+              <div class="tt-headline">Atur Wi-Fi, volume, sampai cek CPU & RAM? Tinggal klik di atas.</div>
+            </div>
+
+            <div class="tt-ui-stage">
+              <div class="sim-notch-box">
+                <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:8px">
+                  <span class="pill-mini blue">WiFi-Studio-5G</span>
+                  <span class="pill-mini blue">Bluetooth</span>
+                  <span class="pill-mini">Focus</span>
+                </div>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:7px">
+                  <div style="background:#0f131d;border:1px solid rgba(56,130,246,0.35);border-radius:8px;padding:6px">
+                    <div style="font-size:8px;color:#93c5fd">CPU</div>
+                    <div style="font-size:13px;font-weight:700;font-variant-numeric:tabular-nums">28%</div>
+                    <svg viewBox="0 0 80 16" width="100%" height="15"><polyline points="0,13 16,10 32,12 48,5 64,8 80,3" fill="none" stroke="#3882f6" stroke-width="2" /></svg>
+                  </div>
+                  <div style="background:#0f131d;border:1px solid rgba(245,181,49,0.35);border-radius:8px;padding:6px">
+                    <div style="font-size:8px;color:#fde68a">RAM</div>
+                    <div style="font-size:13px;font-weight:700;font-variant-numeric:tabular-nums">54%</div>
+                    <svg viewBox="0 0 80 16" width="100%" height="15"><polyline points="0,11 20,11 40,9 60,8 80,6" fill="none" stroke="#f5b531" stroke-width="2" /></svg>
+                  </div>
+                </div>
+                <div style="height:6px;border-radius:9px;background:#1e293b;overflow:hidden"><div style="width:70%;height:100%;background:#3882f6"></div></div>
+              </div>
+            </div>
+          </div>
+          <div class="phone-caption"><span>7 dtk (420f)</span><span>Tab Media slide</span></div>
+        </div>
+        <div class="spec-col">
+          <div class="spec-header">
+            <div class="scene-id"><span class="id-chip">S03</span> Control Center & System Monitor</div>
+            <span class="timing-badge">00:11 - 00:18 • 7 dtk</span>
+          </div>
+          <div class="spec-grid">
+            <div class="source-box spec-block full">
+              <div class="spec-label">Sumber UI Asli Gili (100% Sama)</div>
+              <div class="spec-val"><code>ControlCenterPanel.tsx</code> (<code>IosTile.tsx</code>, <code>IosSlider.tsx</code>) & <code>SystemMonitorPanel.tsx</code> (subtab CPU, RAM, Wi-Fi riil).</div>
+            </div>
+            <div class="spec-block">
+              <div class="spec-label">Deskripsi Vibes & Kamera</div>
+              <div class="spec-val">Gak perlu buka Settings Windows yang berlapis. Pan kamera kiri-ke-kanan di Notch asli biar semua tombol toggle & grafik CPU/RAM tetap gede kebaca di HP.</div>
+            </div>
+            <div class="spec-block">
+              <div class="spec-label">Transisi & Audio</div>
+              <div class="spec-val">Klik tab Media (slide 200 ms). <strong>SFX:</strong> Dua switch clicks (12.4s, 14.0s) + tab blip (15.2s).</div>
+            </div>
+            <div class="copy-box spec-block full">
+              <div class="spec-label">Teks Layar (Gen Z Jaksel)</div>
+              <div class="copy-quote">CONTROL CENTER: "Atur Wi-Fi, volume, sampai cek CPU & RAM? Tinggal klik di atas."</div>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <!-- S04 -->
+      <article class="scene-card">
+        <div class="phone-wrap">
+          <div class="phone-stage">
+            <div class="tt-top-danger"><span>S04 • 00:18-00:27</span><span>Zoom -> Mini</span></div>
+            <div class="tt-right-danger"><span class="tt-icon-ghost"></span><span class="tt-icon-ghost"></span><span class="tt-icon-ghost"></span></div>
+            <div class="tt-bottom-danger"><div class="tt-bar-ghost" style="width:45%"></div><div class="tt-bar-ghost" style="width:72%"></div></div>
+            <div class="tt-safe-zone"></div>
+
+            <div class="tt-copy-top">
+              <span class="tt-eyebrow">MEDIA & MINI PLAYER</span>
+              <div class="tt-headline">Lirik jalan bareng lagunya. Mau fokus? Tinggal shrink jadi Mini Player.</div>
+            </div>
+
+            <div class="tt-ui-stage">
+              <div class="sim-notch-box">
+                <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
+                  <div style="width:36px;height:36px;border-radius:8px;background:linear-gradient(135deg,#2563eb,#0f172a);border:1px solid rgba(255,255,255,0.2);flex-shrink:0"></div>
+                  <div style="flex:1;min-width:0">
+                    <div style="font-size:9.5px;font-weight:700">Layar Tenang - Studio Gili</div>
+                    <div style="font-size:8px;color:#93c5fd">MediaExpandedPanel asli</div>
+                  </div>
+                </div>
+                <div style="background:#0b0f18;border-radius:8px;padding:7px;font-size:9px">
+                  <div style="color:#ffffff;font-weight:700">Tepi layar tetap tenang</div>
+                  <div style="color:#64748b;margin-top:2px">Irama mengalir pelan</div>
+                </div>
+              </div>
+              <div style="padding:5px 12px;border-radius:999px;background:#0a0d14;border:1px solid rgba(56,130,246,0.45);font-size:8px;color:#bfdbfe">
+                &rarr; MiniPlayerBarMode / CardMode asli
+              </div>
+            </div>
+          </div>
+          <div class="phone-caption"><span>9 dtk (540f)</span><span>Drag berkas masuk</span></div>
+        </div>
+        <div class="spec-col">
+          <div class="spec-header">
+            <div class="scene-id"><span class="id-chip">S04</span> Media, Lirik & Mini Player</div>
+            <span class="timing-badge">00:18 - 00:27 • 9 dtk</span>
+          </div>
+          <div class="spec-grid">
+            <div class="source-box spec-block full">
+              <div class="spec-label">Sumber UI Asli Gili (100% Sama)</div>
+              <div class="spec-val"><code>MediaExpandedPanel.tsx</code>, <code>WordFillLyricsLine.tsx</code>, <code>AudioVisualizer.tsx</code>, & <code>MiniPlayerApp.tsx</code> (<code>MiniPlayerBarMode</code>).</div>
+            </div>
+            <div class="spec-block">
+              <div class="spec-label">Deskripsi Vibes & Kamera</div>
+              <div class="spec-val">Lagi dengerin musik? Notch auto deteksi media + nampilin lirik sinkron (lagu contoh fiktif P4), dan kalau lagi serius nugas tinggal ciutkan jadi Mini Player yang compact abis.</div>
+            </div>
+            <div class="spec-block">
+              <div class="spec-label">Transisi & Audio</div>
+              <div class="spec-val">File contoh masuk ke atas layar memicu File Shelf. <strong>SFX:</strong> Play chime (19.0s) & shrink whoosh (24.0s).</div>
+            </div>
+            <div class="copy-box spec-block full">
+              <div class="spec-label">Teks Layar (Gen Z Jaksel)</div>
+              <div class="copy-quote">MEDIA & MINI PLAYER: "Lirik jalan bareng lagunya. Mau fokus? Tinggal shrink jadi Mini Player."</div>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <!-- S05 -->
+      <article class="scene-card">
+        <div class="phone-wrap">
+          <div class="phone-stage">
+            <div class="tt-top-danger"><span>S05 • 00:27-00:36</span><span>Notch + Page HP</span></div>
+            <div class="tt-right-danger"><span class="tt-icon-ghost"></span><span class="tt-icon-ghost"></span><span class="tt-icon-ghost"></span></div>
+            <div class="tt-bottom-danger"><div class="tt-bar-ghost" style="width:45%"></div><div class="tt-bar-ghost" style="width:72%"></div></div>
+            <div class="tt-safe-zone"></div>
+
+            <div class="tt-copy-top">
+              <span class="tt-eyebrow">FILE SHELF QR</span>
+              <div class="tt-headline">Kirim file laptop ke HP tinggal drag ke atas & scan QR. No ribet, no cloud.</div>
+            </div>
+
+            <div class="tt-ui-stage" style="gap:7px;padding-top:20px">
+              <div class="sim-notch-box" style="border-color:rgba(56,130,246,0.55);display:flex;align-items:center;gap:9px">
+                <div style="width:36px;height:36px;background:#fff;border-radius:6px;padding:3px;display:grid;grid-template-columns:repeat(3,1fr);gap:2px;flex-shrink:0">
+                  <span style="background:#0b0f14"></span><span style="background:#0b0f14"></span><span></span>
+                  <span style="background:#0b0f14"></span><span style="background:#2f7bff"></span><span style="background:#0b0f14"></span>
+                  <span></span><span style="background:#0b0f14"></span><span style="background:#0b0f14"></span>
+                </div>
+                <div>
+                  <div style="font-size:8.5px;font-weight:700;color:#93c5fd">DropShelfTransferModal</div>
+                  <div style="font-size:8px">Brief_Desain.pdf (2.4 MB)</div>
+                </div>
+              </div>
+              <div style="font-size:10px;color:#3882f6;font-weight:700">&darr; QR LAN <code>/d/{token}</code></div>
+              <div style="width:140px;background:#0e121b;border:1px solid rgba(52,195,160,0.45);border-radius:10px;padding:7px;text-align:center">
+                <div style="font-size:8px;font-weight:700;color:#a7f3d0">Halaman Transfer LAN 100%</div>
+                <div style="height:4px;border-radius:4px;background:#1e293b;margin-top:4px;overflow:hidden"><div style="width:100%;height:100%;background:#34c3a0"></div></div>
+              </div>
+            </div>
+          </div>
+          <div class="phone-caption"><span>9 dtk (540f)</span><span>Toast notif</span></div>
+        </div>
+        <div class="spec-col">
+          <div class="spec-header">
+            <div class="scene-id"><span class="id-chip">S05</span> File Shelf P2P: Laptop & HP</div>
+            <span class="timing-badge">00:27 - 00:36 • 9 dtk</span>
+          </div>
+          <div class="spec-grid">
+            <div class="source-box spec-block full">
+              <div class="spec-label">Sumber UI Asli Gili (100% Sama)</div>
+              <div class="spec-val"><code>DropShelfPanel.tsx</code> (<code>drop_shelf</code>), <code>DropShelfTransferModal.tsx</code>, & halaman web terima berkas asli dari <code>src-tauri/src/shelf_server.rs</code>.</div>
+            </div>
+            <div class="spec-block">
+              <div class="spec-label">Deskripsi Vibes & Kamera</div>
+              <div class="spec-val">Males colok kabel atau kirim ke chat sendiri? Drag file ke notch, keluar QR Wi-Fi lokal asli Gili, kamera <em>tilt</em> ke halaman terima HP. Seketika masuk tanpa cloud.</div>
+            </div>
+            <div class="spec-block">
+              <div class="spec-label">Transisi & Audio</div>
+              <div class="spec-val">Kartu Shelf nutup ganti popup pengingat. <strong>SFX:</strong> Drop thud (28.2s), QR chime (30.4s), complete bell (34.2s).</div>
+            </div>
+            <div class="copy-box spec-block full">
+              <div class="spec-label">Teks Layar (Gen Z Jaksel)</div>
+              <div class="copy-quote">FILE SHELF QR: "Kirim file laptop ke HP tinggal drag ke atas & scan QR. No ribet, no cloud."</div>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <!-- S06 -->
+      <article class="scene-card">
+        <div class="phone-wrap">
+          <div class="phone-stage">
+            <div class="tt-top-danger"><span>S06 • 00:36-00:43</span><span>Sapu ke Bawah</span></div>
+            <div class="tt-right-danger"><span class="tt-icon-ghost"></span><span class="tt-icon-ghost"></span><span class="tt-icon-ghost"></span></div>
+            <div class="tt-bottom-danger"><div class="tt-bar-ghost" style="width:45%"></div><div class="tt-bar-ghost" style="width:72%"></div></div>
+            <div class="tt-safe-zone"></div>
+
+            <div class="tt-copy-top">
+              <span class="tt-eyebrow">REMINDER & TO-DO</span>
+              <div class="tt-headline">Notif pengingat & quick to-do, auto muncul pas lo butuh.</div>
+            </div>
+
+            <div class="tt-ui-stage">
+              <div class="sim-notch-box">
+                <div style="display:flex;justify-content:space-between;align-items:center;background:#101626;border:1px solid rgba(56,130,246,0.45);border-radius:9px;padding:6px 8px;margin-bottom:8px">
+                  <span style="font-size:8.5px;font-weight:600;color:#bfdbfe">WaterNotchToast • 14:00</span>
+                  <span class="pill-mini warn">Reminder</span>
+                </div>
+                <div style="display:grid;gap:5px;font-size:8.5px">
+                  <div style="color:#64748b;text-decoration:line-through">✓ Finalisasi slide presentasi</div>
+                  <div style="color:#f4f4f5">□ Periksa revisi warna</div>
+                </div>
+              </div>
+              <div style="font-size:10px;color:#3882f6;font-weight:700">&darr; Kamera meluncur ke Dock</div>
+            </div>
+          </div>
+          <div class="phone-caption"><span>7 dtk (420f)</span><span>Sapuan ke bawah</span></div>
+        </div>
+        <div class="spec-col">
+          <div class="spec-header">
+            <div class="scene-id"><span class="id-chip">S06</span> Pengingat, Quick To-Do & Notifikasi</div>
+            <span class="timing-badge">00:36 - 00:43 • 7 dtk</span>
+          </div>
+          <div class="spec-grid">
+            <div class="source-box spec-block full">
+              <div class="spec-label">Sumber UI Asli Gili (100% Sama)</div>
+              <div class="spec-val"><code>WaterNotchToast.tsx</code>, <code>NotchNotifications.tsx</code>, & <code>QuickTodoNotchCard.tsx</code>.</div>
+            </div>
+            <div class="spec-block">
+              <div class="spec-label">Deskripsi Vibes & Kamera</div>
+              <div class="spec-val">Dari pengingat minum air sampai quick to-do list langsung nongol clean di atas layar tanpa nutup kerjaan lo, abis itu kamera <em>glide</em> turun ke Taskbar Dock.</div>
+            </div>
+            <div class="spec-block">
+              <div class="spec-label">Transisi & Audio</div>
+              <div class="spec-val">Sapuan kamera vertikal cepat (500 ms) dari atas ke bawah. <strong>SFX:</strong> Notif ping (36.8s), checkbox pop (39.8s), sweep whoosh (42.5s).</div>
+            </div>
+            <div class="copy-box spec-block full">
+              <div class="spec-label">Teks Layar (Gen Z Jaksel)</div>
+              <div class="copy-quote">REMINDER & TO-DO: "Notif pengingat & quick to-do, auto muncul pas lo butuh."</div>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <!-- S07 -->
+      <article class="scene-card">
+        <div class="phone-wrap">
+          <div class="phone-stage">
+            <div class="tt-top-danger"><span>S07 • 00:43-00:49</span><span>Pan Dock Asli</span></div>
+            <div class="tt-right-danger"><span class="tt-icon-ghost"></span><span class="tt-icon-ghost"></span><span class="tt-icon-ghost"></span></div>
+            <div class="tt-bottom-danger"><div class="tt-bar-ghost" style="width:45%"></div><div class="tt-bar-ghost" style="width:72%"></div></div>
+            <div class="tt-safe-zone"></div>
+
+            <div class="tt-copy-top">
+              <span class="tt-eyebrow">GILI TASKBAR DOCK</span>
+              <div class="tt-headline">Mau style nempel atau floating? Lebarnya auto ngepasin app lo.</div>
+            </div>
+
+            <div class="tt-ui-stage" style="gap:9px;padding-top:16px">
+              <div style="width:100%;display:flex;justify-content:space-between;font-size:8px;color:#93c5fd">
+                <span>Anchored (nempel)</span><span>Floating (melayang)</span>
+              </div>
+              <div style="width:100%;height:26px;background:#111114;border:1px solid rgba(255,255,255,0.12);border-bottom:0;border-radius:8px 8px 0 0;display:flex;align-items:center;justify-content:center;gap:5px">
+                <span class="sim-dot" style="width:10px;height:10px"></span><span class="sim-dot active" style="width:10px;height:10px"></span><span class="sim-dot" style="width:10px;height:10px"></span>
+              </div>
+              <div style="font-size:8px;color:#cbd5e1">&darr; Pan horizontal Dock: 2 &rarr; 6 &rarr; 10 app + Auto-Hide</div>
+              <div class="sim-dock-916">
+                <span class="sim-dot"></span><span class="sim-dot active"></span><span class="sim-dot"></span>
+                <span class="sim-dot"></span><span class="sim-dot"></span><span class="sim-dot"></span>
+                <span class="sim-dot"></span><span style="font-size:7.5px;color:#94a3b8">10:24</span>
+              </div>
+            </div>
+          </div>
+          <div class="phone-caption"><span>6 dtk (360f)</span><span>Modal Add Module</span></div>
+        </div>
+        <div class="spec-col">
+          <div class="spec-header">
+            <div class="scene-id"><span class="id-chip">S07</span> Taskbar Dock & Pilihan Gaya</div>
+            <span class="timing-badge">00:43 - 00:49 • 6 dtk</span>
+          </div>
+          <div class="spec-grid">
+            <div class="source-box spec-block full">
+              <div class="spec-label">Sumber UI Asli Gili (100% Sama)</div>
+              <div class="spec-val"><code>NavbarDock.tsx</code>, <code>NavbarShapeCard.tsx</code> (<code>anchored</code> / <code>floating</code>), <code>NavbarBehaviorCard.tsx</code> (Auto-Hide), & perilaku lebar otomatis <code>artboard_852ca636</code>.</div>
+            </div>
+            <div class="spec-block">
+              <div class="spec-label">Deskripsi Vibes & Kamera</div>
+              <div class="spec-val">Di bawah layar, Gili gantiin taskbar bawaan Windows pakai Dock asli yang bisa dipilih: Nempel atau Floating, plus lebarnya auto-resize sesuai app lo & ada Auto-Hide biar screen lega.</div>
+            </div>
+            <div class="spec-block">
+              <div class="spec-label">Transisi & Audio</div>
+              <div class="spec-val">Pan horizontal halus nyusurin Dock asli, lalu modal Add Module muncul. <strong>SFX:</strong> Dock snap (44.2s) & ticks pelebaran (46.0-47.8s).</div>
+            </div>
+            <div class="copy-box spec-block full">
+              <div class="spec-label">Teks Layar (Gen Z Jaksel)</div>
+              <div class="copy-quote">GILI TASKBAR DOCK: "Mau style nempel atau floating? Lebarnya auto ngepasin app lo."</div>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <!-- S08 -->
+      <article class="scene-card">
+        <div class="phone-wrap">
+          <div class="phone-stage">
+            <div class="tt-top-danger"><span>S08 • 00:49-01:00</span><span>AddModuleDialog Asli</span></div>
+            <div class="tt-right-danger"><span class="tt-icon-ghost"></span><span class="tt-icon-ghost"></span><span class="tt-icon-ghost"></span></div>
+            <div class="tt-bottom-danger"><div class="tt-bar-ghost" style="width:45%"></div><div class="tt-bar-ghost" style="width:72%"></div></div>
+            <div class="tt-safe-zone"></div>
+
+            <div class="tt-copy-top">
+              <span class="tt-eyebrow">GALERI 40 MODUL</span>
+              <div class="tt-headline" style="font-size:12.5px">Ada 40 modul siap pasang. Pilih preset, drag urutan, langsung jadi.</div>
+            </div>
+
+            <div class="tt-ui-stage" style="gap:7px;padding-top:18px">
+              <!-- Mirroring real Add Module UI attached by owner -->
+              <div style="width:100%;background:#0f1219;border:1px solid rgba(255,255,255,0.14);border-radius:11px;padding:7px">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px">
+                  <span style="font-size:8.5px;font-weight:700">Add Module</span>
+                  <span style="font-size:7px;color:#94a3b8">Search modules...</span>
+                </div>
+                <div style="display:flex;gap:3px;flex-wrap:wrap;margin-bottom:6px">
+                  <span class="pill-mini blue">Semua 40</span><span class="pill-mini">Productivity 16</span><span class="pill-mini">System 12</span><span class="pill-mini">Media 8</span><span class="pill-mini">Lifestyle 4</span>
+                </div>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px">
+                  <div style="background:#0a0c11;border:1px solid rgba(255,255,255,0.08);border-radius:6px;padding:4px">
+                    <div style="font-size:7.5px;font-weight:600">System monitor</div>
+                    <div style="font-size:6.5px;color:#34c3a0">CPU 34% • Icon | Full | + Add</div>
+                  </div>
+                  <div style="background:#0a0c11;border:1px solid rgba(255,255,255,0.08);border-radius:6px;padding:4px">
+                    <div style="font-size:7.5px;font-weight:600">GPU & Temp</div>
+                    <div style="font-size:6.5px;color:#a78bfa">48 C • Icon | Full | + Add</div>
+                  </div>
+                </div>
+              </div>
+              <div class="sim-dock-916" style="gap:4px">
+                <span class="pill-mini green" style="padding:2px 5px">CPU 28%</span>
+                <span class="pill-mini gpu" style="padding:2px 5px">GPU 48C</span>
+                <span class="pill-mini" style="padding:2px 5px">Audio</span>
+                <span class="pill-mini warn" style="padding:2px 5px">24:59</span>
+              </div>
+            </div>
+          </div>
+          <div class="phone-caption"><span>11 dtk (660f)</span><span>Start / Search Flyout</span></div>
+        </div>
+        <div class="spec-col">
+          <div class="spec-header">
+            <div class="scene-id"><span class="id-chip">S08</span> Galeri 40 Modul, Preset, Urutan & Sorotan</div>
+            <span class="timing-badge">00:49 - 01:00 • 11 dtk</span>
+          </div>
+          <div class="spec-grid">
+            <div class="source-box spec-block full">
+              <div class="spec-label">Sumber UI Asli Gili (100% Sama)</div>
+              <div class="spec-val"><code>AddModuleDialog.tsx</code> (tampilan persis modal Add Module 40 modul), <code>NavbarPresetsModal.tsx</code>, <code>NavbarModulesOrderCard.tsx</code>, serta kapsul <code>SystemNavbarModule.tsx</code>, <code>GpuTempNavbarModule.tsx</code>, <code>AudioOutputPanel.tsx</code>, <code>PomodoroNavbarModule.tsx</code>.</div>
+            </div>
+            <div class="spec-block">
+              <div class="spec-label">Deskripsi Vibes & Kamera</div>
+              <div class="spec-val">Pakai modal Add Module asli Gili (<code>Semua 40</code>, <code>Productivity 16</code>, <code>System 12</code>, <code>Media & Aesthetic 8</code>, <code>Lifestyle 4</code>) dengan pan kamera vertikal halus, ganti preset & drag urutan, lalu zoom ke kapsul aktif di Dock.</div>
+            </div>
+            <div class="spec-block">
+              <div class="spec-label">Transisi & Audio</div>
+              <div class="spec-val">Klik Start pada Dock membuka rangkaian 6 flyout. <strong>SFX:</strong> Grid shuffle (50.5s, 52.0s) & module snap pops (54.5s, 57.0s).</div>
+            </div>
+            <div class="copy-box spec-block full">
+              <div class="spec-label">Teks Layar (Gen Z Jaksel)</div>
+              <div class="copy-quote">"Ada 40 modul siap pasang. Tinggal pilih preset, drag urutan, langsung jadi." &rarr; "Pantau CPU, suhu GPU, audio, sampai Pomodoro di satu bar."</div>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <!-- S09 -->
+      <article class="scene-card">
+        <div class="phone-wrap">
+          <div class="phone-stage">
+            <div class="tt-top-danger"><span>S09 • 01:00-01:12</span><span>1 Flyout / 2s</span></div>
+            <div class="tt-right-danger"><span class="tt-icon-ghost"></span><span class="tt-icon-ghost"></span><span class="tt-icon-ghost"></span></div>
+            <div class="tt-bottom-danger"><div class="tt-bar-ghost" style="width:45%"></div><div class="tt-bar-ghost" style="width:72%"></div></div>
+            <div class="tt-safe-zone"></div>
+
+            <div class="tt-copy-top">
+              <span class="tt-eyebrow">6 SYSTEM FLYOUT</span>
+              <div class="tt-headline" style="font-size:12.5px">Start, Search, Tray, Quick Settings, Mixer, sampai Kalender: semuanya nyatu.</div>
+            </div>
+
+            <div class="tt-ui-stage" style="gap:6px;padding-top:20px">
+              <div style="width:100%;display:grid;grid-template-columns:1fr 1fr;gap:5px">
+                <div style="background:#10141e;border:1px solid rgba(56,130,246,0.45);border-radius:8px;padding:6px;font-size:7.5px"><strong>StartMenuView</strong><br><span style="color:#94a3b8">App & Power</span></div>
+                <div style="background:#10141e;border:1px solid rgba(255,255,255,0.12);border-radius:8px;padding:6px;font-size:7.5px"><strong>SearchView</strong><br><span style="color:#94a3b8">Quick Search</span></div>
+                <div style="background:#10141e;border:1px solid rgba(255,255,255,0.12);border-radius:8px;padding:6px;font-size:7.5px"><strong>TrayFlyoutView</strong><br><span style="color:#94a3b8">Background Apps</span></div>
+                <div style="background:#10141e;border:1px solid rgba(255,255,255,0.12);border-radius:8px;padding:6px;font-size:7.5px"><strong>QuickSettings</strong><br><span style="color:#94a3b8">Wi-Fi & Screen</span></div>
+                <div style="background:#10141e;border:1px solid rgba(255,255,255,0.12);border-radius:8px;padding:6px;font-size:7.5px"><strong>SoundMixerView</strong><br><span style="color:#94a3b8">Per-app volume</span></div>
+                <div style="background:#10141e;border:1px solid rgba(255,255,255,0.12);border-radius:8px;padding:6px;font-size:7.5px"><strong>CalendarView</strong><br><span style="color:#94a3b8">Notif & Tanggal</span></div>
+              </div>
+              <div class="sim-dock-916" style="height:26px"><span class="sim-dot active"></span><span class="sim-dot"></span><span class="sim-dot"></span><span class="sim-dot active"></span></div>
+            </div>
+          </div>
+          <div class="phone-caption"><span>12 dtk (720f)</span><span>Wipe ke artboard83</span></div>
+        </div>
+        <div class="spec-col">
+          <div class="spec-header">
+            <div class="scene-id"><span class="id-chip">S09</span> Rangkaian Sat-Set 6 Jendela Sistem Bertema</div>
+            <span class="timing-badge">01:00 - 01:12 • 12 dtk</span>
+          </div>
+          <div class="spec-grid">
+            <div class="source-box spec-block full">
+              <div class="spec-label">Sumber UI Asli Gili (100% Sama)</div>
+              <div class="spec-val">6 komponen asli di <code>src/components/taskbarFlyout/views/</code>: <code>StartMenuView.tsx</code>, <code>SearchView.tsx</code>, <code>TrayFlyoutView.tsx</code>, <code>QuickSettingsView.tsx</code>, <code>SoundOutputMixerView.tsx</code>, <code>NotificationsCalendarView.tsx</code>.</div>
+            </div>
+            <div class="spec-block">
+              <div class="spec-label">Deskripsi Vibes & Kamera</div>
+              <div class="spec-val">Ukuran asli tiap flyout Gili (~360-440 px) pas banget di layar vertikal! Ditampilkan utuh 100% satu per satu (~2.0 dtk/flyout) langsung di atas Dock tanpa ngubah 1 piksel pun.</div>
+            </div>
+            <div class="spec-block">
+              <div class="spec-label">Transisi & Audio</div>
+              <div class="spec-val">Wipe membuka perbandingan tema asli <code>artboard83</code>. <strong>SFX:</strong> 6 micro pops sinkron beat 100 BPM.</div>
+            </div>
+            <div class="copy-box spec-block full">
+              <div class="spec-label">Teks Layar (Gen Z Jaksel)</div>
+              <div class="copy-quote">"Start, Search, Tray, Quick Settings, Mixer, sampai Kalender: semuanya nyatu."</div>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <!-- S10 -->
+      <article class="scene-card">
+        <div class="phone-wrap">
+          <div class="phone-stage liquid-demo">
+            <div class="tt-top-danger"><span>S10 • 01:12-01:21</span><span>artboard83 Asli</span></div>
+            <div class="tt-right-danger"><span class="tt-icon-ghost"></span><span class="tt-icon-ghost"></span><span class="tt-icon-ghost"></span></div>
+            <div class="tt-bottom-danger"><div class="tt-bar-ghost" style="width:45%"></div><div class="tt-bar-ghost" style="width:72%"></div></div>
+            <div class="tt-safe-zone"></div>
+
+            <div class="tt-copy-top">
+              <span class="tt-eyebrow">SOLID VS LIQUID</span>
+              <div class="tt-headline" style="font-size:12.5px">Tim Solid yang pekat & ringan, atau tim Liquid Glass yang bening estetik?</div>
+            </div>
+
+            <!-- Mirrors actual scratch/artboard83.html vertical stacking: Solid, Liquid, Ikut notch -->
+            <div class="tt-ui-stage" style="gap:8px;padding-top:20px;align-items:stretch">
+              <div>
+                <div style="font-size:8px;font-weight:700">Solid • Hitam pekat, paling hemat tenaga</div>
+                <div class="sim-dock-916" style="height:26px;margin-top:3px"><span class="sim-dot active"></span><span class="sim-dot"></span><span class="sim-dot"></span></div>
+              </div>
+              <div>
+                <div style="font-size:8px;font-weight:700">Liquid • Kaca bening dengan blur & highlight</div>
+                <div class="sim-dock-916" style="height:26px;margin-top:3px;background:linear-gradient(180deg,rgba(255,255,255,0.32),rgba(255,255,255,0.14));backdrop-filter:blur(10px);border-color:rgba(255,255,255,0.42)"><span class="sim-dot"></span><span class="sim-dot"></span><span class="sim-dot"></span></div>
+              </div>
+              <div>
+                <div style="font-size:8px;font-weight:700">Ikut notch • Warna ngikut tema notch</div>
+                <div class="sim-dock-916" style="height:26px;margin-top:3px;background:#0a3b36;border-color:rgba(255,255,255,0.18)"><span class="sim-dot"></span><span class="sim-dot active"></span><span class="sim-dot"></span></div>
+              </div>
+            </div>
+          </div>
+          <div class="phone-caption"><span>9 dtk (540f)</span><span>Fade ke Obsidian</span></div>
+        </div>
+        <div class="spec-col">
+          <div class="spec-header">
+            <div class="scene-id"><span class="id-chip">S10</span> Tema Solid vs Liquid & Ikut Notch</div>
+            <span class="timing-badge">01:12 - 01:21 • 9 dtk</span>
+          </div>
+          <div class="spec-grid">
+            <div class="source-box spec-block full">
+              <div class="spec-label">Sumber UI Asli Gili (100% Sama)</div>
+              <div class="spec-val"><code>scratch/artboard83.html</code> (yang aslinya sudah bertingkat <strong>Solid</strong>, <strong>Liquid</strong>, & <strong>Ikut notch</strong>), <code>src/styles/taskbarTheme.css</code>, & <code>NavbarLookCard.tsx</code>.</div>
+            </div>
+            <div class="spec-block">
+              <div class="spec-label">Deskripsi Vibes & Kamera</div>
+              <div class="spec-val">Komparasi langsung pakai desain artboard83 asli! Kamera pan kiri-kanan pelan nyusurin dock Solid yang pekat, dock Liquid berkaca blur, sampai mode Ikut Notch biar kelihatan teksturnya.</div>
+            </div>
+            <div class="spec-block">
+              <div class="spec-label">Transisi & Audio</div>
+              <div class="spec-val">Fade ke Obsidian Sapphire S11/S12. <strong>SFX:</strong> Glass shimmer tone lembut (74.5s, 77.5s).</div>
+            </div>
+            <div class="copy-box spec-block full">
+              <div class="spec-label">Teks Layar (Gen Z Jaksel)</div>
+              <div class="copy-quote">SOLID VS LIQUID: "Tim Solid yang pekat & ringan, atau tim Liquid Glass yang bening estetik?"</div>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <!-- S11 -->
+      <article class="scene-card">
+        <div class="phone-wrap">
+          <div class="phone-stage">
+            <div class="tt-top-danger"><span>S11 (Opsional) • 01:21-01:28</span><span>QuickAiChat Asli</span></div>
+            <div class="tt-right-danger"><span class="tt-icon-ghost"></span><span class="tt-icon-ghost"></span><span class="tt-icon-ghost"></span></div>
+            <div class="tt-bottom-danger"><div class="tt-bar-ghost" style="width:45%"></div><div class="tt-bar-ghost" style="width:72%"></div></div>
+            <div class="tt-safe-zone"></div>
+
+            <div class="tt-copy-top">
+              <span class="tt-eyebrow">AI SHORTCUT & DUAL MONITOR</span>
+              <div class="tt-headline" style="font-size:12.5px">Tekan Ctrl+Alt+A langsung keluar AI Chat. Setup multi-monitor juga aman.</div>
+            </div>
+
+            <div class="tt-ui-stage" style="gap:9px;padding-top:20px">
+              <div style="width:100%;background:#0f1524;border:1px solid rgba(56,130,246,0.45);border-radius:12px;padding:9px">
+                <div style="font-size:8.5px;font-weight:700;color:#93c5fd">QuickAiChatNotchCard (520 px asli)</div>
+                <div style="font-size:8px;color:#cbd5e1;margin-top:3px">Ringkas target hari ini dalam 3 poin...</div>
+              </div>
+              <div style="width:100%;display:grid;grid-template-columns:1fr 1fr;gap:6px">
+                <div style="height:46px;border-radius:7px;background:#080c15;border:1px solid rgba(56,130,246,0.4);padding:5px;text-align:center;font-size:7px;color:#cbd5e1">
+                  <div style="width:24px;height:4px;background:#000;border-radius:9px;margin:0 auto 10px;border:1px solid rgba(255,255,255,0.2)"></div>Monitor 1
+                </div>
+                <div style="height:46px;border-radius:7px;background:#080c15;border:1px solid rgba(255,255,255,0.16);padding:5px;text-align:center;font-size:7px;color:#94a3b8">
+                  <div style="width:24px;height:4px;background:#000;border-radius:9px;margin:0 auto 10px;border:1px solid rgba(255,255,255,0.2)"></div>Monitor 2
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="phone-caption"><span>7 dtk (420f)</span><span>Opsional -> 90s</span></div>
+        </div>
+        <div class="spec-col">
+          <div class="spec-header">
+            <div class="scene-id"><span class="id-chip">S11</span> AI Chat Global & Multi-Monitor</div>
+            <span class="timing-badge">01:21 - 01:28 • 7 dtk</span>
+          </div>
+          <div class="spec-grid">
+            <div class="source-box spec-block full">
+              <div class="spec-label">Sumber UI Asli Gili (100% Sama)</div>
+              <div class="spec-val"><code>QuickAiChatNotchCard.tsx</code> (<code>520 px</code> lebar asli) & <code>MonitorSelector.tsx</code> / multi-monitor Notch sinkron.</div>
+            </div>
+            <div class="spec-block">
+              <div class="spec-label">Deskripsi Vibes & Kamera</div>
+              <div class="spec-val">Shortcut global langsung manggil kartu Quick AI Chat asli buat nanya cepat tanpa pindah tab, plus dukungan Notch yang tetep rapi buat setup lebih dari satu monitor.</div>
+            </div>
+            <div class="spec-block">
+              <div class="spec-label">Transisi & Audio</div>
+              <div class="spec-val">Menciut ke adegan penutup (bisa dilebur agar total pas 90 dtk). <strong>SFX:</strong> Keystroke click (81.5s) + synth swell (85.0s).</div>
+            </div>
+            <div class="copy-box spec-block full">
+              <div class="spec-label">Teks Layar (Gen Z Jaksel)</div>
+              <div class="copy-quote">AI SHORTCUT & DUAL MONITOR: "Tekan Ctrl+Alt+A langsung keluar AI Chat. Setup multi-monitor juga aman."</div>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <!-- S12 -->
+      <article class="scene-card">
+        <div class="phone-wrap">
+          <div class="phone-stage">
+            <div class="tt-top-danger"><span>S12 • 01:28-01:36</span><span>Safe CTA Zone</span></div>
+            <div class="tt-right-danger"><span class="tt-icon-ghost"></span><span class="tt-icon-ghost"></span><span class="tt-icon-ghost"></span></div>
+            <div class="tt-bottom-danger"><div class="tt-bar-ghost" style="width:45%"></div><div class="tt-bar-ghost" style="width:72%"></div></div>
+            <div class="tt-safe-zone"></div>
+
+            <div class="tt-ui-stage" style="top:64px;bottom:98px;justify-content:space-between;text-align:center">
+              <div style="width:52px;height:8px;border-radius:999px;background:#000;border:1px solid rgba(255,255,255,0.2)"></div>
+
+              <div style="display:flex;flex-direction:column;align-items:center;gap:6px">
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="42" height="42" aria-label="Logo Gili">
+                  <g transform="translate(0 .5)">
+                    <path d="M8 76A52 50 0 0 1 112 76Z" fill="#2F7BFF" />
+                    <path d="M38 30.7A52 50 0 0 1 82 30.7V44A14 14 0 0 1 68 58H52A14 14 0 0 1 38 44Z" fill="#0B0F14" />
+                  </g>
+                </svg>
+                <div style="font-size:20px;font-weight:700;letter-spacing:-0.02em">Gili</div>
+                <div style="font-size:10px;color:#cbd5e1;line-height:1.35">Dari notch atas sampai taskbar dock bawah. Setup Windows lo, naik level.</div>
+                <div style="margin-top:4px;padding:7px 12px;border-radius:9px;background:#2563eb;font-size:8.5px;font-weight:600;color:#fff">Mau cobain di Windows lo? Cek link di bio atau pin komentar.</div>
+              </div>
+
+              <div class="sim-dock-916" style="height:22px;opacity:0.75">
+                <span class="sim-dot" style="width:9px;height:9px"></span><span class="sim-dot active" style="width:9px;height:9px"></span><span class="sim-dot" style="width:9px;height:9px"></span>
+              </div>
+            </div>
+          </div>
+          <div class="phone-caption"><span>8 dtk (480f)</span><span>Fade to black 400ms</span></div>
+        </div>
+        <div class="spec-col">
+          <div class="spec-header">
+            <div class="scene-id"><span class="id-chip">S12</span> Penutup: Nama, Penegas & CTA Link Bio</div>
+            <span class="timing-badge">01:28 - 01:36 • 8 dtk</span>
+          </div>
+          <div class="spec-grid">
+            <div class="source-box spec-block full">
+              <div class="spec-label">Sumber UI & Aset Asli Gili (100% Sama)</div>
+              <div class="spec-val"><code>NotchSurface.tsx</code> + <code>NavbarDock.tsx</code> asli + logo resmi <code>public/gili-icons/gili-icon-small.svg</code>.</div>
+            </div>
+            <div class="spec-block">
+              <div class="spec-label">Deskripsi Vibes & Kamera</div>
+              <div class="spec-val">Semua elemen ditaruh rapi di zona tengah aman (<code>x: 72..940, y: 220..1560</code>), bebas tombol Like kanan & caption bawah. Diam tenang 2.5 detik terakhir supaya CTA jelas dibaca.</div>
+            </div>
+            <div class="spec-block">
+              <div class="spec-label">Transisi & Audio</div>
+              <div class="spec-val">Fade to black 400 ms. <strong>SFX:</strong> Resolusi chord penutup + chime (92.5s).</div>
+            </div>
+            <div class="copy-box spec-block full">
+              <div class="spec-label">Teks Layar (Gen Z Jaksel)</div>
+              <div class="copy-quote">"Gili" | "Dari notch atas sampai taskbar dock bawah. Setup Windows lo, naik level." | "Mau cobain di Windows lo? Cek link di bio atau pin komentar."</div>
+            </div>
+          </div>
+        </div>
+      </article>
+
+    </div>
+
+    <!-- Bottom Cutdown Timeline & Decisions -->
+    <section class="bottom-section">
+      <h2>Peta Varian TikTok 9:16 (Satu Kode UI Asli, Semua Durasi)</h2>
+      <p class="sub">Semua varian ngimpor komponen asli Gili 100% tanpa duplikasi UI, tinggal atur kamera & <code>TIMELINE_PRESETS</code>.</p>
+
+      <div class="track-row">
+        <div class="track-label">TikTok Utama (9:16)</div>
+        <div class="track-bar">
+          <div class="track-seg seg-hook" style="width:4.2%">S01</div>
+          <div class="track-seg seg-notch" style="width:7.3%">S02</div>
+          <div class="track-seg seg-cc" style="width:7.3%">S03</div>
+          <div class="track-seg seg-media" style="width:9.4%">S04</div>
+          <div class="track-seg seg-shelf" style="width:9.4%">S05</div>
+          <div class="track-seg seg-todo" style="width:7.3%">S06</div>
+          <div class="track-seg seg-dock" style="width:6.2%">S07</div>
+          <div class="track-seg seg-mod" style="width:11.4%">S08</div>
+          <div class="track-seg seg-fly" style="width:12.5%">S09</div>
+          <div class="track-seg seg-theme" style="width:9.4%">S10</div>
+          <div class="track-seg seg-ai" style="width:7.3%">S11</div>
+          <div class="track-seg seg-cta" style="width:8.3%">S12</div>
+        </div>
+        <div class="track-total">96 dtk</div>
+      </div>
+
+      <div class="track-row">
+        <div class="track-label">TikTok Cutdown 30s</div>
+        <div class="track-bar">
+          <div class="track-seg seg-hook" style="width:8.3%">2.5s</div>
+          <div class="track-seg seg-notch" style="width:11.7%">3.5s</div>
+          <div class="track-seg seg-media" style="width:13.3%">S04 4s</div>
+          <div class="track-seg seg-shelf" style="width:15.0%">S05 4.5s</div>
+          <div class="track-seg seg-mod" style="width:18.3%">S07+08 5.5s</div>
+          <div class="track-seg seg-fly" style="width:11.7%">S09 3.5s</div>
+          <div class="track-seg seg-theme" style="width:11.7%">S10 3.5s</div>
+          <div class="track-seg seg-cta" style="width:10.0%">3.0s</div>
+        </div>
+        <div class="track-total">30 dtk</div>
+      </div>
+
+      <div class="track-row">
+        <div class="track-label">TikTok Teaser 15s</div>
+        <div class="track-bar">
+          <div class="track-seg seg-hook" style="width:13.3%">2s</div>
+          <div class="track-seg seg-notch" style="width:16.7%">2.5s</div>
+          <div class="track-seg seg-shelf" style="width:16.7%">S05 2.5s</div>
+          <div class="track-seg seg-mod" style="width:20.0%">Dock 3s</div>
+          <div class="track-seg seg-theme" style="width:16.7%">S10 2.5s</div>
+          <div class="track-seg seg-cta" style="width:16.6%">2.5s</div>
+        </div>
+        <div class="track-total">15 dtk</div>
+      </div>
+
+      <div class="decisions-box">
+        <h3>4 Keputusan Pemilik Biar V2 Bisa Dikunci (<code>LANJUT V3</code>)</h3>
+        <ol>
+          <li><strong>Audio:</strong> Mau pakai <strong>Opsi (a)</strong> BGM chill + UI SFX + teks Gen Z Jaksel tanpa narasi (recommended buat TikTok), atau <strong>Opsi (b)</strong> pakai voiceover (VO)? Trek musiknya dari kamu atau kami carikan yang CC0/aman?</li>
+          <li><strong>Bahasa Dock & Kejujuran Modul:</strong> Setuju infoin Dock sebagai <em>Nempel (anchored), Melayang (floating), lebar auto ngepasin app + Auto-Hide</em>, misahin <em>System Monitor</em> (CPU/RAM/Wi-Fi) sama modul <em>GPU & Suhu</em> (NVML), dan nyorot modul yang udah berfungsi penuh aja?</li>
+          <li><strong>Adegan S11 (<code>96 dtk</code> vs <code>90 dtk</code>):</strong> Quick AI Chat (<code>Ctrl+Alt+A</code>) & Multi-Monitor mau dimasukin di <code>S11</code> (total 96 dtk), atau skip biar fokus murni Notch s.d. Dock (total 90 dtk)?</li>
+          <li><strong>Link Bio/CTA, EN, & 16:9:</strong> Link download/akun komunitas mana yang ditaruh di ending, perlu bikin subtitle Bahasa Inggris juga gak, dan cadangan format <code>16:9</code> masih dibutuhin gak?</li>
+        </ol>
+      </div>
+    </section>
+  </div>
+</body>
+</html>

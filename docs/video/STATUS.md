@@ -10,7 +10,7 @@ Dokumen serah terima status proyek video perkenalan Gili (protokol P7). Setiap a
 - **Langkah Selesai**:
   - `V0` (Persiapan proyek Remotion, struktur folder, font Inter resmi, dan uji render 3 detik)
   - `V1` (Inventaris fitur, klasifikasi status jujur `BERFUNGSI`/`SEBAGIAN`/`HANYA DESAIN`, bahan visual, kelayakan reuse, dan nilai jual utama pada `docs/video/V1-inventaris.md`)
-- **Langkah Aktif**: Berhenti di akhir `V1`, menunggu arahan pemilik untuk lanjut ke `V2` (Brief Kreatif dan Storyboard, gerbang keras)
+- **Langkah Aktif**: `V2` selesai direvisi penuh sesuai 3 mandat pemilik (`TikTok 9:16`, `UI Asli Gili 100% Tanpa UI Baru`, `Bahasa Gen Z Jaksel`) pada `docs/video/V2-brief.md` dan `docs/video/V2-storyboard.html`, berhenti di Gerbang Keras `V2` menunggu jawaban 4 keputusan & persetujuan pemilik (`LANJUT V3` / `lanjut`) sebelum membangun `V3`.
 - **Status Kode Aplikasi Gili**: Tidak diubah sama sekali (protokol P5)
 
 ---
@@ -20,11 +20,11 @@ Dokumen serah terima status proyek video perkenalan Gili (protokol P7). Setiap a
 | Langkah | Nama | Status | Tanggal Selesai | Catatan |
 |---|---|---|---|---|
 | V0 | Persiapan | LULUS [TERVERIFIKASI] | 2026-11-15 | Uji render 3 detik `V0Test` dan font Inter terverifikasi dari frame PNG (`105755c`) |
-| V1 | Inventaris Fitur dan Bahan Visual (Baca Saja) | LULUS | 2026-11-15 | Dokumen `docs/video/V1-inventaris.md` lengkap mencakup seluruh area Notch s.d. Taskbar Dock + 40 modul + 6 flyout + fitur tambahan |
-| V2 | Brief Kreatif dan Storyboard (Gerbang Keras) | BELUM DIMULAI | - | Menunggu persetujuan `lanjut` / `LANJUT V2` |
+| V1 | Inventaris Fitur dan Bahan Visual (Baca Saja) | LULUS | 2026-11-15 | Dokumen `docs/video/V1-inventaris.md` lengkap mencakup seluruh area Notch s.d. Taskbar Dock + 40 modul + 6 flyout + fitur tambahan (`53bf01e`) |
+| V2 | Brief Kreatif dan Storyboard (Gerbang Keras) | MENUNGGU PERSETUJUAN | 2026-11-15 | Versi revisi TikTok `9:16` (`1080x1920 @ 60fps`), 12 adegan (`96 dtk` / `90 dtk` tanpa opsional S11), 100% komponen UI asli Gili, dan copy Gen Z Jaksel di `docs/video/V2-brief.md` & `docs/video/V2-storyboard.html`; menunggu kunci & persetujuan `LANJUT V3` / `lanjut` |
 | V3 | Sistem Dasar Video | BELUM DIMULAI | - | Menunggu `V2` dikunci dan disetujui (`lanjut` / `LANJUT V3`) |
 | V4 | Adegan Perintis (Gerbang Keras) | BELUM DIMULAI | - | Menunggu `V3` selesai dan disetujui |
-| V5+ | Produksi Lanjutan, Audio, Varian 9:16, Render Final | BELUM DIMULAI | - | Sesuai alur setelah `V4` |
+| V5+ | Produksi Lanjutan, Audio, Cutdown 30s/15s, Render Final | BELUM DIMULAI | - | Sesuai alur setelah `V4` |
 
 ---
 
@@ -32,7 +32,11 @@ Dokumen serah terima status proyek video perkenalan Gili (protokol P7). Setiap a
 
 - **2026-11-15 (V0)**: Inisiasi proyek video perkenalan Gili berbasis Remotion (`remotion@4.0.543`) dengan protokol P1 sampai P8, dimulai dari langkah `V0`.
 - **2026-11-15 (Pembaruan Protokol P1)**: Pemilik memberi persetujuan `LANJUT V1` dan melonggarkan aturan kalimat persetujuan P1: jika pemilik menjawab `lanjut`, agen boleh langsung memproses langkah berikutnya `V(x+1)` tanpa menuntut ketikan persis `LANJUT Vx`. Gerbang keras (`V2` dan `V4`) tetap menunggu konfirmasi sebelum melampauinya.
-- *(Menunggu jawaban pemilik pada 4 butir keputusan di akhir `V1` dan konfirmasi `lanjut` untuk memulai `V2`.)*
+- **2026-11-15 (Mulai V2)**: Pemilik menjawab `LANJUT` untuk menyusun brief & storyboard `V2`. Empat butir keputusan teknis/aset dibawa ke Bagian 9 `docs/video/V2-brief.md` dan daftar keputusan `docs/video/V2-storyboard.html`.
+- **2026-11-15 (Mandat V2 - TikTok 9:16)**: Pemilik menetapkan format utama video untuk TikTok vertikal `9:16` (`1080 x 1920 px`, `60 fps`), dilengkapi rencana cutdown `30 detik` dan `15 detik`.
+- **2026-11-15 (Mandat V2 - Aturan Ketat 100% UI Asli Gili)**: Pemilik mewajibkan tampilan UI di video 100% identik dengan UI asli aplikasi Gili (tidak boleh membuat UI baru, menyederhanakan, atau mendesain ulang komponen; layar lebar diadaptasi lewat virtual camera pan/zoom/scroll dan hanya mengganti teks sensitif/pribadi menjadi dummy netral).
+- **2026-11-15 (Mandat V2 - Bahasa Gen Z Jaksel)**: Pemilik menetapkan seluruh teks kinetik di layar, caption TikTok, dan deskripsi/naskah memakai bahasa Gen Z Jaksel yang santai dan tidak kaku (label internal UI asli Gili tetap utuh sesuai aplikasi).
+- *(Gerbang Keras V2 aktif: menunggu persetujuan brief + jawaban 4 butir keputusan dengan `LANJUT V3` atau `lanjut` sebelum membangun sistem/adegan di `V3`.)*
 
 ---
 
