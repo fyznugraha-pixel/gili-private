@@ -5,14 +5,22 @@ import { ControlCenterPanel, FocusModeType } from "../../../../src/components/ui
 import { SystemMonitorPanel } from "../../../../src/components/ui/SystemMonitorPanel";
 import { MediaExpandedPanel } from "../../../../src/components/ui/MediaExpandedPanel";
 import { DropShelfPanel } from "../../../../src/components/ui/DropShelfPanel";
+import { DropShelfTransferModal } from "../../../../src/components/ui/shelf/DropShelfTransferModal";
+import { QuickAiChatNotchCard } from "../../../../src/components/ui/aichat/QuickAiChatNotchCard";
 import { QuickTodoNotchCard } from "../../../../src/components/ui/QuickTodoNotchCard";
 import { WaterNotchToast } from "../../../../src/components/ui/water/WaterNotchToast";
+import type { TodoItem } from "../../../../src/services/todoUtils";
+import type {
+  ShelfTransferMode,
+  ShelfTransferProgressPayload,
+} from "../../../../src/types/shelfTransfer";
 import {
   createDemoFocusModeOptions,
   DEMO_BATTERY,
   DEMO_FIXED_DATE,
   DEMO_LYRICS_DATA,
   DEMO_MEDIA_PAYLOAD,
+  DEMO_SHELF_SESSION,
   DEMO_STASHED_FILES,
   DEMO_TODO_ITEMS,
   DEMO_WATER_DATA,
@@ -21,6 +29,7 @@ import {
 import { GILI_ACCENTS, GiliThemeMode } from "../../theme/tokens";
 import { clampedInterpolate } from "../../theme/timing";
 import { GiliNotchShell, NotchVisualState } from "./GiliNotchShell";
+import { useGiliDelayRender } from "./GiliNativeHost";
 
 export type NotchPanelTab =
   | "idle_compact"
@@ -31,6 +40,7 @@ export type NotchPanelTab =
   | "media_lyrics"
   | "drop_shelf"
   | "quick_todo"
+  | "quick_ai"
   | "water_toast";
 
 interface GiliNotchShowcaseProps {
@@ -44,6 +54,10 @@ interface GiliNotchShowcaseProps {
   focusMode?: FocusModeType;
   isHotspotOn?: boolean;
   mediaSecondsOffset?: number;
+  transferModalMode?: ShelfTransferMode;
+  transferProgress?: Record<string, ShelfTransferProgressPayload>;
+  todoItemsOverride?: TodoItem[];
+  displayLevelOverride?: number;
 }
 
 const noop = () => undefined;
@@ -77,7 +91,15 @@ export const GiliNotchShowcase: React.FC<GiliNotchShowcaseProps> = ({
   focusMode = "Normal",
   isHotspotOn = false,
   mediaSecondsOffset = 0,
+  transferModalMode = "idle",
+  transferProgress = {},
+  todoItemsOverride,
+  displayLevelOverride,
 }) => {
+  useGiliDelayRender(
+    transferModalMode !== "idle" ? "Notch-QRTransfer" : "Notch-Panel",
+    transferModalMode !== "idle" ? 130 : 40
+  );
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const volumeAdjustRef = useRef(false);
@@ -92,6 +114,8 @@ export const GiliNotchShowcase: React.FC<GiliNotchShowcaseProps> = ({
       ? "hover"
       : panel === "quick_todo"
       ? "quick_todo"
+      : panel === "quick_ai"
+      ? "quick_ai"
       : panel === "water_toast"
       ? "water_toast"
       : "expanded";
@@ -204,7 +228,7 @@ export const GiliNotchShowcase: React.FC<GiliNotchShowcaseProps> = ({
           <div className="relative w-full h-full min-w-0 overflow-hidden">
             {panel === "control_center" && (
               <ControlCenterPanel
-                displayLevel={clampedInterpolate(frame, [0, 90], [72, 86])}
+                displayLevel={displayLevelOverride ?? clampedInterpolate(frame, [0, 90], [72, 86])}
                 onSetDisplayLevel={noop}
                 brightnessMode="manual"
                 onSetBrightnessMode={noop}
@@ -252,12 +276,24 @@ export const GiliNotchShowcase: React.FC<GiliNotchShowcaseProps> = ({
             )}
 
             {panel === "drop_shelf" && (
-              <DropShelfPanel
-                files={DEMO_STASHED_FILES}
-                onRemoveFile={noop}
-                onClearAll={noop}
-                isDragOver={false}
-              />
+              <>
+                <DropShelfPanel
+                  files={DEMO_STASHED_FILES}
+                  onRemoveFile={noop}
+                  onClearAll={noop}
+                  isDragOver={false}
+                />
+                {transferModalMode !== "idle" && (
+                  <DropShelfTransferModal
+                    mode={transferModalMode}
+                    session={DEMO_SHELF_SESSION}
+                    incomingProgress={transferProgress}
+                    activeDeviceName="HP Studio"
+                    onClose={noop}
+                    onCancel={noop}
+                  />
+                )}
+              </>
             )}
           </div>
         </PanelFrame>
@@ -265,7 +301,7 @@ export const GiliNotchShowcase: React.FC<GiliNotchShowcaseProps> = ({
 
       {panel === "quick_todo" && (
         <QuickTodoNotchCard
-          todoItems={DEMO_TODO_ITEMS}
+          todoItems={todoItemsOverride ?? DEMO_TODO_ITEMS}
           optAccent={GILI_ACCENTS.sapphire}
           optLanguage="id"
           shortcutLabel="Alt + T"
@@ -275,6 +311,16 @@ export const GiliNotchShowcase: React.FC<GiliNotchShowcaseProps> = ({
           onDeleteTodo={noop}
           onCancel={noop}
           onOpenTodoList={noop}
+        />
+      )}
+
+      {panel === "quick_ai" && (
+        <QuickAiChatNotchCard
+          isIsland={isIsland}
+          shortcutLabel="Ctrl + Alt + A"
+          optLanguage="id"
+          onOpenFullChat={noop}
+          onCancel={noop}
         />
       )}
 

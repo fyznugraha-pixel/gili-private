@@ -6,7 +6,9 @@ interface LaptopScreenFrameProps {
   screenHeight?: number;
   scale?: number;
   wallpaper?: WallpaperVariant;
+  wallpaperMix?: number;
   showMockWorkspace?: boolean;
+  desktopContentSlot?: React.ReactNode;
   notchSlot?: React.ReactNode;
   dockSlot?: React.ReactNode;
   dockBottomOffset?: number;
@@ -124,7 +126,9 @@ export const LaptopScreenFrame: React.FC<LaptopScreenFrameProps> = ({
   screenHeight = 640,
   scale = 1,
   wallpaper = "darkSapphire",
+  wallpaperMix,
   showMockWorkspace = true,
+  desktopContentSlot,
   notchSlot,
   dockSlot,
   dockBottomOffset = 0,
@@ -187,8 +191,9 @@ export const LaptopScreenFrame: React.FC<LaptopScreenFrameProps> = ({
               boxShadow: "inset 0 0 0 1px rgba(255, 255, 255, 0.08)",
             }}
           >
-            <GiliWallpaper variant={wallpaper} />
+            <GiliWallpaper variant={wallpaper} vibrantMix={wallpaperMix} />
             {showMockWorkspace && <WorkspaceBackdropWindow width={screenWidth} height={screenHeight} />}
+            {desktopContentSlot}
 
             {notchSlot && (
               <div style={{ position: "absolute", top: 0, left: 0, right: 0, display: "flex", justifyContent: "center", zIndex: 30 }}>

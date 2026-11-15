@@ -15,14 +15,15 @@ interface FeatureBadgeProps {
 export const FeatureBadge: React.FC<FeatureBadgeProps> = ({
   label,
   accentColor = GILI_ACCENTS.sapphire,
-  dot = true,
+  dot = false,
   delayFrames = 0,
   fontSize = 18,
   alignSelf = "flex-start",
 }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
-  const progress = giliSpring(frame, fps, "snappy", delayFrames);
+  const effectiveFrame = delayFrames === 0 ? frame + 5 : frame;
+  const progress = giliSpring(effectiveFrame, fps, "snappy", delayFrames);
 
   return (
     <div

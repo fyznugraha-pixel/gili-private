@@ -6,7 +6,8 @@ import {
   NavbarConfig,
   NavbarModuleConfig,
 } from "../../../src/types/navbar";
-import type { MediaPayload } from "../../../src/types";
+import type { MediaPayload, LyricsPayload } from "../../../src/services/mediaLyricsStore";
+import type { ShelfSessionInfo } from "../../../src/types/shelfTransfer";
 import type { LyricsData } from "../../../src/services/lyrics/types";
 import type { StashedFile } from "../../../src/components/ui/DropShelfPanel";
 import type { TodoItem } from "../../../src/services/todoUtils";
@@ -86,6 +87,46 @@ export const DEMO_STASHED_FILES: StashedFile[] = [
     thumbnail: MOCK_MEDIA_STATE.album_art,
   },
 ];
+
+export const DEMO_MINIPLAYER_MEDIA: MediaPayload = {
+  ...DEMO_MEDIA_PAYLOAD,
+  thumbnail: MOCK_MEDIA_STATE.album_art,
+};
+
+export const DEMO_MINIPLAYER_LYRICS: LyricsPayload = {
+  artist: DEMO_MEDIA_PAYLOAD.artist,
+  title: DEMO_MEDIA_PAYLOAD.title,
+  state: "synced",
+  synced: DEMO_LYRICS_DATA.synced,
+  lines: DEMO_LYRICS_DATA.lines,
+  provider: DEMO_LYRICS_DATA.provider || "lrclib",
+  provider_name: DEMO_LYRICS_DATA.providerName || "Studio Lyrics",
+  offset: 0,
+};
+
+export const DEMO_SHELF_SESSION: ShelfSessionInfo = {
+  token: "gili-p2p-demo-4821",
+  url: "http://192.168.1.24:48120/d/gili-p2p-demo-4821",
+  port: 48120,
+  local_ip: "192.168.1.24",
+  expires_in_sec: 295,
+  mode: "send",
+  computer_name: "Studio-Laptop",
+  files: [
+    {
+      name: "Brief_Desain.pdf",
+      size: 2516582,
+      size_formatted: "2.4 MB",
+      path: "C:\\Studio\\Brief_Desain.pdf",
+    },
+    {
+      name: "Palet_Gili_v3.png",
+      size: 1363148,
+      size_formatted: "1.3 MB",
+      path: "C:\\Studio\\Palet_Gili_v3.png",
+    },
+  ],
+};
 
 export const DEMO_TODO_ITEMS: TodoItem[] = [
   {

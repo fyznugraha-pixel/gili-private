@@ -12,8 +12,9 @@ Dokumen serah terima status proyek video perkenalan Gili (protokol P7). Setiap a
   - `V1` (Inventaris fitur, klasifikasi status jujur `BERFUNGSI`/`SEBAGIAN`/`HANYA DESAIN`, bahan visual, kelayakan reuse, dan nilai jual utama pada `docs/video/V1-inventaris.md`)
   - `V2` (Brief kreatif & storyboard `docs/video/V2-brief.md` + `docs/video/V2-storyboard.html`, disetujui pemilik lewat `lnjut`)
   - `V3` (Sistem dasar video: token, preset 9:16 & 16:9, `LaptopScreenFrame`, komponen dasar, shim deterministik Tauri/Windows, komponen UI asli Gili Solid & Liquid, serta komposisi uji `V3SystemTest` & `V3SystemTest16x9`)
-- **Langkah Aktif**: `V3` selesai dan terverifikasi (`LULUS [TERVERIFIKASI]`). Menunggu persetujuan pemilik (`LANJUT V4` atau `lanjut`) untuk masuk ke Gerbang Keras `V4: Adegan Perintis`.
-- **Status Kode Aplikasi Gili**: Tidak diubah sama sekali (protokol P5)
+  - `V4` (Video `60 detik` / `3600 frame @ 60 fps` 9 chapter fitur lengkap Gili + `SoundtrackLayer` BGM/SFX 30 cue dalam `V4Pioneer` & `V4Pioneer16x9`, layout `9:16` Remotion UI Top-Full `1080px` + Copy Gen Z Jaksel di Bawah, transisi kontinyu bebas kedip hitam)
+- **Langkah Aktif**: `V4` diperluas menjadi `60.01s` & terverifikasi (`LULUS UJI RENDER [TERVERIFIKASI]`). Berhenti di Gerbang Keras `V4`, menunggu persetujuan eksplisit pemilik (`LANJUT V5` atau `lanjut`) untuk melanjutkan ke `V5+`.
+- **Status Kode Aplikasi Gili**: Tidak diubah sama sekali (`src/` dan `src-tauri/` utuh bersih, protokol P5)
 
 ---
 
@@ -24,9 +25,9 @@ Dokumen serah terima status proyek video perkenalan Gili (protokol P7). Setiap a
 | V0 | Persiapan | LULUS [TERVERIFIKASI] | 2026-11-15 | Uji render 3 detik `V0Test` dan font Inter terverifikasi dari frame PNG (`105755c`) |
 | V1 | Inventaris Fitur dan Bahan Visual (Baca Saja) | LULUS | 2026-11-15 | Dokumen `docs/video/V1-inventaris.md` lengkap mencakup seluruh area Notch s.d. Taskbar Dock + 40 modul + 6 flyout + fitur tambahan (`53bf01e`) |
 | V2 | Brief Kreatif dan Storyboard (Gerbang Keras) | DISETUJUI & DIKUNCI | 2026-11-15 | Brief `9:16` (`1080x1920 @ 60fps`), 100% UI asli Gili, dan copy Gen Z Jaksel pada `docs/video/V2-brief.md` & `docs/video/V2-storyboard.html` disetujui pemilik (`46c143d`, `lnjut`) |
-| V3 | Sistem Dasar Video | LULUS [TERVERIFIKASI] | 2026-11-15 | Token, komponen dasar (`LaptopScreenFrame`, `ScreenFrame`, `CameraStage`, `AnimatedCursor`, `KineticHeadline`), komponen UI asli Gili (`Solid` & `Liquid`, 6 flyout, 40+ modul), `tsc=0`, `eslint=0`, 8 PNG (`9:16` & `16:9`) tanpa 404, serta MP4 480 frame `V3SystemTest` terverifikasi |
-| V4 | Adegan Perintis (Gerbang Keras) | BELUM DIMULAI | - | Menunggu persetujuan pemilik (`LANJUT V4` / `lanjut`) |
-| V5+ | Produksi Lanjutan, Audio, Cutdown 30s/15s, Render Final | BELUM DIMULAI | - | Sesuai alur setelah `V4` |
+| V3 | Sistem Dasar Video | LULUS [TERVERIFIKASI] | 2026-11-15 | Token, komponen dasar (`LaptopScreenFrame`, `ScreenFrame`, `CameraStage`, `AnimatedCursor`, `KineticHeadline`), komponen UI asli Gili (`Solid` & `Liquid`, 6 flyout, 40+ modul), `tsc=0`, `eslint=0`, 8 PNG (`9:16` & `16:9`) tanpa 404, serta MP4 480 frame `V3SystemTest` terverifikasi (`32c9acf`) |
+| V4 | Adegan Perintis & Ekspansi 1 Menit Continuous (Gerbang Keras) | LULUS UJI RENDER [TERVERIFIKASI] - MENUNGGU PERSETUJUAN | 2026-11-15 | 9 chapter fitur lengkap (`3600f` / `60.01s` @ `60fps`), layout `9:16` Top-Full UI + Copy Bawah (`PioneerSplitLayout`), transisi kontinyu tanpa kedip hitam antar scene, 7 aset audio WAV prosedural CC0 (30 cue SFX + BGM looping), `tsc=0`, `eslint=0`, 10+ keyframe batas & 8 ekstrak MP4 + `out/v4-pioneer-9x16.mp4` (`20,490,318` byte, peak `-6.82 dB`, RMS `-32.23 dB`, clipped `0`) terverifikasi. Menunggu `LANJUT V5` |
+| V5+ | Produksi Lanjutan, Seluruh Adegan S03-S12, Cutdown 30s/15s, Render Final | BELUM DIMULAI | - | Menunggu persetujuan Gerbang Keras V4 |
 
 ---
 
@@ -39,7 +40,8 @@ Dokumen serah terima status proyek video perkenalan Gili (protokol P7). Setiap a
 - **2026-11-15 (Mandat V2 - Aturan Ketat 100% UI Asli Gili)**: Pemilik mewajibkan tampilan UI di video 100% identik dengan UI asli aplikasi Gili (tidak boleh membuat UI baru, menyederhanakan, atau mendesain ulang komponen; layar lebar diadaptasi lewat virtual camera pan/zoom/scroll dan hanya mengganti teks sensitif/pribadi menjadi dummy netral).
 - **2026-11-15 (Mandat V2 - Bahasa Gen Z Jaksel)**: Pemilik menetapkan seluruh teks kinetik di layar, caption TikTok, dan deskripsi/naskah memakai bahasa Gen Z Jaksel yang santai dan tidak kaku (label internal UI asli Gili tetap utuh sesuai aplikasi).
 - **2026-11-15 (Mulai V3 + Permintaan Bingkai Laptop)**: Pemilik menyetujui lanjut ke `V3` (`lnjut`) dan meminta penambahan bingkai layar laptop agar notch dan dock tampil dalam konteks layar Windows utuh (`LaptopScreenFrame`), bukan notch melayang sendirian.
-- *(Langkah V3 selesai dan terverifikasi: menunggu persetujuan `LANJUT V4` atau `lanjut` sebelum membangun adegan perintis di Gerbang Keras `V4`.)*
+- **2026-11-15 (Mandat V4 - Ekspansi 1 Menit, Top-Full UI, dan Transisi Kontinyu Bebas Kedip Hitam)**: Pemilik meminta perluasan durasi ke `1 menit` (`3600` frame), eksplorasi penuh fitur Gili (Notch Control Center, System Monitor, Media Karaoke Lyrics & Mini Player, Drag File Shelf + QR LAN P2P, Water Toast + Quick To-Do + Quick AI Chat, Taskbar Dock Solid/Liquid & Auto-Fit, Galeri `40+` Modul, `6` System Flyout, serta Tema Solid Obsidian vs Liquid Glass), layout `9:16` Remotion Top-Full (`y=96..1086`) dengan teks di bawah (`y=1128`), serta penyambungan gerakan kamera/cursor/UI langsung tanpa kedip hitam di pergantian scene.
+- *(Langkah V4 selesai dan terverifikasi penuh pada durasi `60.01s`: menunggu persetujuan `LANJUT V5` atau `lanjut` sebelum memproduksi cutdown `30s`/`15s` dan render final `V5+`.)*
 
 ---
 
@@ -111,3 +113,28 @@ npx remotion render out/bundle V3SystemTest out/v3-test-9x16.mp4 --overwrite
   - `video/out/v3-frames-9x16/f020-idle.png`, `f075-cc.png`, `f180-media.png`, `f300-dock.png`, `f420-flyouts.png`
   - `video/out/v3-frames-16x9/f075-cc.png`, `f300-dock.png`, `f420-flyouts.png`
 - **Cakupan Komponen Asli Terverifikasi**: `LaptopScreenFrame` (bezel + window kerja abstrak + top Notch + bottom Dock), morphing Notch (`compact` ke `idle_media` ke `ControlCenterPanel` dalam `PanelFrame`), `MediaExpandedPanel` (Liquid Glass + lirik), `DropShelfPanel`, `QuickTodoNotchCard`, `WaterNotchToast`, 3 varian `NavbarDock` (`solidAnchored`, `solidFloating`, `liquidFloating`), modal `AddModuleDialog` (40 modul), dan 6 system flyout (`Start`, `QuickSettings`, `AudioMixer`, `NotificationsCalendar`, `Search`, `Tray`) dalam tema Solid dan Liquid.
+
+---
+
+## Hasil Uji Render V4 (`V4Pioneer` `60 Detik Continuous Top-Full`) [TERVERIFIKASI]
+
+- **Komposisi Utama**: `V4Pioneer` (`1080x1920`, `60 fps`, `3600 frame` / `00:01:00.01`) serta varian parametrik `V4Pioneer16x9` (`1920x1080`, `60 fps`, `3600 frame`)
+- **9 Chapter Terintegrasi (`V4PioneerScene.tsx`)**:
+  1. `S01HookScene` (`0..240f`): Desktop berantakan menuju bersih bersama Gili Notch + Dock
+  2. `S02NotchScene` (`240..570f`): Notch hover -> Control Center (DND Fokus, Hotspot, brightness)
+  3. `S03MediaSysScene` (`570..1080f`): Monitor Sistem real-time -> Media & lirik sinkron -> Mini Player melayang
+  4. `S04ShelfScene` (`1080..1530f`): Drag berkas ke Drop Shelf -> Kirim & terima LAN QR P2P
+  5. `S05ProductivityScene` (`1530..1980f`): Water Toast -> Quick To-Do (`Ctrl+Alt+T`) -> Quick AI (`Ctrl+Alt+A`) -> sweep ke Dock
+  6. `S07DockScene` (`1980..2400f`, `S06` di timeline): Dock Anchored/Floating, auto-fit width, dan Liquid Glass blur
+  7. `S07ModulesGalleryScene` (`2400..2820f`): Galeri `AddModuleDialog` (`Semua 40`, `Sistem 12`, `Produktif 16`) + Dock widget padat
+  8. `S08FlyoutsScene` (`2820..3240f`): Semua `6` flyout sistem (`Start`, `Search`, `Quick Settings`, `Volume Mixer`, `Notifikasi & Kalender`, `System Tray`)
+  9. `S09FinaleScene` (`3240..3600f`): Komparasi Solid Obsidian vs Liquid Glass + Laptop Liquid Finale & CTA
+- **Arsitektur Layout & Kontinuitas**:
+  - `PioneerSplitLayout`: Mode `9:16` menempatkan showcase Remotion/Gili penuh selebar `1080px` di atas (`y=96..1086`) dan teks Gen Z Jaksel di bawah (`y=1128`, lebar `876px` di atas batas caption TikTok).
+  - Transisi Bebas Kedip Hitam: Wrapper fade-to-black `SceneTransition` dihapus dari adegan perintis; ukuran stage `1080x960 @ 0.96`, kamera `zoom`/`panX`/`panY`, posisi `AnimatedCursor`, `Notch`, `Dock`, slider `displayLevelOverride`, dan `vibrantMix` wallpaper `GiliWallpaper` disambungkan persis pada ke-8 batas transisi (`240, 570, 1080, 1530, 1980, 2400, 2820, 3240`), beserta pre-roll awal `FeatureBadge`/`KineticHeadline` saat `delayFrames=0`.
+- **Validasi Kode & Bundle**: `npx tsc --noEmit` keluar kode `0`, `npx eslint src` keluar kode `0`, `npx remotion bundle src/index.ts --out-dir=out/bundle --log=error` keluar kode `0`, serta zero em-dash/en-dash (`[\u2013\u2014]`) pada `video/src/` & `docs/video/`.
+- **Metrik MP4 Final (`video/out/v4-pioneer-9x16.mp4`)**:
+  - **Codec & Stream Video**: `h264 (avc1)`, `yuv420p(progressive)`, `1080x1920`, `60 fps`, `2401 kb/s` video (`2731 kb/s` total), `--crf=16`
+  - **Durasi & Ukuran**: `00:01:00.01`, `20,490,318` byte (`19.54 MiB`), waktu render `1182.31` detik (`exit=0`)
+  - **Stream Audio Terverifikasi**: `aac (mp4a)`, `48000 Hz`, `stereo`, `317 kb/s`, `5,761,024` sampel PCM 16-bit, Peak `-6.82 dB`, RMS `-32.23 dB`, `0` clipped samples
+  - **Inspeksi Visual**: 10 still pasangan batas transisi (`f0240`, `f0569/570`, `f1529/1530`, `f1979/1980`, `f2400`, `f2820`, `f3240`) + 8 frame ekstrak langsung dari MP4 (`4s`, `12s`, `22s`, `25.5s`, `33s`, `43s`, `54s`, `58s`) lolos pemeriksaan visual tanpa kedip hitam atau teks terpotong.

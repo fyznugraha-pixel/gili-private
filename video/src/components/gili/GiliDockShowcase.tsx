@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useMemo, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { NavbarDock } from "../../../../src/components/navbar/NavbarDock";
 import { AddModuleDialog } from "../../../../src/components/settingsWindow/navbar/AddModuleDialog";
 import {
@@ -11,13 +11,23 @@ import { useGiliDelayRender } from "./GiliNativeHost";
 
 export type DockShowcaseVariant = "solidAnchored" | "solidFloating" | "liquidFloating";
 
+export type ModalCategoryLabel =
+  | "Semua"
+  | "Produktif"
+  | "Sistem"
+  | "Media & estetika"
+  | "Gaya hidup";
+
 interface GiliDockShowcaseProps {
   variant: DockShowcaseVariant;
   scale?: number;
   width?: number;
   showAddModuleDialog?: boolean;
+  activeModalCategory?: ModalCategoryLabel;
+  modalScrollY?: number;
   modalHeight?: number;
   isLightMode?: boolean;
+  configOverride?: Partial<NavbarConfig>;
 }
 
 const noop = () => undefined;
@@ -27,10 +37,14 @@ export const GiliDockShowcase: React.FC<GiliDockShowcaseProps> = ({
   scale = 1,
   width = 880,
   showAddModuleDialog = false,
+  activeModalCategory,
+  modalScrollY = 0,
   modalHeight = 490,
   isLightMode = false,
+  configOverride,
 }) => {
   useGiliDelayRender(`GiliDock-${variant}`, 80);
+  const hostRef = useRef<HTMLDivElement>(null);
   const [modalStageReady, setModalStageReady] = useState(false);
 
   useLayoutEffect(() => {
@@ -39,21 +53,67 @@ export const GiliDockShowcase: React.FC<GiliDockShowcaseProps> = ({
     }
   }, [showAddModuleDialog]);
 
-  const config: NavbarConfig = useMemo(() => {
-    switch (variant) {
-      case "solidAnchored":
-        return DEMO_NAVBAR_CONFIG_SOLID_ANCHORED;
-      case "solidFloating":
-        return DEMO_NAVBAR_CONFIG_SOLID_FLOATING;
-      case "liquidFloating":
-        return DEMO_NAVBAR_CONFIG_LIQUID_FLOATING;
+  useEffect(() => {
+    if (!showAddModuleDialog || !modalStageReady) return;
+    const root = hostRef.current;
+    if (!root) return;
+
+    if (activeModalCategory) {
+      const buttons = root.querySelectorAll('[data-gili-modal-stage="true"] button');
+      for (const btn of Array.from(buttons)) {
+        const firstLabel = btn.querySelector("span")?.textContent?.trim();
+        if (firstLabel === activeModalCategory) {
+          (btn as HTMLButtonElement).click();
+          break;
+        }
+      }
     }
-  }, [variant]);
+
+    const scroller = root.querySelector('[data-gili-modal-stage="true"] .settings-scroll');
+    if (scroller) {
+      scroller.scrollTop = modalScrollY;
+    }
+  }, [showAddModuleDialog, modalStageReady, activeModalCategory, modalScrollY]);
+
+  // Keep Dock clock synchronized deterministically with Notch fixtures (19:30 Min, 15 Nov)
+  // so parallel Chromium render workers never drift across wall-clock minute boundaries.
+  useEffect(() => {
+    const root = hostRef.current;
+    if (!root) return;
+
+    const pinClock = () => {
+      const clockBtn = root.querySelector('[data-flyout-trigger="calendar"]');
+      if (!clockBtn) return;
+      const spans = clockBtn.querySelectorAll("span");
+      if (spans[0] && spans[0].textContent !== "19:30") {
+        spans[0].textContent = "19:30";
+      }
+      if (spans[1] && spans[1].textContent !== "Min, 15 Nov") {
+        spans[1].textContent = "Min, 15 Nov";
+      }
+    };
+
+    pinClock();
+    const observer = new MutationObserver(pinClock);
+    observer.observe(root, { childList: true, subtree: true, characterData: true });
+    return () => observer.disconnect();
+  });
+
+  const config: NavbarConfig = useMemo(() => {
+    const base =
+      variant === "solidAnchored"
+        ? DEMO_NAVBAR_CONFIG_SOLID_ANCHORED
+        : variant === "solidFloating"
+        ? DEMO_NAVBAR_CONFIG_SOLID_FLOATING
+        : DEMO_NAVBAR_CONFIG_LIQUID_FLOATING;
+    return configOverride ? { ...base, ...configOverride } : base;
+  }, [variant, configOverride]);
 
   const themeAttr = config.style === "liquid" ? "liquid" : "solid";
 
   return (
     <div
+      ref={hostRef}
       data-taskbar-theme={themeAttr}
       data-taskbar-light={isLightMode ? "true" : "false"}
       className="relative flex flex-col items-center"

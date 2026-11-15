@@ -9,6 +9,7 @@ export type NotchVisualState =
   | "hover"
   | "expanded"
   | "quick_todo"
+  | "quick_ai"
   | "water_toast";
 
 interface GiliNotchShellProps {
@@ -44,6 +45,11 @@ function resolveStateDimensions(state: NotchVisualState): { width: number; heigh
         width: GILI_NOTCH_SIZES.quickTodo.width,
         height: GILI_NOTCH_SIZES.quickTodo.heightExpanded,
       };
+    case "quick_ai":
+      return {
+        width: GILI_NOTCH_SIZES.quickAiChat.width,
+        height: GILI_NOTCH_SIZES.quickAiChat.heightIdle,
+      };
     case "water_toast":
       return {
         width: GILI_NOTCH_SIZES.waterToast.width,
@@ -76,7 +82,10 @@ export const GiliNotchShell: React.FC<GiliNotchShellProps> = ({
     heightOverride ?? Math.round(fromDims.height + (targetDims.height - fromDims.height) * t);
 
   const isExpanded =
-    visualState === "expanded" || visualState === "quick_todo" || width >= 400;
+    visualState === "expanded" ||
+    visualState === "quick_todo" ||
+    visualState === "quick_ai" ||
+    width >= 400;
   const isHover = visualState === "hover";
   const surfaceTokens = GILI_SURFACE_MODES[theme];
 

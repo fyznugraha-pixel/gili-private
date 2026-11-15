@@ -7,15 +7,20 @@ export type WallpaperVariant = "obsidian" | "darkSapphire" | "vibrantLiquid";
 interface GiliWallpaperProps {
   variant?: WallpaperVariant;
   intensity?: number;
+  vibrantMix?: number;
 }
 
 export const GiliWallpaper: React.FC<GiliWallpaperProps> = ({
   variant = "darkSapphire",
   intensity = 1,
+  vibrantMix,
 }) => {
   const frame = useCurrentFrame();
   const driftX = clampedInterpolate(frame, [0, 600], [-28, 36]);
   const driftY = clampedInterpolate(frame, [0, 600], [18, -24]);
+  const showSapphire = vibrantMix !== undefined ? vibrantMix < 0.99 : variant === "darkSapphire";
+  const showVibrant = vibrantMix !== undefined ? vibrantMix > 0.01 : variant === "vibrantLiquid";
+  const vibrantOpacity = vibrantMix !== undefined ? Math.max(0, Math.min(1, vibrantMix)) : 1;
 
   return (
     <AbsoluteFill
@@ -24,7 +29,7 @@ export const GiliWallpaper: React.FC<GiliWallpaperProps> = ({
         overflow: "hidden",
       }}
     >
-      {variant === "darkSapphire" && (
+      {showSapphire && (
         <>
           <div
             style={{
@@ -53,8 +58,8 @@ export const GiliWallpaper: React.FC<GiliWallpaperProps> = ({
         </>
       )}
 
-      {variant === "vibrantLiquid" && (
-        <>
+      {showVibrant && (
+        <div style={{ position: "absolute", inset: 0, opacity: vibrantOpacity }}>
           <div
             style={{
               position: "absolute",
@@ -107,7 +112,7 @@ export const GiliWallpaper: React.FC<GiliWallpaperProps> = ({
               opacity: 0.8 * intensity,
             }}
           />
-        </>
+        </div>
       )}
 
       {variant === "obsidian" && (

@@ -26,8 +26,9 @@ export const KineticHeadline: React.FC<KineticHeadlineProps> = ({
 }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
+  const effectiveFrame = delayFrames === 0 ? frame + 5 : frame;
 
-  const subtitleProgress = giliSpring(frame, fps, "gentle", delayFrames + lines.length * 4 + 4);
+  const subtitleProgress = giliSpring(effectiveFrame, fps, "gentle", delayFrames + lines.length * 4 + 4);
 
   return (
     <div
@@ -42,7 +43,7 @@ export const KineticHeadline: React.FC<KineticHeadlineProps> = ({
     >
       <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
         {lines.map((line, lineIndex) => {
-          const progress = giliSpring(frame, fps, "smooth", delayFrames + lineIndex * 4);
+          const progress = giliSpring(effectiveFrame, fps, "smooth", delayFrames + lineIndex * 4);
           const words = line.split(" ");
           return (
             <div
