@@ -1,7 +1,7 @@
 import React from "react";
 
 export const TRIGGER_FOCUS_RING =
-  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3882F6] focus-visible:ring-offset-1 focus-visible:ring-offset-transparent";
+  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--mod-accent-ink,#7cb3fa)] focus-visible:ring-offset-1 focus-visible:ring-offset-transparent";
 
 export function makeTriggerA11yProps(
   onActivate: () => void,

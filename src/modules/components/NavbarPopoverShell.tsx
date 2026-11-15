@@ -247,6 +247,7 @@ export const NavbarPopoverShell: React.FC<NavbarPopoverShellProps> = ({
         <div
           ref={popoverCardRef}
           data-module-popover
+          data-taskbar-light={isLightSurface ? "true" : "false"}
           role="dialog"
           aria-label={displayTitle}
           onClick={(e) => e.stopPropagation()}
@@ -256,44 +257,74 @@ export const NavbarPopoverShell: React.FC<NavbarPopoverShellProps> = ({
             left: coords ? `${coords.left}px` : "0px",
             top: coords ? `${coords.top}px` : "0px",
             visibility: coords ? "visible" : "hidden",
+            backgroundColor: "var(--mod-popover-bg)",
+            borderColor: "var(--mod-border)",
+            color: "var(--mod-text)",
             transition:
-              "left 0.2s cubic-bezier(0.22, 1, 0.36, 1), top 0.2s cubic-bezier(0.22, 1, 0.36, 1)",
+              "left var(--mod-dur-mid, 200ms) var(--mod-ease-out, cubic-bezier(0.22, 1, 0.36, 1)), top var(--mod-dur-mid, 200ms) var(--mod-ease-out, cubic-bezier(0.22, 1, 0.36, 1))",
           }}
           className={`${
             isLightSurface
-              ? "navbar-surface-light bg-[#f8fafc]/95 border-black/15 shadow-[0_20px_50px_rgba(15,23,42,0.18)] text-[#18181b]"
-              : "navbar-preview-dark bg-[#11131a]/95 border-white/15 shadow-[0_20px_50px_rgba(0,0,0,0.75)] text-white"
+              ? "navbar-surface-light shadow-[0_20px_50px_rgba(15,23,42,0.18)]"
+              : "navbar-preview-dark shadow-[0_20px_50px_rgba(0,0,0,0.75)]"
           } absolute z-50 ${
             width ? "" : widthClass
-          } max-w-[calc(100vw-24px)] max-h-[calc(100vh-24px)] overflow-y-auto p-3 rounded-[16px] backdrop-blur-2xl border flex flex-col gap-2.5 whitespace-normal break-words select-none animate-in fade-in zoom-in-95 duration-150`}
+          } max-w-[calc(100vw-24px)] max-h-[calc(100vh-24px)] overflow-y-auto p-3 rounded-[16px] backdrop-blur-2xl border flex flex-col gap-3 whitespace-normal break-words select-none animate-in fade-in zoom-in-95 duration-150`}
         >
           {(title || moduleId) && (
-            <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-white/[0.1] shrink-0 min-w-0">
-              <span className="text-[11px] font-semibold text-white/90 truncate min-w-0 flex-1">
+            <div
+              className="flex items-center justify-between gap-2 pb-2 border-b shrink-0 min-w-0"
+              style={{ borderColor: "var(--mod-divider)" }}
+            >
+              <span
+                className="font-semibold truncate min-w-0 flex-1 leading-tight"
+                style={{
+                  fontSize: "var(--mod-fs-lg, 0.9375rem)",
+                  color: "var(--mod-text)",
+                }}
+              >
                 {displayTitle}
               </span>
               {moduleId && (
                 <Tooltip content={viewSwitchTip} side="top" isLightMode={isLightSurface}>
-                  <div className="flex items-center bg-white/[0.06] rounded-[7px] p-0.5 border border-white/[0.08] shrink-0">
+                  <div
+                    className="flex items-center rounded-[8px] p-0.5 border shrink-0 gap-0.5"
+                    style={{
+                      backgroundColor: "var(--mod-chip-bg)",
+                      borderColor: "var(--mod-border)",
+                    }}
+                  >
                     <button
                       type="button"
                       onClick={(e) => handleSwitchView("compact", e)}
-                      className={`px-1.5 py-0.5 rounded-[5px] text-[9.5px] font-semibold transition-all cursor-pointer ${TRIGGER_FOCUS_RING} ${
-                        activeView === "compact"
-                          ? "bg-[#3882F6] text-[#ffffff]"
-                          : "text-zinc-300 hover:text-white"
-                      }`}
+                      aria-pressed={activeView === "compact"}
+                      style={{
+                        fontSize: "var(--mod-fs-xs, 0.6875rem)",
+                        ...(activeView === "compact"
+                          ? {
+                              backgroundColor: "var(--mod-accent-fill)",
+                              color: "var(--mod-accent-text)",
+                            }
+                          : { color: "var(--mod-text-muted)" }),
+                      }}
+                      className={`px-2 py-0.5 rounded-[6px] font-medium transition-colors cursor-pointer ${TRIGGER_FOCUS_RING}`}
                     >
                       {tx(lang, "Icon", "Ikon")}
                     </button>
                     <button
                       type="button"
                       onClick={(e) => handleSwitchView("full", e)}
-                      className={`px-1.5 py-0.5 rounded-[5px] text-[9.5px] font-semibold transition-all cursor-pointer ${TRIGGER_FOCUS_RING} ${
-                        activeView === "full"
-                          ? "bg-[#3882F6] text-[#ffffff]"
-                          : "text-zinc-300 hover:text-white"
-                      }`}
+                      aria-pressed={activeView === "full"}
+                      style={{
+                        fontSize: "var(--mod-fs-xs, 0.6875rem)",
+                        ...(activeView === "full"
+                          ? {
+                              backgroundColor: "var(--mod-accent-fill)",
+                              color: "var(--mod-accent-text)",
+                            }
+                          : { color: "var(--mod-text-muted)" }),
+                      }}
+                      className={`px-2 py-0.5 rounded-[6px] font-medium transition-colors cursor-pointer ${TRIGGER_FOCUS_RING}`}
                     >
                       {tx(lang, "Pill", "Panjang")}
                     </button>

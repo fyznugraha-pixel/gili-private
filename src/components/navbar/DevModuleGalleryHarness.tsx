@@ -2,6 +2,7 @@ import React, { Component, Suspense, useEffect, useMemo } from "react";
 import { NAVBAR_MODULE_CATALOG } from "../../modules/registry";
 import { DEFAULT_NAVBAR_CONFIG, NavbarConfig } from "../../types/navbar";
 import { setLanguage } from "../../services/languageStore";
+import { applyNavbarAccentCssVars } from "../../utils/navbarAccentTokens";
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -54,27 +55,43 @@ function resolveBgStyle(bg: string): React.CSSProperties {
 export const DevModuleGalleryHarness: React.FC = () => {
   const params = useMemo(() => new URLSearchParams(window.location.search), []);
   const theme = params.get("theme") === "liquid" ? "liquid" : "solid";
+  const brightness = params.get("brightness") === "light" ? "light" : "dark";
+  const accentParam = params.get("accent") || "#3882F6";
+  const scaleParam = Number(params.get("scale")) || 1;
+  const isLightDock = brightness === "light";
   const bg = params.get("bg") || "dark";
   const lang = params.get("lang") === "en" ? "en" : "id";
   const onlyModule = params.get("module");
 
   useEffect(() => {
     setLanguage(lang);
-    document.documentElement.classList.remove("light");
-    document.documentElement.setAttribute("data-taskbar-light", "false");
-  }, [lang]);
+    const root = document.documentElement;
+    root.classList.toggle("light", isLightDock);
+    root.setAttribute("data-taskbar-light", isLightDock ? "true" : "false");
+    root.setAttribute("data-taskbar-theme", theme);
+    applyNavbarAccentCssVars(root, accentParam, isLightDock);
+    if (scaleParam > 1) {
+      root.style.fontSize = `${Math.round(16 * scaleParam)}px`;
+    } else {
+      root.style.fontSize = "";
+    }
+    return () => {
+      root.style.fontSize = "";
+    };
+  }, [lang, theme, isLightDock, accentParam, scaleParam]);
 
   const dockConfig: NavbarConfig = useMemo(
     () => ({
       ...DEFAULT_NAVBAR_CONFIG,
       enabled: true,
-      style: theme,
-      background: "black",
+      style: isLightDock ? "followNotch" : theme,
+      background: isLightDock ? "custom" : "black",
+      customColor: isLightDock ? "#ffffff" : null,
       opacity: theme === "liquid" ? 65 : 100,
       blur: theme === "liquid" ? 68 : 0,
-      accent: "#3882F6",
+      accent: accentParam,
     }),
-    [theme]
+    [theme, isLightDock, accentParam]
   );
 
   const modules = useMemo(
@@ -88,15 +105,21 @@ export const DevModuleGalleryHarness: React.FC = () => {
   const dockStripStyle: React.CSSProperties =
     theme === "liquid"
       ? {
-          backgroundColor: "rgba(18, 22, 30, 0.56)",
+          backgroundColor: isLightDock
+            ? "rgba(241, 245, 249, 0.76)"
+            : "rgba(18, 22, 30, 0.56)",
           backdropFilter: "blur(26px) saturate(155%)",
           WebkitBackdropFilter: "blur(26px) saturate(155%)",
-          border: "1px solid rgba(255, 255, 255, 0.16)",
+          border: isLightDock
+            ? "1px solid rgba(15, 23, 42, 0.14)"
+            : "1px solid rgba(255, 255, 255, 0.16)",
           boxShadow: "0 10px 28px rgba(0, 0, 0, 0.32)",
         }
       : {
-          backgroundColor: "#000000",
-          border: "1px solid rgba(255, 255, 255, 0.1)",
+          backgroundColor: isLightDock ? "#f4f5f7" : "#000000",
+          border: isLightDock
+            ? "1px solid rgba(15, 23, 42, 0.12)"
+            : "1px solid rgba(255, 255, 255, 0.1)",
           boxShadow: "0 10px 28px rgba(0, 0, 0, 0.48)",
         };
 
@@ -134,8 +157,10 @@ export const DevModuleGalleryHarness: React.FC = () => {
 
               <div
                 data-dock-strip={mod.id}
+                data-taskbar-theme={theme}
+                data-taskbar-light={isLightDock ? "true" : "false"}
                 style={dockStripStyle}
-                className="min-h-[54px] px-3 py-1.5 rounded-[16px] text-white flex items-center gap-3 w-fit max-w-full overflow-visible"
+                className="min-h-[54px] px-3 py-1.5 rounded-[16px] text-[var(--mod-text,#ffffff)] flex items-center gap-3 w-fit max-w-full overflow-visible"
               >
                 <ModuleSlotBoundary moduleId={mod.id}>
                   <Suspense

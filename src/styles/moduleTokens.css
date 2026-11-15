@@ -1,0 +1,355 @@
+/* Gili Navbar 40-Module Design System Tokens (F2 Spec) */
+
+:root,
+[data-taskbar-theme="solid"] {
+  --mod-fs-xs: 0.6875rem;
+  --mod-fs-sm: 0.75rem;
+  --mod-fs-md: 0.8125rem;
+  --mod-fs-lg: 0.9375rem;
+  --mod-fs-xl: 1.25rem;
+  --mod-fs-2xl: 1.75rem;
+
+  --mod-space-1: 0.25rem;
+  --mod-space-2: 0.5rem;
+  --mod-space-3: 0.75rem;
+  --mod-space-4: 1rem;
+
+  --mod-radius-control: 8px;
+  --mod-radius-capsule: 12px;
+  --mod-radius-popover: 16px;
+  --mod-radius-pill: 9999px;
+
+  --mod-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --mod-dur-fast: 150ms;
+  --mod-dur-mid: 200ms;
+  --mod-dur-value: 220ms;
+
+  --mod-accent-fill: #2563eb;
+  --mod-accent-text: #ffffff;
+  --mod-accent-ink: #7cb3fa;
+  --mod-accent-tint: rgba(37, 99, 235, 0.22);
+
+  --mod-surface: #0f0f0f;
+  --mod-surface-hover: #1c1d24;
+  --mod-surface-active: rgba(255, 255, 255, 0.14);
+  --mod-popover-bg: #12141a;
+  --mod-border: rgba(255, 255, 255, 0.09);
+  --mod-border-hover: rgba(255, 255, 255, 0.22);
+  --mod-control-border: rgba(255, 255, 255, 0.36);
+  --mod-divider: rgba(255, 255, 255, 0.12);
+  --mod-text: #f4f4f5;
+  --mod-text-muted: #b9c0cc;
+  --mod-chip-bg: rgba(255, 255, 255, 0.11);
+
+  --mod-status-ok: #67cfa3;
+  --mod-status-warn: #e9b95b;
+  --mod-status-err: #f48f8f;
+  --mod-status-ok-bg: rgba(103, 207, 163, 0.14);
+  --mod-status-warn-bg: rgba(233, 185, 91, 0.14);
+  --mod-status-err-bg: rgba(244, 143, 143, 0.14);
+}
+
+[data-taskbar-theme="liquid"] {
+  --mod-surface: rgba(11, 13, 19, 0.72);
+  --mod-surface-hover: rgba(18, 21, 30, 0.84);
+  --mod-surface-active: rgba(28, 32, 46, 0.90);
+  --mod-popover-bg: rgba(17, 19, 26, 0.90);
+  --mod-border: rgba(255, 255, 255, 0.16);
+  --mod-border-hover: rgba(255, 255, 255, 0.28);
+  --mod-control-border: rgba(255, 255, 255, 0.38);
+  --mod-divider: rgba(255, 255, 255, 0.16);
+  --mod-chip-bg: rgba(255, 255, 255, 0.14);
+}
+
+:root[data-taskbar-light="true"],
+[data-taskbar-light="true"] [data-taskbar-theme="solid"],
+[data-taskbar-theme="solid"][data-taskbar-light="true"] {
+  --mod-accent-fill: #1d4ed8;
+  --mod-accent-text: #ffffff;
+  --mod-accent-ink: #1d4ed8;
+  --mod-accent-tint: rgba(29, 78, 216, 0.12);
+
+  --mod-surface: #ffffff;
+  --mod-surface-hover: rgba(15, 23, 42, 0.06);
+  --mod-surface-active: rgba(15, 23, 42, 0.10);
+  --mod-popover-bg: #ffffff;
+  --mod-border: rgba(15, 23, 42, 0.10);
+  --mod-border-hover: rgba(15, 23, 42, 0.22);
+  --mod-control-border: #64748b;
+  --mod-divider: rgba(15, 23, 42, 0.12);
+  --mod-text: #111827;
+  --mod-text-muted: #52525b;
+  --mod-chip-bg: rgba(15, 23, 42, 0.08);
+
+  --mod-status-ok: #166534;
+  --mod-status-warn: #92400e;
+  --mod-status-err: #991b1b;
+  --mod-status-ok-bg: rgba(22, 101, 52, 0.10);
+  --mod-status-warn-bg: rgba(146, 64, 14, 0.10);
+  --mod-status-err-bg: rgba(153, 27, 27, 0.10);
+}
+
+[data-taskbar-light="true"] [data-taskbar-theme="liquid"],
+[data-taskbar-theme="liquid"][data-taskbar-light="true"] {
+  --mod-accent-fill: #1d4ed8;
+  --mod-accent-text: #ffffff;
+  --mod-accent-ink: #1d4ed8;
+  --mod-accent-tint: rgba(29, 78, 216, 0.14);
+
+  --mod-surface: rgba(255, 255, 255, 0.84);
+  --mod-surface-hover: rgba(241, 245, 249, 0.94);
+  --mod-surface-active: rgba(226, 232, 240, 0.96);
+  --mod-popover-bg: rgba(250, 251, 253, 0.94);
+  --mod-border: rgba(15, 23, 42, 0.14);
+  --mod-border-hover: rgba(15, 23, 42, 0.26);
+  --mod-control-border: #64748b;
+  --mod-divider: rgba(15, 23, 42, 0.14);
+  --mod-text: #111827;
+  --mod-text-muted: #52525b;
+  --mod-chip-bg: rgba(15, 23, 42, 0.09);
+
+  --mod-status-ok: #166534;
+  --mod-status-warn: #92400e;
+  --mod-status-err: #991b1b;
+  --mod-status-ok-bg: rgba(22, 101, 52, 0.10);
+  --mod-status-warn-bg: rgba(146, 64, 14, 0.10);
+  --mod-status-err-bg: rgba(153, 27, 27, 0.10);
+}
+
+.gili-mod-capsule,
+.gili-mod-split {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.5rem;
+  border-radius: var(--mod-radius-capsule);
+  background: var(--mod-surface);
+  border: 1px solid var(--mod-border);
+  color: var(--mod-text);
+  user-select: none;
+  box-sizing: border-box;
+  transition:
+    background-color var(--mod-dur-fast) var(--mod-ease-out),
+    border-color var(--mod-dur-fast) var(--mod-ease-out),
+    transform var(--mod-dur-fast) var(--mod-ease-out);
+}
+
+.gili-mod-capsule {
+  cursor: pointer;
+}
+
+.gili-mod-capsule--compact {
+  min-width: 2.5rem;
+  padding: 0 var(--mod-space-2);
+  justify-content: center;
+  gap: 0.25rem;
+}
+
+.gili-mod-capsule--vertical {
+  width: 100%;
+  max-width: 100%;
+}
+
+.gili-mod-capsule--full {
+  padding: var(--mod-space-1) var(--mod-space-3);
+  gap: 0.625rem;
+  text-align: left;
+}
+
+.gili-mod-capsule:hover:not(:disabled):not([aria-disabled="true"]),
+.gili-mod-split:hover:not([aria-disabled="true"]) {
+  background: var(--mod-surface-hover);
+  border-color: var(--mod-border-hover);
+}
+
+.gili-mod-capsule:active:not(:disabled):not([aria-disabled="true"]) {
+  transform: scale(0.98);
+}
+
+.gili-mod-capsule[data-active="true"],
+.gili-mod-split[data-active="true"] {
+  background: var(--mod-accent-tint);
+  border-color: color-mix(in srgb, var(--mod-accent-ink) 45%, transparent);
+}
+
+.gili-mod-capsule[data-tone="warn"] {
+  border-color: color-mix(in srgb, var(--mod-status-warn) 45%, transparent);
+}
+
+.gili-mod-capsule[data-tone="err"] {
+  border-color: color-mix(in srgb, var(--mod-status-err) 45%, transparent);
+}
+
+.gili-mod-capsule:disabled,
+.gili-mod-capsule[aria-disabled="true"],
+.gili-mod-split[aria-disabled="true"] {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.gili-mod-split {
+  padding: var(--mod-space-1) var(--mod-space-2) var(--mod-space-1) var(--mod-space-3);
+  gap: 0.5rem;
+}
+
+.gili-mod-split-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.625rem;
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.gili-mod-split-ctrl {
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: var(--mod-radius-control);
+  border: 1px solid var(--mod-border);
+  background: var(--mod-chip-bg);
+  color: var(--mod-text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition:
+    background-color var(--mod-dur-fast) var(--mod-ease-out),
+    border-color var(--mod-dur-fast) var(--mod-ease-out),
+    transform var(--mod-dur-fast) var(--mod-ease-out);
+}
+
+.gili-mod-split-ctrl:hover:not(:disabled) {
+  background: var(--mod-surface-active);
+  border-color: var(--mod-border-hover);
+}
+
+.gili-mod-split-ctrl:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.gili-mod-split-ctrl[aria-pressed="true"] {
+  background: var(--mod-accent-fill);
+  color: var(--mod-accent-text);
+  border-color: transparent;
+}
+
+.gili-mod-switch {
+  width: 1.875rem;
+  height: 1.125rem;
+  padding: 2px;
+  border-radius: var(--mod-radius-pill);
+  border: 1px solid var(--mod-control-border);
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition:
+    background-color var(--mod-dur-mid) var(--mod-ease-out),
+    border-color var(--mod-dur-mid) var(--mod-ease-out);
+}
+
+.gili-mod-switch[aria-checked="true"] {
+  background: var(--mod-accent-fill);
+  border-color: var(--mod-accent-fill);
+  justify-content: flex-end;
+}
+
+.gili-mod-switch-thumb {
+  width: 0.75rem;
+  height: 0.75rem;
+  border-radius: var(--mod-radius-pill);
+  background: var(--mod-text);
+}
+
+.gili-mod-switch[aria-checked="true"] .gili-mod-switch-thumb {
+  background: var(--mod-accent-text);
+}
+
+.gili-mod-capsule:focus-visible,
+.gili-mod-split-main:focus-visible,
+.gili-mod-split-ctrl:focus-visible,
+.gili-mod-switch:focus-visible,
+.gili-mod-pop-btn:focus-visible {
+  outline: 2px solid var(--mod-accent-ink);
+  outline-offset: 2px;
+}
+
+.gili-mod-pop-btn {
+  height: 1.875rem;
+  padding: 0 0.75rem;
+  border-radius: var(--mod-radius-control);
+  font-size: var(--mod-fs-sm);
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  cursor: pointer;
+  transition:
+    background-color var(--mod-dur-fast) var(--mod-ease-out),
+    opacity var(--mod-dur-fast) var(--mod-ease-out),
+    transform var(--mod-dur-fast) var(--mod-ease-out);
+}
+
+.gili-mod-pop-btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.gili-mod-pop-btn--primary {
+  border: 0;
+  background: var(--mod-accent-fill);
+  color: var(--mod-accent-text);
+  font-weight: 600;
+}
+
+.gili-mod-pop-btn--primary:hover:not(:disabled) {
+  opacity: 0.92;
+}
+
+.gili-mod-pop-btn--secondary {
+  border: 1px solid var(--mod-border);
+  background: var(--mod-chip-bg);
+  color: var(--mod-text);
+}
+
+.gili-mod-pop-btn--secondary:hover:not(:disabled) {
+  background: var(--mod-surface-hover);
+  border-color: var(--mod-border-hover);
+}
+
+@keyframes giliModValRoll {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.gili-mod-val-roll {
+  animation: giliModValRoll 180ms var(--mod-ease-out);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --mod-dur-fast: 0.01ms;
+    --mod-dur-mid: 0.01ms;
+    --mod-dur-value: 0.01ms;
+  }
+
+  .gili-mod-val-roll,
+  .animate-eq-bar {
+    animation: none !important;
+  }
+}

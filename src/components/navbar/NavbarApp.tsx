@@ -17,6 +17,7 @@ import {
   subscribeTaskbarProStatus,
 } from "../../services/taskbarProService";
 import { NavbarDock, NavbarSurfaceThemeInfo } from "./NavbarDock";
+import { applyNavbarAccentCssVars } from "../../utils/navbarAccentTokens";
 
 function applyNavbarActivation(cfg: NavbarConfig, isProLocked: boolean) {
   if (isProLocked || !cfg.enabled) {
@@ -40,18 +41,27 @@ export const NavbarApp: React.FC = () => {
   const [isWindowCoveringDock, setIsWindowCoveringDock] = useState(false);
   const [hasEntered, setHasEntered] = useState(false);
   const [isLightSurface, setIsLightSurface] = useState(false);
-
-  useEffect(() => {
-    document.documentElement.classList.toggle("light", isLightSurface);
-    document.documentElement.setAttribute(
-      "data-taskbar-light",
-      isLightSurface ? "true" : "false"
-    );
-  }, [isLightSurface]);
   const [resolvedSurfaceTheme, setResolvedSurfaceTheme] = useState<{
     isTranslucent: boolean;
     opacityPct: number;
   } | null>(null);
+
+  const resolvedThemeMode: "solid" | "liquid" = resolvedSurfaceTheme
+    ? resolvedSurfaceTheme.isTranslucent
+      ? "liquid"
+      : "solid"
+    : config.style === "liquid" ||
+        (config.opacity < 98 && config.style !== "solid")
+      ? "liquid"
+      : "solid";
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.classList.toggle("light", isLightSurface);
+    root.setAttribute("data-taskbar-light", isLightSurface ? "true" : "false");
+    root.setAttribute("data-taskbar-theme", resolvedThemeMode);
+    applyNavbarAccentCssVars(root, config.accent, isLightSurface);
+  }, [isLightSurface, resolvedThemeMode, config.accent]);
   const handleSurfaceThemeChange = useCallback((info: NavbarSurfaceThemeInfo) => {
     setIsLightSurface((prev) => (prev === info.isLight ? prev : info.isLight));
     setResolvedSurfaceTheme((prev) =>
