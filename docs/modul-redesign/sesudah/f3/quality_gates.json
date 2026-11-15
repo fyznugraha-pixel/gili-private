@@ -1,0 +1,150 @@
+{
+  "console_errors": [],
+  "page_errors": [],
+  "q1_ipc": {
+    "mode_fokus_switch": {
+      "before": "true",
+      "after": "false",
+      "outline_on_focus": "solid 2px"
+    },
+    "sedang_diputar_inline_toggle": {
+      "before": "true",
+      "after": "false"
+    },
+    "pantau_sistem_popover": {
+      "has_freed_label": true,
+      "view_switch_dispatched": true,
+      "escape_closed": true
+    },
+    "jaringan_popover": {
+      "has_ssid_title": true,
+      "has_ms_ping": true
+    },
+    "invoked_commands_sample": [
+      "broadcast_navbar_config_update",
+      "clear_temp_files",
+      "get_audio_endpoints",
+      "get_audio_sessions",
+      "get_bluetooth_status",
+      "get_current_media_state",
+      "get_gpu_telemetry",
+      "get_hotspot_status",
+      "get_master_volume",
+      "get_privacy_status",
+      "get_storage_drives",
+      "get_system_power_info",
+      "get_virtual_desktop_state",
+      "get_vpn_status",
+      "get_wifi_status",
+      "get_windows_dnd",
+      "get_windows_screen_time",
+      "plugin:event|emit",
+      "plugin:event|listen",
+      "plugin:event|unlisten",
+      "plugin:store|get",
+      "plugin:store|load",
+      "plugin:store|save",
+      "plugin:store|set",
+      "read_clipboard_text",
+      "register_navbar_popup",
+      "set_taskbar_window_switches",
+      "set_windows_banners_hidden",
+      "set_windows_dnd",
+      "smtc_action",
+      "subscribe_system_metrics",
+      "unregister_navbar_popup"
+    ]
+  },
+  "q2_q3_metrics": [
+    {
+      "tag": "solid_dpi100_scale100",
+      "dpr": 1.0,
+      "scale": 1.0,
+      "docOverflow": false,
+      "issues": []
+    },
+    {
+      "tag": "solid_dpi150_scale100",
+      "dpr": 1.5,
+      "scale": 1.0,
+      "docOverflow": false,
+      "issues": []
+    },
+    {
+      "tag": "solid_dpi200_scale100",
+      "dpr": 2.0,
+      "scale": 1.0,
+      "docOverflow": false,
+      "issues": []
+    },
+    {
+      "tag": "solid_dpi100_scale150",
+      "dpr": 1.0,
+      "scale": 1.5,
+      "docOverflow": false,
+      "issues": []
+    },
+    {
+      "tag": "solid_dpi150_scale150",
+      "dpr": 1.5,
+      "scale": 1.5,
+      "docOverflow": false,
+      "issues": []
+    },
+    {
+      "tag": "liquid_dark_dpi100",
+      "dpr": 1.0,
+      "scale": 1.0,
+      "docOverflow": false,
+      "issues": []
+    },
+    {
+      "tag": "liquid_light_dpi100",
+      "dpr": 1.0,
+      "scale": 1.0,
+      "docOverflow": false,
+      "issues": []
+    },
+    {
+      "tag": "liquid_busy_dpi100",
+      "dpr": 1.0,
+      "scale": 1.0,
+      "docOverflow": false,
+      "issues": []
+    }
+  ],
+  "q6_motion": {
+    "raf_metrics": {
+      "avgFrameMs": 6.95,
+      "estFps": 144,
+      "maxFrameMs": 7.1
+    },
+    "reduced_motion": {
+      "durFast": "0.01ms"
+    }
+  },
+  "q8_a11y": {
+    "structure": {
+      "nested": [],
+      "missingLabels": [],
+      "distinctFontsByPilot": {
+        "pantau_sistem": [
+          "13px",
+          "11px"
+        ],
+        "jaringan": [
+          "13px",
+          "11px"
+        ],
+        "mode_fokus": [
+          "13px",
+          "11px"
+        ],
+        "sedang_diputar": [
+          "13px",
+          "11px"
+        ]
+      }
+    }
+  }
+}
