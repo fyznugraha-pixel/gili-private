@@ -561,7 +561,6 @@ export const NavbarModulesOrderCard: React.FC<NavbarModulesOrderCardProps> = ({
               : "border-[#262c3b] hover:border-[#2f8bff]/60 bg-transparent hover:bg-[#131a2b]/40 text-[#9aa0b0] hover:text-white"
           }`}
         >
-          <Plus size={15} strokeWidth={2.2} />
           <span>{tx(lang, "+ Add module", "+ Tambah modul")}</span>
         </button>
       </div>
