@@ -8,7 +8,8 @@
 - **Langkah selesai:**
   - `F0` (Persiapan dan Garis Dasar, selesai di sandbox pada 2026-11-15; `168` PNG baseline + build & unit test terukur)
   - `F1` (Audit Menyeluruh & Pemetaan Pola 40 Modul, selesai baca saja pada 2026-11-15; dokumentasi lengkap di `docs/modul-redesign/F1-audit.md`)
-- **Langkah aktif:** Siap menuju `F2` (Bahasa Desain & Lembar Spesimen HTML Interaktif), menunggu jawaban pertanyaan konfirmasi & pilihan mode **Antislop** (`DURING` vs `AFTER`) dari pemilik.
+  - `F2` (Bahasa Desain & Lembar Spesimen HTML Interaktif, selesai draf + verifikasi Playwright sandbox pada 2026-11-15 di `docs/modul-redesign/F2-bahasa-desain.md` & `docs/modul-redesign/spesimen/index.html`, belum mengubah kode komponen modul)
+- **Langkah aktif:** Gerbang persetujuan desain `F2` (menunggu review & persetujuan pemilik atas token, 8 pola + 4 pola khusus, dan spesimen interaktif sebelum mulai `F3` modul perintis).
 - **Branch kerja:** `modul-redesign` (tag awal `modul-redesign-base` di commit `a3b68c5` pada `navbar-dock`)
 - **Pembaruan terakhir:** 2026-11-15
 
@@ -21,6 +22,7 @@
 | 2026-11-15 | `A3` Cakupan modul redesain | Hanya **40 modul katalog** pada `src/modules/modules.catalog.json`; 6 grup builtin dock tidak disentuh | Aktif |
 | 2026-11-15 | `A4` Perintah langkah aktif | `ULANG F0` untuk merampungkan seluruh bukti F0 sebelum melanjutkan F1 | Selesai |
 | 2026-11-15 | `A5` Pencabutan gerbang kata persis Protokol P1 (`MEMEK HAPUS PROTOKOL`) | Cabut syarat henti kata persis `LANJUT Fx` agar instruksi pemilik tidak tertahan format ketat, sambil tetap menjaga branch `modul-redesign`, larangan push/tag, larangan hapus fitur, standar anti-slop, dan keakuratan | Aktif |
+| 2026-11-15 | `A6` Mode kerja Antislop | Mode `1` (**DURING**, pemeriksaan terpadu selama perancangan dan pembangunan UI/UX) | Aktif |
 
 ## Perintah Build dan Uji Terverifikasi
 
@@ -30,6 +32,7 @@
 - Rust debug build (baseline `a3b68c5`): `cargo build --manifest-path src-tauri/Cargo.toml` (Lulus, `1m 22s`, 2026-11-15)
 - Tangkapan layar SEBELUM Playwright: `capture_f0_baseline.py` (`168` PNG pada `docs/modul-redesign/sebelum/`, `40` modul, `0` error boundary, `0` page error, `[BELUM DIVERIFIKASI DI DESKTOP ASLI]`, 2026-11-15)
 - Audit statis F1: pengecekan CSS/JSX/IPC seluruh `40` modul (`docs/modul-redesign/F1-audit.md`, baca saja, 2026-11-15)
+- Verifikasi spesimen F2 Playwright: `verify_f2_specimen.py` (`docs/modul-redesign/spesimen/index.html`, `CONSOLE_ERRORS: 0`, `PAGE_ERRORS: 0`, `FAILED_REQUESTS: 0`, nol overflow `1366px`/`150%`/`375px`, klik & keyboard pass, `[BELUM DIVERIFIKASI DI DESKTOP ASLI]`, 2026-11-15)
 
 ## Status Modul (Hasil Pemetaan F1)
 

@@ -1,0 +1,2111 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Spesimen Bahasa Desain 40 Modul Navbar Gili (F2)</title>
+  <style>
+    :root {
+      --wb-bg: #0b0d12;
+      --wb-panel: #12151d;
+      --wb-panel-2: #171b25;
+      --wb-border: rgba(255, 255, 255, 0.11);
+      --wb-text: #f4f4f5;
+      --wb-muted: #b4bac6;
+      --wb-accent-fill: #2563eb;
+      --wb-accent-ink: #7cb3fa;
+      --wb-accent-text: #ffffff;
+
+      /* Token Modul Gili (Skala, Jarak, Radius, Ikon, Gerak) */
+      --mod-font: 'Inter', 'SF Pro Display', 'Segoe UI', system-ui, -apple-system, sans-serif;
+      --mod-scale: 1;
+      --mod-fs-xs: calc(11px * var(--mod-scale));
+      --mod-fs-sm: calc(12px * var(--mod-scale));
+      --mod-fs-md: calc(13px * var(--mod-scale));
+      --mod-fs-lg: calc(15px * var(--mod-scale));
+      --mod-fs-xl: calc(20px * var(--mod-scale));
+      --mod-fs-2xl: calc(28px * var(--mod-scale));
+
+      --mod-space-1: 4px;
+      --mod-space-2: 8px;
+      --mod-space-3: 12px;
+      --mod-space-4: 16px;
+      --mod-space-5: 20px;
+      --mod-space-6: 24px;
+
+      --mod-radius-control: 8px;
+      --mod-radius-capsule: 12px;
+      --mod-radius-popover: 16px;
+      --mod-radius-pill: 9999px;
+
+      --mod-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+      --mod-dur-fast: 150ms;
+      --mod-dur-mid: 200ms;
+      --mod-dur-value: 220ms;
+
+      /* Aksen Dinamis Aktif */
+      --mod-accent-fill: #2563eb;
+      --mod-accent-text: #ffffff;
+      --mod-accent-ink: #7cb3fa;
+      --mod-accent-tint: rgba(37, 99, 235, 0.22);
+
+      /* Semantik Terkalibrasi (Gelap default, ditimpa di light) */
+      --mod-status-ok: #67cfa3;
+      --mod-status-warn: #e9b95b;
+      --mod-status-err: #f48f8f;
+      --mod-status-err-bg: rgba(244, 143, 143, 0.14);
+      --mod-status-warn-bg: rgba(233, 185, 91, 0.14);
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+      background: var(--wb-bg);
+      color: var(--wb-text);
+      font-family: var(--mod-font);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--wb-bg);
+      color: var(--wb-text);
+      line-height: 1.5;
+    }
+
+    button, a, summary, select, input, [role="button"] {
+      font-family: inherit;
+    }
+
+    button:not(:disabled),
+    a[href],
+    [role="button"]:not([aria-disabled="true"]),
+    label[for] {
+      cursor: pointer;
+    }
+
+    button:disabled,
+    [aria-disabled="true"] {
+      cursor: not-allowed;
+    }
+
+    :focus-visible {
+      outline: 2px solid var(--mod-accent-ink);
+      outline-offset: 2px;
+    }
+
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Kurangi Gerak (OS atau Toggle Manual) */
+    body.reduce-motion *,
+    body.reduce-motion *::before,
+    body.reduce-motion *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+      }
+    }
+
+    /* Header & Workbench Navigation */
+    .wb-header {
+      border-bottom: 1px solid var(--wb-border);
+      background: var(--wb-panel);
+      padding: 20px 24px 16px;
+    }
+
+    .wb-container {
+      max-width: 1320px;
+      margin: 0 auto;
+    }
+
+    .wb-header-top {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 16px;
+    }
+
+    .wb-title {
+      margin: 0 0 4px;
+      font-size: 20px;
+      font-weight: 600;
+      letter-spacing: -0.015em;
+      color: var(--wb-text);
+    }
+
+    .wb-subtitle {
+      margin: 0;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--wb-muted);
+      max-width: 72ch;
+    }
+
+    .wb-nav {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 14px;
+    }
+
+    .wb-nav a {
+      display: inline-flex;
+      align-items: center;
+      min-height: 36px;
+      padding: 0 12px;
+      border-radius: 8px;
+      border: 1px solid var(--wb-border);
+      background: var(--wb-panel-2);
+      color: var(--wb-text);
+      font-size: 12px;
+      font-weight: 500;
+      text-decoration: none;
+      transition: background-color var(--mod-dur-fast) var(--mod-ease-out), border-color var(--mod-dur-fast) var(--mod-ease-out);
+    }
+
+    .wb-nav a:hover {
+      background: rgba(255, 255, 255, 0.09);
+      border-color: rgba(255, 255, 255, 0.24);
+    }
+
+    /* Sticky Control Bar */
+    .wb-controls {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: rgba(18, 21, 29, 0.96);
+      border-bottom: 1px solid var(--wb-border);
+      padding: 12px 24px;
+    }
+
+    @media (max-width: 900px) {
+      .wb-controls {
+        position: static;
+      }
+    }
+
+    .wb-controls-grid {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px 20px;
+    }
+
+    .ctrl-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .ctrl-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--wb-muted);
+      white-space: nowrap;
+    }
+
+    .seg-bar {
+      display: inline-flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      padding: 3px;
+      border-radius: 10px;
+      background: #0d0f15;
+      border: 1px solid var(--wb-border);
+    }
+
+    .seg-btn {
+      min-height: 32px;
+      padding: 0 10px;
+      border: 0;
+      border-radius: 7px;
+      background: transparent;
+      color: var(--wb-muted);
+      font-size: 12px;
+      font-weight: 500;
+      transition: background-color var(--mod-dur-fast) var(--mod-ease-out), color var(--mod-dur-fast) var(--mod-ease-out);
+    }
+
+    .seg-btn:hover {
+      color: var(--wb-text);
+      background: rgba(255, 255, 255, 0.06);
+    }
+
+    .seg-btn[aria-pressed="true"] {
+      background: var(--mod-accent-fill);
+      color: var(--mod-accent-text);
+      font-weight: 600;
+    }
+
+    .action-btn {
+      min-height: 36px;
+      padding: 0 12px;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: var(--wb-panel-2);
+      color: var(--wb-text);
+      font-size: 12px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: background-color var(--mod-dur-fast) var(--mod-ease-out), transform var(--mod-dur-fast) var(--mod-ease-out);
+    }
+
+    .action-btn:hover {
+      background: rgba(255, 255, 255, 0.12);
+    }
+
+    .action-btn:active {
+      transform: scale(0.98);
+    }
+
+    .action-btn[aria-pressed="true"] {
+      background: var(--mod-accent-fill);
+      color: var(--mod-accent-text);
+      border-color: transparent;
+    }
+
+    .accent-swatch-row {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .swatch-btn {
+      width: 28px;
+      height: 28px;
+      border-radius: 9999px;
+      border: 2px solid transparent;
+      padding: 0;
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .swatch-btn[aria-pressed="true"] {
+      border-color: #ffffff;
+      box-shadow: 0 0 0 2px #0d0f15;
+    }
+
+    .state-select {
+      min-height: 36px;
+      padding: 0 10px;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      background: #0d0f15;
+      color: var(--wb-text);
+      font-size: 12px;
+      font-weight: 500;
+    }
+
+    /* Main Content Sections */
+    .wb-main {
+      padding: 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 40px;
+    }
+
+    .wb-section {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .sec-head {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 8px 16px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--wb-border);
+    }
+
+    .sec-title {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 600;
+      color: var(--wb-text);
+    }
+
+    .sec-desc {
+      margin: 0;
+      font-size: 13px;
+      color: var(--wb-muted);
+    }
+
+    /* Wallpaper Stages (Gelap, Terang, Ramai) */
+    .bg-stage-dark {
+      background: linear-gradient(135deg, #090d16 0%, #111827 100%);
+      color: #f4f4f5;
+    }
+
+    .bg-stage-light {
+      background: linear-gradient(135deg, #ffffff 0%, #e2e8f0 52%, #f8fafc 100%);
+      color: #111827;
+    }
+
+    .bg-stage-busy {
+      background: repeating-linear-gradient(
+        125deg,
+        #0ea5e9 0px,
+        #0ea5e9 28px,
+        #f8fafc 28px,
+        #f8fafc 56px,
+        #1e293b 56px,
+        #1e293b 84px,
+        #f59e0b 84px,
+        #f59e0b 112px
+      );
+      color: #ffffff;
+    }
+
+    /* Tema Permukaan Dock & Modul (4 Matriks: Solid/Liquid x Gelap/Terang) */
+    .theme-shell {
+      position: relative;
+      display: inline-flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 10px;
+      border-radius: 16px;
+      max-width: 100%;
+    }
+
+    .theme-shell[data-theme="solid"][data-brightness="dark"] {
+      --mod-dock-bg: #000000;
+      --mod-dock-border: rgba(255, 255, 255, 0.12);
+      --mod-surface: #0f0f0f;
+      --mod-surface-hover: #1c1d24;
+      --mod-surface-active: rgba(255, 255, 255, 0.14);
+      --mod-popover-bg: #12141a;
+      --mod-border: rgba(255, 255, 255, 0.09);
+      --mod-border-hover: rgba(255, 255, 255, 0.22);
+      --mod-control-border: rgba(255, 255, 255, 0.36);
+      --mod-text: #f4f4f5;
+      --mod-text-muted: #b9c0cc;
+      --mod-chip-bg: rgba(255, 255, 255, 0.11);
+      --mod-row-hover: rgba(255, 255, 255, 0.08);
+      --mod-divider: rgba(255, 255, 255, 0.11);
+      --mod-shadow: 0 16px 36px rgba(0, 0, 0, 0.65);
+      background: var(--mod-dock-bg);
+      border: 1px solid var(--mod-dock-border);
+      color: var(--mod-text);
+    }
+
+    .theme-shell[data-theme="liquid"][data-brightness="dark"] {
+      --mod-dock-bg: linear-gradient(180deg, rgba(24, 26, 36, 0.62) 0%, rgba(14, 16, 24, 0.72) 100%);
+      --mod-dock-border: rgba(255, 255, 255, 0.20);
+      --mod-surface: rgba(11, 13, 19, 0.72);
+      --mod-surface-hover: rgba(18, 21, 30, 0.84);
+      --mod-surface-active: rgba(24, 28, 38, 0.90);
+      --mod-popover-bg: rgba(17, 19, 26, 0.90);
+      --mod-border: rgba(255, 255, 255, 0.16);
+      --mod-border-hover: rgba(255, 255, 255, 0.30);
+      --mod-control-border: rgba(255, 255, 255, 0.38);
+      --mod-text: #f4f4f5;
+      --mod-text-muted: #b9c0cc;
+      --mod-chip-bg: rgba(255, 255, 255, 0.14);
+      --mod-row-hover: rgba(255, 255, 255, 0.10);
+      --mod-divider: rgba(255, 255, 255, 0.14);
+      --mod-shadow: 0 18px 42px rgba(0, 0, 0, 0.55);
+      background: var(--mod-dock-bg);
+      backdrop-filter: blur(26px) saturate(145%);
+      -webkit-backdrop-filter: blur(26px) saturate(145%);
+      border: 1px solid var(--mod-dock-border);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24);
+      color: var(--mod-text);
+    }
+
+    .theme-shell[data-theme="solid"][data-brightness="light"] {
+      --mod-dock-bg: #f4f5f7;
+      --mod-dock-border: rgba(15, 23, 42, 0.12);
+      --mod-surface: #ffffff;
+      --mod-surface-hover: #edf0f5;
+      --mod-surface-active: #e2e8f0;
+      --mod-popover-bg: #ffffff;
+      --mod-border: rgba(15, 23, 42, 0.11);
+      --mod-border-hover: rgba(15, 23, 42, 0.24);
+      --mod-control-border: #64748b;
+      --mod-text: #111827;
+      --mod-text-muted: #52525b;
+      --mod-chip-bg: rgba(15, 23, 42, 0.08);
+      --mod-row-hover: rgba(15, 23, 42, 0.06);
+      --mod-divider: rgba(15, 23, 42, 0.11);
+      --mod-shadow: 0 16px 36px rgba(15, 23, 42, 0.16);
+      background: var(--mod-dock-bg);
+      border: 1px solid var(--mod-dock-border);
+      color: var(--mod-text);
+    }
+
+    .theme-shell[data-theme="liquid"][data-brightness="light"] {
+      --mod-dock-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.78) 0%, rgba(241, 245, 249, 0.72) 100%);
+      --mod-dock-border: rgba(15, 23, 42, 0.16);
+      --mod-surface: rgba(255, 255, 255, 0.84);
+      --mod-surface-hover: rgba(255, 255, 255, 0.94);
+      --mod-surface-active: #ffffff;
+      --mod-popover-bg: rgba(250, 251, 253, 0.94);
+      --mod-border: rgba(15, 23, 42, 0.14);
+      --mod-border-hover: rgba(15, 23, 42, 0.28);
+      --mod-control-border: #64748b;
+      --mod-text: #111827;
+      --mod-text-muted: #52525b;
+      --mod-chip-bg: rgba(15, 23, 42, 0.09);
+      --mod-row-hover: rgba(15, 23, 42, 0.07);
+      --mod-divider: rgba(15, 23, 42, 0.13);
+      --mod-shadow: 0 18px 40px rgba(15, 23, 42, 0.20);
+      background: var(--mod-dock-bg);
+      backdrop-filter: blur(26px) saturate(140%);
+      -webkit-backdrop-filter: blur(26px) saturate(140%);
+      border: 1px solid var(--mod-dock-border);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+      color: var(--mod-text);
+    }
+
+    /* Override semantik agar tetap lulus AA pada permukaan Light */
+    .theme-shell[data-brightness="light"] {
+      --mod-status-ok: #166534;
+      --mod-status-warn: #92400e;
+      --mod-status-err: #991b1b;
+      --mod-status-err-bg: rgba(153, 27, 27, 0.10);
+      --mod-status-warn-bg: rgba(146, 64, 14, 0.11);
+    }
+
+    /* Stage Wrapper untuk Dock Berdampingan & Kartu Pola */
+    .stage-box {
+      border-radius: 14px;
+      padding: 18px;
+      border: 1px solid var(--wb-border);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .stage-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 9999px;
+      width: fit-content;
+      background: rgba(11, 13, 19, 0.78);
+      color: #f4f4f5;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+    }
+
+    .dual-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    @media (max-width: 960px) {
+      .dual-grid {
+        grid-template-columns: 1fr;
+      }
+      .wb-header, .wb-controls, .wb-main {
+        padding-left: 16px;
+        padding-right: 16px;
+      }
+      .seg-btn, .action-btn, .state-select {
+        min-height: 44px;
+      }
+    }
+
+    /* Komponen Kapsul Modul Terpadu */
+    .mod-pill, .mod-split {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      min-height: 40px;
+      border-radius: var(--mod-radius-capsule);
+      background: var(--mod-surface);
+      border: 1px solid var(--mod-border);
+      color: var(--mod-text);
+      transition:
+        background-color var(--mod-dur-fast) var(--mod-ease-out),
+        border-color var(--mod-dur-fast) var(--mod-ease-out),
+        transform var(--mod-dur-fast) var(--mod-ease-out);
+      max-width: 100%;
+    }
+
+    .mod-pill {
+      padding: 4px 12px;
+      gap: 8px;
+      text-align: left;
+    }
+
+    .mod-pill.is-compact {
+      min-width: 40px;
+      padding: 0 8px;
+      justify-content: center;
+      gap: 6px;
+    }
+
+    .mod-split {
+      padding: 3px 6px 3px 4px;
+      gap: 4px;
+    }
+
+    .mod-split-main {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-height: 32px;
+      padding: 2px 8px;
+      border: 0;
+      border-radius: var(--mod-radius-control);
+      background: transparent;
+      color: inherit;
+      text-align: left;
+      transition: background-color var(--mod-dur-fast) var(--mod-ease-out);
+    }
+
+    .mod-split-main:hover {
+      background: var(--mod-row-hover);
+    }
+
+    .mod-split-ctrl {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 26px;
+      min-height: 26px;
+      padding: 0 6px;
+      border: 1px solid var(--mod-border);
+      border-radius: var(--mod-radius-control);
+      background: var(--mod-chip-bg);
+      color: var(--mod-text);
+      font-size: var(--mod-fs-xs);
+      font-weight: 500;
+      transition:
+        background-color var(--mod-dur-fast) var(--mod-ease-out),
+        border-color var(--mod-dur-fast) var(--mod-ease-out);
+    }
+
+    .mod-split-ctrl:hover {
+      background: var(--mod-surface-hover);
+      border-color: var(--mod-border-hover);
+    }
+
+    .mod-split-ctrl[aria-pressed="true"] {
+      background: var(--mod-accent-fill);
+      color: var(--mod-accent-text);
+      border-color: transparent;
+    }
+
+    /* Keadaan Interaktif Modul */
+    .mod-pill:not(:disabled):hover,
+    .mod-pill.sim-hover,
+    .mod-split.sim-hover {
+      background: var(--mod-surface-hover);
+      border-color: var(--mod-border-hover);
+    }
+
+    .mod-pill.sim-focus,
+    .mod-split.sim-focus {
+      outline: 2px solid var(--mod-accent-ink);
+      outline-offset: 2px;
+    }
+
+    .mod-pill:not(:disabled):active {
+      transform: scale(0.98);
+      background: var(--mod-surface-active);
+    }
+
+    .mod-pill.sim-active,
+    .mod-pill[aria-expanded="true"],
+    .mod-split.sim-active {
+      background: var(--mod-surface-active);
+      border-color: var(--mod-accent-ink);
+      box-shadow: inset 0 0 0 1px var(--mod-accent-tint);
+    }
+
+    .mod-pill:disabled,
+    .mod-pill.sim-disabled,
+    .mod-split.sim-disabled {
+      opacity: 0.48;
+      cursor: not-allowed;
+      pointer-events: none;
+    }
+
+    .mod-pill.sim-error,
+    .mod-split.sim-error {
+      border-color: var(--mod-status-err);
+    }
+
+    .mod-pill.sim-warn,
+    .mod-split.sim-warn {
+      border-color: var(--mod-status-warn);
+    }
+
+    /* Tipografi Internal Modul */
+    .mod-col {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+
+    .mod-primary {
+      font-size: var(--mod-fs-md);
+      font-weight: 600;
+      line-height: 1.15;
+      color: var(--mod-text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 16ch;
+    }
+
+    .mod-secondary {
+      font-size: var(--mod-fs-xs);
+      font-weight: 500;
+      line-height: 1.15;
+      color: var(--mod-text-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 18ch;
+    }
+
+    .mod-chip {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 20px;
+      padding: 0 6px;
+      border-radius: var(--mod-radius-pill);
+      background: var(--mod-chip-bg);
+      color: var(--mod-text);
+      font-size: var(--mod-fs-xs);
+      font-weight: 600;
+      line-height: 1;
+      white-space: nowrap;
+    }
+
+    .mod-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 9999px;
+      flex-shrink: 0;
+    }
+
+    .mod-switch {
+      width: 30px;
+      height: 18px;
+      padding: 2px;
+      border-radius: 9999px;
+      border: 1px solid var(--mod-control-border);
+      background: transparent;
+      display: inline-flex;
+      align-items: center;
+      justify-content: flex-start;
+      transition: background-color var(--mod-dur-mid) var(--mod-ease-out), border-color var(--mod-dur-mid) var(--mod-ease-out);
+    }
+
+    .mod-switch[aria-checked="true"] {
+      background: var(--mod-accent-fill);
+      border-color: var(--mod-accent-fill);
+      justify-content: flex-end;
+    }
+
+    .mod-switch-thumb {
+      width: 12px;
+      height: 12px;
+      border-radius: 9999px;
+      background: var(--mod-text);
+    }
+
+    .mod-switch[aria-checked="true"] .mod-switch-thumb {
+      background: var(--mod-accent-text);
+    }
+
+    /* Animasi Terkontrol */
+    @keyframes valRoll {
+      from {
+        opacity: 0;
+        transform: translateY(4px);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    .val-roll {
+      animation: valRoll 180ms var(--mod-ease-out);
+    }
+
+    @keyframes eqBar {
+      0%, 100% { transform: scaleY(0.35); }
+      50% { transform: scaleY(1); }
+    }
+
+    .eq-bar-live {
+      transform-origin: bottom;
+      animation: eqBar 750ms ease-in-out infinite;
+    }
+
+    body.reduce-motion .eq-bar-live {
+      animation: none !important;
+      transform: scaleY(0.7);
+    }
+
+    .shimmer-bar {
+      display: inline-block;
+      height: 10px;
+      width: 48px;
+      border-radius: 4px;
+      background: var(--mod-chip-bg);
+    }
+
+    /* Kartu Pola Galeri */
+    .pattern-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    @media (max-width: 1080px) {
+      .pattern-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .pattern-card {
+      background: var(--wb-panel);
+      border: 1px solid var(--wb-border);
+      border-radius: 14px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .pattern-card-head {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 8px;
+    }
+
+    .pattern-name {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--wb-text);
+    }
+
+    .pattern-meta {
+      margin: 2px 0 0;
+      font-size: 12px;
+      color: var(--wb-muted);
+    }
+
+    .pattern-ids {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+
+    .id-tag {
+      font-size: 11px;
+      font-weight: 500;
+      padding: 2px 8px;
+      border-radius: 6px;
+      background: var(--wb-panel-2);
+      border: 1px solid var(--wb-border);
+      color: var(--wb-muted);
+    }
+
+    .dual-theme-row {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    @media (max-width: 680px) {
+      .dual-theme-row {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .theme-pane {
+      border-radius: 12px;
+      padding: 14px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .theme-pane-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .theme-badge {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 6px;
+      background: rgba(11, 13, 19, 0.80);
+      color: #f4f4f5;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+    }
+
+    .popover-trigger-mini {
+      min-height: 28px;
+      padding: 0 10px;
+      border-radius: 7px;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      background: rgba(11, 13, 19, 0.84);
+      color: #f4f4f5;
+      font-size: 11px;
+      font-weight: 500;
+    }
+
+    .popover-trigger-mini:hover {
+      background: rgba(37, 99, 235, 0.85);
+      border-color: transparent;
+    }
+
+    .module-sample-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      align-items: flex-start;
+    }
+
+    .sub-pair {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      max-width: 100%;
+    }
+
+    /* Popover Dialog Nyata (Tingkat Elevasi 2) */
+    .popover-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 60;
+      background: rgba(0, 0, 0, 0.45);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+
+    .popover-backdrop[hidden] {
+      display: none;
+    }
+
+    .mod-popover {
+      width: 288px;
+      max-width: calc(100vw - 32px);
+      padding: 12px;
+      border-radius: var(--mod-radius-popover);
+      background: var(--mod-popover-bg);
+      border: 1px solid var(--mod-border-hover);
+      box-shadow: var(--mod-shadow);
+      color: var(--mod-text);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      animation: valRoll 180ms var(--mod-ease-out);
+    }
+
+    .mod-pop-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--mod-divider);
+    }
+
+    .mod-pop-title {
+      margin: 0;
+      font-size: var(--mod-fs-lg);
+      font-weight: 600;
+      color: var(--mod-text);
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .mod-pop-view-seg {
+      display: inline-flex;
+      padding: 2px;
+      border-radius: var(--mod-radius-control);
+      background: var(--mod-surface);
+      border: 1px solid var(--mod-border);
+      gap: 2px;
+      flex-shrink: 0;
+    }
+
+    .mod-pop-view-btn {
+      min-height: 24px;
+      padding: 0 8px;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--mod-text-muted);
+      font-size: 11px;
+      font-weight: 500;
+    }
+
+    .mod-pop-view-btn[aria-pressed="true"] {
+      background: var(--mod-accent-fill);
+      color: var(--mod-accent-text);
+      font-weight: 600;
+    }
+
+    .mod-pop-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 8px;
+      border-radius: var(--mod-radius-control);
+      font-size: var(--mod-fs-sm);
+    }
+
+    .mod-pop-row:hover {
+      background: var(--mod-row-hover);
+    }
+
+    .mod-pop-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .mod-btn-secondary {
+      flex: 1;
+      min-height: 32px;
+      padding: 0 10px;
+      border-radius: var(--mod-radius-control);
+      border: 1px solid var(--mod-border);
+      background: var(--mod-surface);
+      color: var(--mod-text);
+      font-size: var(--mod-fs-sm);
+      font-weight: 500;
+    }
+
+    .mod-btn-secondary:hover {
+      background: var(--mod-surface-hover);
+    }
+
+    .mod-btn-primary {
+      flex: 1;
+      min-height: 32px;
+      padding: 0 10px;
+      border-radius: var(--mod-radius-control);
+      border: 0;
+      background: var(--mod-accent-fill);
+      color: var(--mod-accent-text);
+      font-size: var(--mod-fs-sm);
+      font-weight: 600;
+    }
+
+    /* Before / After Comparison Table Style */
+    .ba-card {
+      background: var(--wb-panel);
+      border: 1px solid var(--wb-border);
+      border-radius: 14px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .ba-legacy-box {
+      padding: 12px;
+      border-radius: 10px;
+      background: #0a0b10;
+      border: 1px solid rgba(255, 255, 255, 0.10);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .ba-note {
+      font-size: 12px;
+      color: var(--wb-muted);
+      margin: 0;
+    }
+
+    /* Data Table & Checklist */
+    .table-wrap {
+      overflow-x: auto;
+      border: 1px solid var(--wb-border);
+      border-radius: 12px;
+      background: var(--wb-panel);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+      text-align: left;
+    }
+
+    th, td {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--wb-border);
+      vertical-align: top;
+    }
+
+    th {
+      font-weight: 600;
+      color: var(--wb-text);
+      background: var(--wb-panel-2);
+    }
+
+    td {
+      color: var(--wb-muted);
+    }
+
+    .excl-list {
+      margin: 0;
+      padding-left: 18px;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 8px 24px;
+      font-size: 13px;
+      color: var(--wb-muted);
+    }
+
+    .wb-footer {
+      padding: 20px 24px 32px;
+      border-top: 1px solid var(--wb-border);
+      font-size: 12px;
+      color: var(--wb-muted);
+    }
+  </style>
+</head>
+<body>
+  <header class="wb-header">
+    <div class="wb-container">
+      <div class="wb-header-top">
+        <div>
+          <h1 class="wb-title">Spesimen Bahasa Desain 40 Modul Navbar Gili (F2)</h1>
+          <p class="wb-subtitle">
+            Lembar spesimen interaktif [BELUM DIVERIFIKASI DI DESKTOP ASLI] menampilkan 8 pola standar dan 4 modul pola khusus pada tema Solid dan Liquid berdampingan menggunakan data contoh.
+          </p>
+        </div>
+        <div class="id-tag tabular-nums">Target F2: 40 modul | 12 kartu pola | 9 keadaan</div>
+      </div>
+      <nav class="wb-nav" aria-label="Navigasi bagian spesimen">
+        <a href="#ringkas-dock">Pratinjau Dock Berdampingan</a>
+        <a href="#pola-galeri">Galeri 9 Pola & 9 Keadaan</a>
+        <a href="#sebelum-sesudah">Sebelum vs Sesudah (3 Modul)</a>
+        <a href="#token-kontras">Token & Kontras AA</a>
+        <a href="#tidak-dilakukan">Hal yang Tidak Dilakukan</a>
+      </nav>
+    </div>
+  </header>
+
+  <section class="wb-controls" aria-label="Pengaturan pratinjau spesimen">
+    <div class="wb-container wb-controls-grid">
+      <div class="ctrl-group">
+        <span class="ctrl-label">Latar Wallpaper:</span>
+        <div class="seg-bar" role="group" aria-label="Pilih latar wallpaper">
+          <button type="button" class="seg-btn" data-bg="dark" aria-pressed="true">Gelap</button>
+          <button type="button" class="seg-btn" data-bg="light" aria-pressed="false">Terang</button>
+          <button type="button" class="seg-btn" data-bg="busy" aria-pressed="false">Ramai</button>
+        </div>
+      </div>
+
+      <div class="ctrl-group">
+        <span class="ctrl-label">Permukaan Dock:</span>
+        <div class="seg-bar" role="group" aria-label="Pilih permukaan dock">
+          <button type="button" class="seg-btn" data-brightness="dark" aria-pressed="true">Gelap</button>
+          <button type="button" class="seg-btn" data-brightness="light" aria-pressed="false">Terang</button>
+        </div>
+      </div>
+
+      <div class="ctrl-group">
+        <label class="ctrl-label" for="global-state-select">Keadaan:</label>
+        <select id="global-state-select" class="state-select">
+          <option value="normal">Normal</option>
+          <option value="hover">Hover</option>
+          <option value="focus">Fokus keyboard</option>
+          <option value="active">Aktif / ditekan</option>
+          <option value="disabled">Nonaktif</option>
+          <option value="loading">Memuat</option>
+          <option value="empty">Kosong</option>
+          <option value="error">Error</option>
+          <option value="denied">Izin ditolak</option>
+        </select>
+      </div>
+
+      <div class="ctrl-group">
+        <span class="ctrl-label">Aksen:</span>
+        <div class="accent-swatch-row" id="accent-swatches" role="group" aria-label="Pilih warna aksen sistem"></div>
+      </div>
+
+      <div class="ctrl-group">
+        <span class="ctrl-label">Skala Teks:</span>
+        <div class="seg-bar" role="group" aria-label="Pilih skala teks">
+          <button type="button" class="seg-btn" data-scale="1" aria-pressed="true">100%</button>
+          <button type="button" class="seg-btn" data-scale="1.5" aria-pressed="false">150%</button>
+        </div>
+      </div>
+
+      <div class="ctrl-group">
+        <button type="button" id="toggle-reduced-motion" class="action-btn" aria-pressed="false">Kurangi Gerak</button>
+        <button type="button" id="trigger-live-tick" class="action-btn">Ubah Nilai Langsung</button>
+      </div>
+    </div>
+  </section>
+
+  <main class="wb-container wb-main">
+    <!-- SEKSI 1: DOCK BERDAMPINGAN -->
+    <section id="ringkas-dock" class="wb-section">
+      <div class="sec-head">
+        <div>
+          <h2 class="sec-title">1. Pratinjau Dock Berdampingan (Solid vs Liquid)</h2>
+          <p class="sec-desc">Ketuk modul di bilah untuk membuka popover asli, atau uji tombol kontrol split tanpa nested button.</p>
+        </div>
+        <div class="seg-bar" role="group" aria-label="Mode tampilan dock pratinjau">
+          <button type="button" class="seg-btn" data-dock-view="full" aria-pressed="true">Lengkap</button>
+          <button type="button" class="seg-btn" data-dock-view="compact" aria-pressed="false">Ringkas</button>
+        </div>
+      </div>
+
+      <div class="dual-grid">
+        <div class="stage-box bg-stage-dark" data-bg-stage>
+          <span class="stage-label">Tema Solid (Opak)</span>
+          <div id="dock-solid-strip" class="theme-shell" data-theme="solid" data-brightness="dark"></div>
+        </div>
+        <div class="stage-box bg-stage-dark" data-bg-stage>
+          <span class="stage-label">Tema Liquid (Kaca Scrim Terkalibrasi)</span>
+          <div id="dock-liquid-strip" class="theme-shell" data-theme="liquid" data-brightness="dark"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SEKSI 2: GALERI POLA & 9 KEADAAN -->
+    <section id="pola-galeri" class="wb-section">
+      <div class="sec-head">
+        <div>
+          <h2 class="sec-title">2. Matriks Pola (P1 s.d. P8 dan PK) pada Solid & Liquid</h2>
+          <p class="sec-desc">Menampilkan seluruh 40 modul contoh, tampilan ringkas dan lengkap sekaligus, serta respon terhadap ke-9 keadaan.</p>
+        </div>
+        <div class="seg-bar" id="pattern-filter-bar" role="group" aria-label="Filter kelompok pola">
+          <button type="button" class="seg-btn" data-filter="ALL" aria-pressed="true">Semua (12)</button>
+          <button type="button" class="seg-btn" data-filter="CORE" aria-pressed="false">Pola Inti (P1-P8)</button>
+          <button type="button" class="seg-btn" data-filter="PK" aria-pressed="false">Pola Khusus (PK)</button>
+        </div>
+      </div>
+      <div id="pattern-gallery-grid" class="pattern-grid"></div>
+    </section>
+
+    <!-- SEKSI 3: SEBELUM VS SESUDAH (3 MODUL) -->
+    <section id="sebelum-sesudah" class="wb-section">
+      <div class="sec-head">
+        <div>
+          <h2 class="sec-title">3. Contoh Penerapan Sebelum vs Sesudah (3 Modul dari Pola Berbeda)</h2>
+          <p class="sec-desc">Perbandingan visual langsung antara implementasi F1 dengan rancangan F2 pada jaringan (P1), pantau_sistem (P3), dan mode_fokus (P7).</p>
+        </div>
+      </div>
+      <div id="before-after-list" class="dual-grid"></div>
+    </section>
+
+    <!-- SEKSI 4: TOKEN & KONTRAS -->
+    <section id="token-kontras" class="wb-section">
+      <div class="sec-head">
+        <div>
+          <h2 class="sec-title">4. Token Warna & Verifikasi Kontras WCAG 2.x</h2>
+          <p class="sec-desc">Dihitung pada latar terburuk (Liquid gelap di atas wallpaper #FFFFFF menjadi #2F3136, dan Liquid terang di atas #090D16 menjadi #F0F0F1).</p>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Peran Token</th>
+              <th>Nilai Gelap (Solid / Liquid)</th>
+              <th>Nilai Terang (Solid / Liquid)</th>
+              <th>Rasio Terburuk Terukur</th>
+              <th>Ambang WCAG</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Teks Primer (<code>--mod-text</code>)</td>
+              <td><code>#F4F4F5</code></td>
+              <td><code>#111827</code></td>
+              <td>11.84:1 (Gelap) / 14.86:1 (Terang)</td>
+              <td>Lulus AA 4.5:1</td>
+            </tr>
+            <tr>
+              <td>Teks Sekunder (<code>--mod-text-muted</code>)</td>
+              <td><code>#B9C0CC</code></td>
+              <td><code>#52525B</code></td>
+              <td>7.11:1 (Gelap) / 6.79:1 (Terang)</td>
+              <td>Lulus AA 4.5:1</td>
+            </tr>
+            <tr>
+              <td>Isi Aksen Biru (<code>--mod-accent-fill</code>)</td>
+              <td><code>#2563EB</code> (tinta <code>#FFFFFF</code>)</td>
+              <td><code>#1D4ED8</code> (tinta <code>#FFFFFF</code>)</td>
+              <td>5.17:1 / 6.70:1 (naik dari #3882F6 3.69:1)</td>
+              <td>Lulus AA 4.5:1</td>
+            </tr>
+            <tr>
+              <td>Tinta & Fokus Aksen (<code>--mod-accent-ink</code>)</td>
+              <td><code>#7CB3FA</code></td>
+              <td><code>#1D4ED8</code></td>
+              <td>6.00:1 / 5.88:1</td>
+              <td>Lulus AA & 1.4.11</td>
+            </tr>
+            <tr>
+              <td>Semantik Sukses (<code>--mod-status-ok</code>)</td>
+              <td><code>#67CFA3</code></td>
+              <td><code>#166534</code></td>
+              <td>6.84:1 / 6.26:1</td>
+              <td>Lulus AA 4.5:1</td>
+            </tr>
+            <tr>
+              <td>Semantik Peringatan (<code>--mod-status-warn</code>)</td>
+              <td><code>#E9B95B</code></td>
+              <td><code>#92400E</code></td>
+              <td>7.16:1 / 6.23:1</td>
+              <td>Lulus AA 4.5:1</td>
+            </tr>
+            <tr>
+              <td>Semantik Kritis (<code>--mod-status-err</code>)</td>
+              <td><code>#F48F8F</code></td>
+              <td><code>#991B1B</code></td>
+              <td>5.68:1 / 7.30:1</td>
+              <td>Lulus AA 4.5:1</td>
+            </tr>
+            <tr>
+              <td>Batas Kontrol Non-Teks (<code>--mod-control-border</code>)</td>
+              <td><code>rgba(255,255,255,0.36)</code></td>
+              <td><code>#64748B</code></td>
+              <td>&gt;= 3.35:1</td>
+              <td>Lulus WCAG 1.4.11</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- SEKSI 5: TIDAK DILAKUKAN -->
+    <section id="tidak-dilakukan" class="wb-section">
+      <div class="sec-head">
+        <div>
+          <h2 class="sec-title">5. Daftar Hal yang Sengaja Tidak Dilakukan</h2>
+          <p class="sec-desc">Batasan tegas untuk mencegah tampilan generik AI dan menjaga ketenangan instrumen taskbar.</p>
+        </div>
+      </div>
+      <ul class="excl-list">
+        <li>Tanpa gradasi multi-warna neon, glow dekoratif, atau seek bar 3 warna pada modul media/progres.</li>
+        <li>Tanpa kotak kartu berbingkai di dalam popover (dipisahkan cukup lewat jarak, tipografi, dan hover baris).</li>
+        <li>Tanpa ukuran font di bawah 11px, tanpa bobot 700/800, dan tanpa huruf kapital penuh (kecuali singkatan resmi).</li>
+        <li>Tanpa emoji, ilustrasi grafis pada keadaan kosong/error, ataupun dot status berdenyut (`animate-pulse`).</li>
+        <li>Tanpa `border-dashed` permanen pada state diam `drop_zone_mini` atau backdrop-filter bertumpuk di dalam popover.</li>
+        <li>Tanpa mengorbankan kontras teks demi kaca tipis pada tema Liquid di atas wallpaper terang dan ramai.</li>
+      </ul>
+    </section>
+  </main>
+
+  <footer class="wb-footer">
+    <div class="wb-container">
+      Spesimen Desain F2 Gili Navbar (Data contoh non-pribadi) | Terkalibrasi untuk skala teks 100% dan 150%, tema Solid dan Liquid, serta navigasi keyboard penuh.
+    </div>
+  </footer>
+
+  <!-- MODAL POPOVER INTERAKTIF -->
+  <div id="popover-backdrop" class="popover-backdrop" hidden>
+    <div id="active-popover-theme" class="theme-shell" data-theme="solid" data-brightness="dark" style="padding: 0; background: transparent; border: 0; box-shadow: none;">
+      <div id="popover-dialog" class="mod-popover" role="dialog" aria-modal="true" aria-labelledby="popover-title-text">
+        <div class="mod-pop-head">
+          <h3 id="popover-title-text" class="mod-pop-title">Modul</h3>
+          <div class="mod-pop-view-seg" role="group" aria-label="Pilih tampilan bar modul">
+            <button type="button" class="mod-pop-view-btn" data-pop-view="compact" aria-pressed="false">Ikon</button>
+            <button type="button" class="mod-pop-view-btn" data-pop-view="full" aria-pressed="true">Panjang</button>
+          </div>
+        </div>
+        <div id="popover-body"></div>
+        <div class="mod-pop-actions">
+          <button type="button" id="popover-close-btn" class="mod-btn-secondary">Tutup (Esc)</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const ACCENTS = [
+        { id: "blue", name: "Biru", fill: "#2563eb", text: "#ffffff", inkDark: "#7cb3fa", inkLight: "#1d4ed8", tint: "rgba(37, 99, 235, 0.22)" },
+        { id: "teal", name: "Teal", fill: "#0f766e", text: "#ffffff", inkDark: "#5eead4", inkLight: "#0f766e", tint: "rgba(15, 118, 110, 0.22)" },
+        { id: "purple", name: "Ungu", fill: "#7e22ce", text: "#ffffff", inkDark: "#d8b4fe", inkLight: "#6b21a8", tint: "rgba(126, 34, 206, 0.22)" },
+        { id: "rose", name: "Rose", fill: "#be123c", text: "#ffffff", inkDark: "#fda4af", inkLight: "#be123c", tint: "rgba(190, 18, 60, 0.22)" },
+        { id: "amber", name: "Amber", fill: "#b45309", text: "#ffffff", inkDark: "#fcd34d", inkLight: "#92400e", tint: "rgba(180, 83, 9, 0.22)" },
+        { id: "emerald", name: "Emerald", fill: "#15803d", text: "#ffffff", inkDark: "#6ee7b7", inkLight: "#166534", tint: "rgba(21, 128, 61, 0.22)" }
+      ];
+
+      const ICONS = {
+        wifi: '<path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/>',
+        timer: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2"/><path d="M9 2h6"/>',
+        cpu: '<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/>',
+        calendar: '<rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>',
+        check: '<circle cx="12" cy="12" r="9"/><path d="m9 12 2 2 4-4"/>',
+        note: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/>',
+        moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
+        globe: '<circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>',
+        music: '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
+        play: '<polygon points="6 4 20 12 6 20 6 4"/>',
+        pause: '<rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/>',
+        smile: '<circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/>',
+        alert: '<circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>',
+        lock: '<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>'
+      };
+
+      function svgIcon(name, size, extraStyle) {
+        return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink:0;${extraStyle || ""}">${ICONS[name] || ICONS.cpu}</svg>`;
+      }
+
+      function ringSvg(pct, centerHtml, colorVar) {
+        const r = 10;
+        const c = 2 * Math.PI * r;
+        const off = c - (Math.max(0, Math.min(100, pct)) / 100) * c;
+        return `
+          <span style="position:relative;width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;">
+            <svg width="24" height="24" viewBox="0 0 24 24" style="transform:rotate(-90deg)" aria-hidden="true">
+              <circle cx="12" cy="12" r="${r}" fill="none" stroke="var(--mod-control-border)" stroke-opacity="0.65" stroke-width="1.5"/>
+              <circle cx="12" cy="12" r="${r}" fill="none" stroke="${colorVar || "var(--mod-accent-ink)"}" stroke-width="1.5" stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${off.toFixed(1)}" stroke-linecap="round" style="transition:stroke-dashoffset var(--mod-dur-value) var(--mod-ease-out)"/>
+            </svg>
+            <span class="tabular-nums" style="position:absolute;font-size:var(--mod-fs-xs);font-weight:600;line-height:1;color:var(--mod-text);">${centerHtml}</span>
+          </span>`;
+      }
+
+      const appState = {
+        bg: "dark",
+        brightness: "dark",
+        stateMode: "normal",
+        accentId: "blue",
+        scale: 1,
+        dockView: "full",
+        filter: "ALL",
+        reducedMotion: false,
+        tickCount: 0,
+        pomoRunning: true,
+        pomoSec: 18 * 60 + 20,
+        todoDone: false,
+        focusOn: true,
+        mediaPlaying: true,
+        moodScore: 4,
+        cpuPct: 18,
+        downMbps: 24.8,
+        openPopoverId: null,
+        openPopoverTheme: "solid",
+        popoverViews: {}
+      };
+
+      const PATTERNS = [
+        {
+          code: "P1",
+          group: "CORE",
+          name: "P1: Nilai Tunggal & Telemetri",
+          sampleId: "jaringan",
+          sampleName: "Jaringan",
+          meta: "Ringkas: maks. 2 elemen | Lengkap: 3 elemen | Popover: 272px",
+          modules: ["jaringan", "output_audio", "cuaca", "kutipan_harian", "kualitas_udara"],
+          popTitle: "Jaringan (Kantor Contoh)",
+          renderCompact: () => `${svgIcon("wifi", 16, "color:var(--mod-status-ok)")}<span class="mod-dot" style="background:var(--mod-status-ok);"></span>`,
+          renderFull: () => `${svgIcon("wifi", 14, "color:var(--mod-status-ok)")}<span class="mod-col"><span class="mod-primary tabular-nums ${appState.tickCount ? "val-roll" : ""}">↓ ${appState.downMbps.toFixed(1).replace(".", ",")} Mb/s</span><span class="mod-secondary tabular-nums">↑ 4,2 · 18 ms</span></span>`,
+          renderPopBody: () => `
+            <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:4px 0;">
+              <div><div style="font-size:11px;color:var(--mod-text-muted)">Unduh</div><div class="tabular-nums" style="font-size:13px;font-weight:600;color:var(--mod-status-ok)">${appState.downMbps.toFixed(1).replace(".", ",")} Mb/s</div></div>
+              <div><div style="font-size:11px;color:var(--mod-text-muted)">Unggah</div><div class="tabular-nums" style="font-size:13px;font-weight:600;">4,2 Mb/s</div></div>
+              <div><div style="font-size:11px;color:var(--mod-text-muted)">Ping</div><div class="tabular-nums" style="font-size:13px;font-weight:600;">18 ms</div></div>
+            </div>
+            <div class="mod-pop-actions">
+              <button type="button" class="mod-btn-secondary" data-pop-action="ping">Uji Ping</button>
+              <button type="button" class="mod-btn-primary" data-pop-action="close">Pengaturan Wi-Fi</button>
+            </div>`
+        },
+        {
+          code: "P2",
+          group: "CORE",
+          name: "P2: Cincin Progres & Nilai",
+          sampleId: "pomodoro",
+          sampleName: "Pomodoro",
+          meta: "Cincin 24px (1.5px) + Split tombol Play/Pause (tanpa nested button)",
+          modules: ["pomodoro", "water_tracker", "baterai_daya", "penyimpanan", "hitung_mundur", "progres_hari", "istirahat_mata"],
+          popTitle: "Pomodoro Timer",
+          split: true,
+          renderCompact: () => {
+            const pct = Math.round((appState.pomoSec / 1500) * 100);
+            return ringSvg(pct, Math.floor(appState.pomoSec / 60), "var(--mod-accent-ink)");
+          },
+          renderFull: () => {
+            const m = String(Math.floor(appState.pomoSec / 60)).padStart(2, "0");
+            const s = String(appState.pomoSec % 60).padStart(2, "0");
+            const pct = Math.round((appState.pomoSec / 1500) * 100);
+            const mainHtml = `${ringSvg(pct, "", "var(--mod-accent-ink)")}<span class="mod-col"><span class="mod-primary tabular-nums">${m}:${s}</span><span class="mod-secondary">Fokus 2/4</span></span>`;
+            const ctrlHtml = `<button type="button" class="mod-split-ctrl" data-inline="pomo-toggle" aria-label="${appState.pomoRunning ? "Jeda Pomodoro" : "Mulai Pomodoro"}" aria-pressed="${appState.pomoRunning}">${svgIcon(appState.pomoRunning ? "pause" : "play", 12)}</button>`;
+            return { mainHtml, ctrlHtml };
+          },
+          renderPopBody: () => {
+            const m = String(Math.floor(appState.pomoSec / 60)).padStart(2, "0");
+            const s = String(appState.pomoSec % 60).padStart(2, "0");
+            return `
+              <div style="text-align:center;padding:4px 0;">
+                <div class="tabular-nums" style="font-size:28px;font-weight:600;line-height:1.05;">${m}:${s}</div>
+                <div style="font-size:11px;color:var(--mod-text-muted);margin-top:4px;">Siklus Fokus 2 dari 4 (25 menit)</div>
+              </div>
+              <div class="mod-pop-actions">
+                <button type="button" class="mod-btn-primary" data-pop-action="pomo-toggle">${appState.pomoRunning ? "Jeda Sesi" : "Lanjutkan"}</button>
+                <button type="button" class="mod-btn-secondary" data-pop-action="pomo-reset">Reset 25m</button>
+              </div>`;
+          }
+        },
+        {
+          code: "P3",
+          group: "CORE",
+          name: "P3: Mini Grafik & Rasio",
+          sampleId: "pantau_sistem",
+          sampleName: "Pantau sistem",
+          meta: "Sparkline SVG 1.5px (ganti 6 balok tebal) + angka tabular tenang",
+          modules: ["pantau_sistem", "gpu_suhu", "mixer_suara", "baterai_perangkat", "waktu_layar"],
+          popTitle: "Pantau Sistem",
+          renderCompact: () => `${svgIcon("cpu", 16)}<span class="mod-chip tabular-nums">${appState.cpuPct}%</span>`,
+          renderFull: () => {
+            const spark = `<svg width="28" height="16" viewBox="0 0 28 16" fill="none" aria-hidden="true" style="flex-shrink:0;"><polyline points="1,13 6,11 11,12 16,7 21,9 27,${Math.max(2, 14 - Math.round(appState.cpuPct / 8))}" stroke="var(--mod-status-ok)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+            return `${spark}<span class="mod-col"><span class="mod-primary tabular-nums">CPU ${appState.cpuPct}%</span><span class="mod-secondary tabular-nums">RAM 53%</span></span>`;
+          },
+          renderPopBody: () => `
+            <div style="display:flex;flex-direction:column;gap:10px;">
+              <div>
+                <div style="display:flex;justify-content:space-between;font-size:12px;"><span>CPU (3,6 GHz)</span><span class="tabular-nums" style="font-weight:600;color:var(--mod-status-ok)">${appState.cpuPct}%</span></div>
+                <div style="height:4px;border-radius:9999px;background:var(--mod-chip-bg);margin-top:4px;overflow:hidden;"><div style="height:100%;width:${appState.cpuPct}%;background:var(--mod-status-ok);border-radius:9999px;"></div></div>
+              </div>
+              <div>
+                <div style="display:flex;justify-content:space-between;font-size:12px;"><span>RAM (8,5 / 16 GB)</span><span class="tabular-nums" style="font-weight:600;color:var(--mod-accent-ink)">53%</span></div>
+                <div style="height:4px;border-radius:9999px;background:var(--mod-chip-bg);margin-top:4px;overflow:hidden;"><div style="height:100%;width:53%;background:var(--mod-accent-ink);border-radius:9999px;"></div></div>
+              </div>
+            </div>`
+        },
+        {
+          code: "P4",
+          group: "CORE",
+          name: "P4: Hitung Mundur & Jadwal",
+          sampleId: "acara_berikutnya",
+          sampleName: "Acara berikutnya",
+          meta: "Penyeragaman badge hitung mundur tenang di ketiga modul jadwal",
+          modules: ["acara_berikutnya", "jadwal_kelas", "waktu_sholat"],
+          popTitle: "Agenda Hari Ini",
+          renderCompact: () => `${svgIcon("calendar", 16, "color:var(--mod-accent-ink)")}<span class="mod-chip tabular-nums">45m</span>`,
+          renderFull: () => `${svgIcon("calendar", 14, "color:var(--mod-accent-ink)")}<span class="mod-col"><span class="mod-primary">Rapat tim produk</span><span class="mod-secondary tabular-nums">14.00 · 45 mnt lagi</span></span>`,
+          renderPopBody: () => `
+            <div style="display:flex;flex-direction:column;gap:4px;">
+              <div class="mod-pop-row"><span>Rapat tim produk</span><span class="tabular-nums" style="color:var(--mod-accent-ink);font-weight:600;">14.00</span></div>
+              <div class="mod-pop-row"><span>Review desain</span><span class="tabular-nums" style="color:var(--mod-text-muted);">16.30</span></div>
+            </div>`
+        },
+        {
+          code: "P5",
+          group: "CORE",
+          name: "P5: Daftar Prioritas & Streak",
+          sampleId: "to_do_fokus",
+          sampleName: "To-Do fokus",
+          meta: "Split button untuk centang cepat + judul tugas 16ch",
+          modules: ["to_do_fokus", "streak_kebiasaan"],
+          popTitle: "Tugas Fokus",
+          split: true,
+          renderCompact: () => `${svgIcon("check", 16)}<span class="mod-chip tabular-nums">${appState.todoDone ? "2" : "3"}</span>`,
+          renderFull: () => {
+            const mainHtml = `<span class="mod-col"><span class="mod-primary" style="${appState.todoDone ? "text-decoration:line-through;opacity:0.65;" : ""}">Kirim draf modul F2</span><span class="mod-secondary tabular-nums">${appState.todoDone ? "2 tugas tersisa" : "3 tugas tersisa"}</span></span>`;
+            const ctrlHtml = `<button type="button" class="mod-split-ctrl" data-inline="todo-toggle" aria-label="Tandai tugas selesai" aria-pressed="${appState.todoDone}">${svgIcon("check", 12)}</button>`;
+            return { mainHtml, ctrlHtml };
+          },
+          renderPopBody: () => `
+            <div style="display:flex;flex-direction:column;gap:4px;">
+              <button type="button" class="mod-pop-row" data-pop-action="todo-toggle" style="width:100%;border:0;background:transparent;color:inherit;text-align:left;">
+                <span style="${appState.todoDone ? "text-decoration:line-through;color:var(--mod-text-muted);" : ""}">Kirim draf modul F2</span>
+                <span style="font-size:11px;color:var(--mod-accent-ink);">${appState.todoDone ? "Selesai" : "Aktif"}</span>
+              </button>
+              <div class="mod-pop-row"><span>Periksa kontras Liquid</span><span style="font-size:11px;color:var(--mod-text-muted);">Menunggu</span></div>
+            </div>`
+        },
+        {
+          code: "P6",
+          group: "CORE",
+          name: "P6: Tangkap Cepat & Utilitas Input",
+          sampleId: "catat_cepat",
+          sampleName: "Catat cepat",
+          meta: "Bebas pemotongan pil ganda di skala 100%, tanpa border putus statis",
+          modules: ["catat_cepat", "clipboard", "peluncur_cepat", "kalkulator_konverter", "text_snippet", "drop_zone_mini"],
+          popTitle: "Catat Cepat",
+          renderCompact: () => `${svgIcon("note", 16)}<span class="mod-chip tabular-nums">3</span>`,
+          renderFull: () => `${svgIcon("note", 14, "color:var(--mod-accent-ink)")}<span class="mod-col"><span class="mod-primary">Catatan tata letak baru</span><span class="mod-secondary tabular-nums">3 catatan tersimpan</span></span>`,
+          renderPopBody: () => `
+            <div style="display:flex;flex-direction:column;gap:4px;">
+              <div class="mod-pop-row"><span>Catatan tata letak baru</span><span class="tabular-nums" style="color:var(--mod-text-muted);">10.15</span></div>
+              <div class="mod-pop-row"><span>Daftar ukuran 11-28 px</span><span class="tabular-nums" style="color:var(--mod-text-muted);">Kemarin</span></div>
+            </div>`
+        },
+        {
+          code: "P7",
+          group: "CORE",
+          name: "P7: Aksi Cepat & Pengatur Status",
+          sampleId: "mode_fokus",
+          sampleName: "Mode fokus",
+          meta: "Split role=group dengan switch asli & aksen dinamis (< 10% area)",
+          modules: ["desktop_virtual", "mode_fokus", "tangkap_layar", "kontrol_media", "privasi_kamera_mic", "hotspot_vpn", "suara_ambient"],
+          popTitle: "Mode Fokus (Jangan Ganggu)",
+          split: true,
+          renderCompact: () => `${svgIcon("moon", 16, appState.focusOn ? "color:var(--mod-accent-ink)" : "")}${appState.focusOn ? '<span class="mod-dot" style="background:var(--mod-accent-ink);"></span>' : ""}`,
+          renderFull: () => {
+            const mainHtml = `${svgIcon("moon", 14, appState.focusOn ? "color:var(--mod-accent-ink)" : "")}<span class="mod-col"><span class="mod-primary">Fokus</span><span class="mod-secondary">${appState.focusOn ? "Aktif · bisu" : "Nonaktif"}</span></span>`;
+            const ctrlHtml = `<button type="button" role="switch" class="mod-switch" data-inline="focus-toggle" aria-checked="${appState.focusOn}" aria-label="Alihkan Mode Fokus"><span class="mod-switch-thumb"></span></button>`;
+            return { mainHtml, ctrlHtml };
+          },
+          renderPopBody: () => `
+            <p style="margin:0;font-size:12px;color:var(--mod-text-muted);">Saat aktif, banner notifikasi Windows dibisukan untuk menjaga fokus kerja.</p>
+            <button type="button" class="mod-btn-primary" data-pop-action="focus-toggle">${appState.focusOn ? "Matikan Mode Fokus" : "Aktifkan Mode Fokus"}</button>`
+        },
+        {
+          code: "P8",
+          group: "CORE",
+          name: "P8: Pasangan Nilai Berdampingan",
+          sampleId: "jam_dunia",
+          sampleName: "Jam dunia",
+          meta: "Maksimal 1 pemisah vertikal halus + kode kota title case",
+          modules: ["jam_dunia"],
+          popTitle: "Jam Dunia",
+          renderCompact: () => `${svgIcon("globe", 16)}<span class="mod-chip">WIB</span>`,
+          renderFull: () => `
+            ${svgIcon("globe", 14, "color:var(--mod-accent-ink)")}
+            <span class="mod-col"><span class="mod-primary tabular-nums" style="font-size:var(--mod-fs-sm)">Tyo 17.16</span><span class="mod-secondary">Tokyo</span></span>
+            <span aria-hidden="true" style="width:1px;height:18px;background:var(--mod-divider);flex-shrink:0;"></span>
+            <span class="mod-col"><span class="mod-primary tabular-nums" style="font-size:var(--mod-fs-sm)">Lon 08.16</span><span class="mod-secondary">London</span></span>`,
+          renderPopBody: () => `
+            <div style="display:flex;flex-direction:column;gap:4px;">
+              <div class="mod-pop-row"><span>Jakarta (WIB)</span><span class="tabular-nums" style="font-weight:600;">15.16</span></div>
+              <div class="mod-pop-row"><span>Tokyo (JST)</span><span class="tabular-nums" style="font-weight:600;color:var(--mod-accent-ink);">17.16</span></div>
+              <div class="mod-pop-row"><span>London (GMT)</span><span class="tabular-nums" style="font-weight:600;">08.16</span></div>
+            </div>`
+        },
+        {
+          code: "PK-A",
+          group: "PK",
+          name: "PK-A: Media Sedang Diputar",
+          sampleId: "sedang_diputar",
+          sampleName: "Sedang diputar",
+          meta: "Tanpa gradasi neon pink & seek bar 3 warna; garis progres 1.5px aksen tunggal",
+          modules: ["sedang_diputar"],
+          popTitle: "Sedang Diputar",
+          split: true,
+          renderCompact: () => `<span style="width:24px;height:24px;border-radius:6px;background:var(--mod-chip-bg);display:inline-flex;align-items:center;justify-content:center;">${svgIcon("music", 13)}</span>${appState.mediaPlaying ? '<span class="mod-dot" style="background:var(--mod-accent-ink);"></span>' : ""}`,
+          renderFull: () => {
+            const mainHtml = `<span style="width:26px;height:26px;border-radius:6px;background:var(--mod-chip-bg);display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;">${svgIcon("music", 13)}</span><span class="mod-col"><span class="mod-primary">Nocturne Calm</span><span class="mod-secondary">Contoh Audio · 2:14</span></span>`;
+            const ctrlHtml = `<button type="button" class="mod-split-ctrl" data-inline="media-toggle" aria-label="${appState.mediaPlaying ? "Jeda media" : "Putar media"}" aria-pressed="${appState.mediaPlaying}">${svgIcon(appState.mediaPlaying ? "pause" : "play", 12)}</button>`;
+            return { mainHtml, ctrlHtml, progressPct: 62 };
+          },
+          renderPopBody: () => `
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+              <div><div style="font-size:13px;font-weight:600;">Nocturne Calm</div><div style="font-size:11px;color:var(--mod-text-muted);">Contoh Audio</div></div>
+              <button type="button" class="mod-btn-primary" style="flex:0 0 auto;" data-pop-action="media-toggle">${appState.mediaPlaying ? "Jeda" : "Putar"}</button>
+            </div>`
+        },
+        {
+          code: "PK-B",
+          group: "PK",
+          name: "PK-B: Visualizer Spektrum",
+          sampleId: "visualizer",
+          sampleName: "Visualizer",
+          meta: "Spektrum netral + aksen sistem (bukan pelangi 5 warna); tunduk kurangi gerak",
+          modules: ["visualizer"],
+          popTitle: "Audio Visualizer",
+          renderCompact: () => barsSvg([8, 14, 10, 6], appState.mediaPlaying),
+          renderFull: () => barsSvg([6, 11, 15, 18, 12, 16, 9, 13, 7], appState.mediaPlaying),
+          renderPopBody: () => `
+            <div style="font-size:12px;color:var(--mod-text-muted);">Spektrum memantulkan audio aktif menggunakan palet aksen terpadu. Nonaktifkan gerak via pengaturan OS atau tombol Kurangi Gerak.</div>`
+        },
+        {
+          code: "PK-C",
+          group: "PK",
+          name: "PK-C: Kalender Mini",
+          sampleId: "kalender_mini",
+          sampleName: "Kalender mini",
+          meta: "Title case Nov/15 minimal 11px (ganti 7.5px-8px NOV ALL CAPS)",
+          modules: ["kalender_mini"],
+          popTitle: "Kalender November",
+          renderCompact: () => `<span style="display:inline-flex;flex-direction:column;align-items:center;line-height:1.05;"><span style="font-size:var(--mod-fs-xs);font-weight:500;color:var(--mod-text-muted);">Nov</span><span class="tabular-nums" style="font-size:var(--mod-fs-md);font-weight:600;">15</span></span>`,
+          renderFull: () => {
+            const days = [["S", 11], ["S", 12], ["R", 13], ["K", 14], ["J", 15, true], ["S", 16], ["M", 17]];
+            return `<span style="display:inline-flex;align-items:center;gap:4px;">${days.map(([d, n, today]) => `<span class="tabular-nums" style="display:inline-flex;flex-direction:column;align-items:center;padding:2px 5px;border-radius:6px;line-height:1.1;${today ? "background:var(--mod-accent-fill);color:var(--mod-accent-text);" : ""}"><span style="font-size:var(--mod-fs-xs);font-weight:500;opacity:${today ? "0.95" : "0.72"};">${d}</span><span style="font-size:var(--mod-fs-xs);font-weight:600;">${n}</span></span>`).join("")}</span>`;
+          },
+          renderPopBody: () => `<div style="font-size:12px;">Jumat, 15 November · 2 agenda contoh terjadwal hari ini.</div>`
+        },
+        {
+          code: "PK-D",
+          group: "PK",
+          name: "PK-D: Check-in Mood",
+          sampleId: "check_in_mood",
+          sampleName: "Check-in mood",
+          meta: "Ikon simbolik jelas di ringkas + 5 tingkat tanpa pelangi mencolok",
+          modules: ["check_in_mood"],
+          popTitle: "Check-in Mood Harian",
+          split: true,
+          renderCompact: () => `${svgIcon("smile", 16, "color:var(--mod-accent-ink)")}<span class="mod-dot" style="background:var(--mod-accent-ink);"></span>`,
+          renderFull: () => {
+            const labels = ["Berat", "Lelah", "Netral", "Baik", "Prima"];
+            const mainHtml = `${svgIcon("smile", 14, "color:var(--mod-accent-ink)")}<span class="mod-col"><span class="mod-primary">${labels[appState.moodScore - 1]}</span><span class="mod-secondary">Mood hari ini</span></span>`;
+            const dots = [1, 2, 3, 4, 5].map((lv) => `<button type="button" data-inline-mood="${lv}" aria-label="Pilih mood tingkat ${lv}" aria-pressed="${appState.moodScore === lv}" style="width:12px;height:12px;padding:0;border-radius:9999px;border:1px solid ${appState.moodScore === lv ? "var(--mod-accent-ink)" : "var(--mod-control-border)"};background:${appState.moodScore === lv ? "var(--mod-accent-fill)" : "transparent"};"></button>`).join("");
+            const ctrlHtml = `<span style="display:inline-flex;align-items:center;gap:4px;padding:0 4px;">${dots}</span>`;
+            return { mainHtml, ctrlHtml };
+          },
+          renderPopBody: () => `<div style="font-size:12px;color:var(--mod-text-muted);">Catatan mood tersimpan secara lokal. Pilih skala 1 s.d. 5 langsung dari bar atau di sini.</div>`
+        }
+      ];
+
+      function barsSvg(heights, live) {
+        const w = heights.length * 5 - 3;
+        return `<span style="display:inline-flex;align-items:flex-end;gap:3px;height:18px;width:${w}px;" aria-hidden="true">${heights.map((h, i) => {
+          const isAccent = i === Math.floor(heights.length / 2);
+          const actualH = live ? h : 3;
+          return `<i class="${live ? "eq-bar-live" : ""}" style="display:block;width:2px;height:${actualH}px;border-radius:9999px;background:${isAccent ? "var(--mod-accent-ink)" : "var(--mod-text)"};opacity:${live ? (isAccent ? 1 : 0.72) : 0.35};animation-delay:${i * 75}ms;"></i>`;
+        }).join("")}</span>`;
+      }
+
+      function renderStateOverride(pat, mode) {
+        const s = appState.stateMode;
+        const isComp = mode === "compact";
+        if (s === "loading") {
+          return isComp
+            ? `${svgIcon("timer", 16)}<span class="mod-dot" style="background:var(--mod-text-muted);"></span>`
+            : `${svgIcon("timer", 14)}<span class="mod-col"><span class="shimmer-bar" aria-hidden="true"></span><span class="mod-secondary">Memuat...</span></span>`;
+        }
+        if (s === "empty") {
+          return isComp
+            ? `${svgIcon("note", 16, "opacity:0.65")}`
+            : `${svgIcon("note", 14, "opacity:0.65")}<span class="mod-col"><span class="mod-primary">Kosong</span><span class="mod-secondary">Ketuk untuk isi</span></span>`;
+        }
+        if (s === "error") {
+          return isComp
+            ? `${svgIcon("alert", 16, "color:var(--mod-status-err)")}<span class="mod-dot" style="background:var(--mod-status-err);"></span>`
+            : `${svgIcon("alert", 14, "color:var(--mod-status-err)")}<span class="mod-col"><span class="mod-primary" style="color:var(--mod-status-err)">Gagal muat</span><span class="mod-secondary">Ketuk coba lagi</span></span>`;
+        }
+        if (s === "denied") {
+          return isComp
+            ? `${svgIcon("lock", 16, "color:var(--mod-status-warn)")}<span class="mod-dot" style="background:var(--mod-status-warn);"></span>`
+            : `${svgIcon("lock", 14, "color:var(--mod-status-warn)")}<span class="mod-col"><span class="mod-primary">Butuh izin</span><span class="mod-secondary">Buka pengaturan</span></span>`;
+        }
+        return null;
+      }
+
+      function stateClassSuffix() {
+        const map = {
+          hover: "sim-hover",
+          focus: "sim-focus",
+          active: "sim-active",
+          disabled: "sim-disabled",
+          error: "sim-error",
+          denied: "sim-warn"
+        };
+        return map[appState.stateMode] || "";
+      }
+
+      function renderPatternWidget(pat, mode, theme) {
+        const sClass = stateClassSuffix();
+        const isDisabled = appState.stateMode === "disabled";
+        const customOverride = renderStateOverride(pat, mode);
+
+        if (mode === "compact" || customOverride || !pat.split) {
+          const inner = customOverride || (mode === "compact" ? pat.renderCompact() : pat.renderFull());
+          return `<button type="button" class="mod-pill ${mode === "compact" ? "is-compact" : ""} ${sClass}" data-open-pop="${pat.code}" data-pop-theme="${theme}" ${isDisabled ? "disabled" : ""} aria-label="${pat.sampleName} (${mode})">${inner}</button>`;
+        }
+
+        const splitRes = pat.renderFull();
+        const barProg = typeof splitRes.progressPct === "number"
+          ? `<span aria-hidden="true" style="position:absolute;left:10px;right:10px;bottom:0;height:1.5px;border-radius:9999px;background:var(--mod-chip-bg);overflow:hidden;"><span style="display:block;height:100%;width:${splitRes.progressPct}%;background:var(--mod-accent-ink);"></span></span>`
+          : "";
+        return `
+          <div role="group" aria-label="${pat.sampleName}" class="mod-split ${sClass}" aria-disabled="${isDisabled}">
+            <button type="button" class="mod-split-main" data-open-pop="${pat.code}" data-pop-theme="${theme}" ${isDisabled ? "disabled" : ""}>${splitRes.mainHtml}</button>
+            ${splitRes.ctrlHtml}
+            ${barProg}
+          </div>`;
+      }
+
+      function applyAccentTokens() {
+        const acc = ACCENTS.find((a) => a.id === appState.accentId) || ACCENTS[0];
+        const root = document.documentElement;
+        root.style.setProperty("--mod-accent-fill", acc.fill);
+        root.style.setProperty("--mod-accent-text", acc.text);
+        root.style.setProperty("--mod-accent-ink", appState.brightness === "light" ? acc.inkLight : acc.inkDark);
+        root.style.setProperty("--mod-accent-tint", acc.tint);
+        root.style.setProperty("--mod-scale", String(appState.scale));
+      }
+
+      function renderDockStrips() {
+        const dockIds = ["P1", "P2", "P3", "P4", "P5", "P7", "PK-C"];
+        const chosen = PATTERNS.filter((p) => dockIds.includes(p.code));
+        const solidEl = document.getElementById("dock-solid-strip");
+        const liqEl = document.getElementById("dock-liquid-strip");
+        solidEl.setAttribute("data-brightness", appState.brightness);
+        liqEl.setAttribute("data-brightness", appState.brightness);
+        solidEl.innerHTML = chosen.map((p) => renderPatternWidget(p, appState.dockView, "solid")).join("");
+        liqEl.innerHTML = chosen.map((p) => renderPatternWidget(p, appState.dockView, "liquid")).join("");
+      }
+
+      function renderGallery() {
+        const grid = document.getElementById("pattern-gallery-grid");
+        const list = PATTERNS.filter((p) => {
+          if (appState.filter === "CORE") return p.group === "CORE";
+          if (appState.filter === "PK") return p.group === "PK";
+          return true;
+        });
+
+        grid.innerHTML = list.map((p) => `
+          <article class="pattern-card" data-pattern="${p.code}">
+            <div class="pattern-card-head">
+              <div>
+                <h3 class="pattern-name">${p.name}</h3>
+                <p class="pattern-meta">${p.meta}</p>
+              </div>
+              <div class="pattern-ids">${p.modules.map((id) => `<span class="id-tag">${id}</span>`).join("")}</div>
+            </div>
+            <div class="dual-theme-row">
+              <div class="theme-pane ${bgStageClass()}" data-bg-stage>
+                <div class="theme-pane-top">
+                  <span class="theme-badge">Solid</span>
+                  <button type="button" class="popover-trigger-mini" data-open-pop="${p.code}" data-pop-theme="solid">Buka Popover</button>
+                </div>
+                <div class="theme-shell" data-theme="solid" data-brightness="${appState.brightness}">
+                  <div class="sub-pair">
+                    ${renderPatternWidget(p, "compact", "solid")}
+                    ${renderPatternWidget(p, "full", "solid")}
+                  </div>
+                </div>
+              </div>
+              <div class="theme-pane ${bgStageClass()}" data-bg-stage>
+                <div class="theme-pane-top">
+                  <span class="theme-badge">Liquid</span>
+                  <button type="button" class="popover-trigger-mini" data-open-pop="${p.code}" data-pop-theme="liquid">Buka Popover</button>
+                </div>
+                <div class="theme-shell" data-theme="liquid" data-brightness="${appState.brightness}">
+                  <div class="sub-pair">
+                    ${renderPatternWidget(p, "compact", "liquid")}
+                    ${renderPatternWidget(p, "full", "liquid")}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </article>`).join("");
+      }
+
+      function renderBeforeAfter() {
+        const wrap = document.getElementById("before-after-list");
+        const p1 = PATTERNS.find((p) => p.code === "P1");
+        const p3 = PATTERNS.find((p) => p.code === "P3");
+        const p7 = PATTERNS.find((p) => p.code === "P7");
+        wrap.innerHTML = `
+          <article class="ba-card">
+            <h3 class="pattern-name">P1: jaringan (NetNavbarModule)</h3>
+            <div class="ba-legacy-box">
+              <span class="id-tag" style="width:fit-content;">Sebelum (F1)</span>
+              <div style="display:inline-flex;align-items:center;gap:8px;height:40px;padding:0 12px;border-radius:12px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.07);">
+                <span style="color:#10b981;font-size:13px;">Wifi</span>
+                <span style="display:flex;flex-direction:column;line-height:1.15;"><span style="font-size:11.5px;font-weight:700;color:#fff;">↓ 24.8 Mb/s</span><span style="font-size:10px;color:#a1a1aa;">↑ 4.2 · 18 ms</span></span>
+              </div>
+              <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;">
+                <div style="padding:6px;border-radius:8px;border:1px solid rgba(255,255,255,0.08);background:rgba(255,255,255,0.04);text-align:center;"><div style="font-size:10px;color:#a1a1aa;">Unduh</div><div style="font-size:11px;font-weight:700;color:#34d399;">24.8 Mb/s</div></div>
+                <div style="padding:6px;border-radius:8px;border:1px solid rgba(255,255,255,0.08);background:rgba(255,255,255,0.04);text-align:center;"><div style="font-size:10px;color:#a1a1aa;">Unggah</div><div style="font-size:11px;font-weight:700;color:#38bdf8;">4.2 Mb/s</div></div>
+                <div style="padding:6px;border-radius:8px;border:1px solid rgba(255,255,255,0.08);background:rgba(255,255,255,0.04);text-align:center;"><div style="font-size:10px;color:#a1a1aa;">Ping</div><div style="font-size:11px;font-weight:700;color:#fcd34d;">18 ms</div></div>
+              </div>
+              <p class="ba-note">Masalah: 3 kartu kotak berborder + 3 warna terpisah, font-bold 11.5px, gagal kontras di Liquid Terang.</p>
+            </div>
+            <div class="theme-pane ${bgStageClass()}" data-bg-stage>
+              <span class="theme-badge" style="width:fit-content;">Sesudah (F2)</span>
+              <div class="theme-shell" data-theme="liquid" data-brightness="${appState.brightness}">
+                ${renderPatternWidget(p1, "compact", "liquid")}
+                ${renderPatternWidget(p1, "full", "liquid")}
+              </div>
+              <p class="ba-note" style="color:inherit;background:rgba(11,13,19,0.72);color:#f4f4f5;padding:4px 8px;border-radius:6px;">Scrim Liquid terkalibrasi (>= 6.8:1), tanpa kartu kotak dalam popover, status semantik tenang.</p>
+            </div>
+          </article>
+
+          <article class="ba-card">
+            <h3 class="pattern-name">P3: pantau_sistem (SystemNavbarModule)</h3>
+            <div class="ba-legacy-box">
+              <span class="id-tag" style="width:fit-content;">Sebelum (F1)</span>
+              <div style="display:flex;gap:8px;align-items:center;">
+                <span style="position:relative;width:40px;height:40px;border-radius:12px;background:rgba(255,255,255,0.06);display:inline-flex;align-items:center;justify-content:center;color:#e4e4e7;">CPU<span style="position:absolute;top:-4px;right:-4px;padding:0 4px;height:15px;border-radius:999px;background:#10b981;color:#052e16;font-size:9px;font-weight:700;">18%</span></span>
+                <div style="display:inline-flex;align-items:center;gap:8px;height:40px;padding:0 12px;border-radius:12px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.07);">
+                  <span style="display:flex;align-items:flex-end;gap:2px;height:15px;"><i style="width:2.5px;height:6px;background:#10b981;"></i><i style="width:2.5px;height:10px;background:#10b981;"></i><i style="width:2.5px;height:14px;background:#34d399;"></i></span>
+                  <span style="display:flex;flex-direction:column;line-height:1.15;"><span style="font-size:11.5px;font-weight:700;color:#fff;">CPU 18%</span><span style="font-size:10px;color:#a1a1aa;">RAM 53%</span></span>
+                </div>
+              </div>
+              <p class="ba-note">Masalah: badge 9px #052e16 di atas hijau pekat, 6 balok tebal, font-bold tidak seragam.</p>
+            </div>
+            <div class="theme-pane ${bgStageClass()}" data-bg-stage>
+              <span class="theme-badge" style="width:fit-content;">Sesudah (F2)</span>
+              <div class="theme-shell" data-theme="solid" data-brightness="${appState.brightness}">
+                ${renderPatternWidget(p3, "compact", "solid")}
+                ${renderPatternWidget(p3, "full", "solid")}
+              </div>
+              <p class="ba-note" style="background:rgba(11,13,19,0.72);color:#f4f4f5;padding:4px 8px;border-radius:6px;">Sparkline garis 1.5px, min 11px chip tenang, 13px/600 Inter tabular-nums.</p>
+            </div>
+          </article>
+
+          <article class="ba-card" style="grid-column:1 / -1;">
+            <h3 class="pattern-name">P7: mode_fokus (FocusNavbarModule)</h3>
+            <div class="dual-theme-row">
+              <div class="ba-legacy-box">
+                <span class="id-tag" style="width:fit-content;">Sebelum (F1): Purple Hardcoded + Bug Nested Button</span>
+                <div style="display:inline-flex;align-items:center;gap:10px;height:40px;padding:0 12px;border-radius:12px;background:rgba(168,85,247,0.20);border:1px solid rgba(168,85,247,0.40);width:fit-content;">
+                  <span style="color:#c084fc;font-size:13px;">Moon</span>
+                  <span style="display:flex;flex-direction:column;line-height:1.15;"><span style="font-size:11.5px;font-weight:600;color:#e9d5ff;">Fokus</span><span style="font-size:10px;color:#c084fc;">Aktif · bisu</span></span>
+                  <span style="width:26px;height:15px;border-radius:999px;background:#a855f7;display:inline-flex;align-items:center;justify-content:flex-end;padding:2px;"><span style="width:11px;height:11px;border-radius:999px;background:#fff;"></span></span>
+                </div>
+                <p class="ba-note">Masalah: menabrak aksen biru pengguna dengan ungu keras, nested &lt;button&gt; di dalam &lt;div role="button"&gt;, tidak ada nonaktif/:active.</p>
+              </div>
+              <div class="theme-pane ${bgStageClass()}" data-bg-stage>
+                <span class="theme-badge" style="width:fit-content;">Sesudah (F2): DOM Split Aman + Aksen Sistem</span>
+                <div class="theme-shell" data-theme="liquid" data-brightness="${appState.brightness}">
+                  ${renderPatternWidget(p7, "compact", "liquid")}
+                  ${renderPatternWidget(p7, "full", "liquid")}
+                </div>
+                <p class="ba-note" style="background:rgba(11,13,19,0.72);color:#f4f4f5;padding:4px 8px;border-radius:6px;">Split role="group" dua tombol bersaudara, switch role="switch" patuh WCAG 1.4.11, aksen mengikuti pilihan bar di atas.</p>
+              </div>
+            </div>
+          </article>`;
+      }
+
+      function bgStageClass() {
+        return appState.bg === "light" ? "bg-stage-light" : appState.bg === "busy" ? "bg-stage-busy" : "bg-stage-dark";
+      }
+
+      function renderSwatches() {
+        const host = document.getElementById("accent-swatches");
+        host.innerHTML = ACCENTS.map((a) => `
+          <button type="button" class="swatch-btn" data-accent="${a.id}" aria-label="Aksen ${a.name}" aria-pressed="${appState.accentId === a.id}" style="background:${a.fill};"></button>
+        `).join("");
+      }
+
+      function updatePopoverContent() {
+        const backdrop = document.getElementById("popover-backdrop");
+        if (!appState.openPopoverId) {
+          backdrop.hidden = true;
+          return;
+        }
+        const pat = PATTERNS.find((p) => p.code === appState.openPopoverId);
+        if (!pat) return;
+        backdrop.hidden = false;
+        const shell = document.getElementById("active-popover-theme");
+        shell.setAttribute("data-theme", appState.openPopoverTheme);
+        shell.setAttribute("data-brightness", appState.brightness);
+        document.getElementById("popover-title-text").textContent = pat.popTitle;
+        const curView = appState.popoverViews[pat.code] || "full";
+        shell.querySelectorAll("[data-pop-view]").forEach((btn) => {
+          btn.setAttribute("aria-pressed", String(btn.getAttribute("data-pop-view") === curView));
+        });
+        const body = document.getElementById("popover-body");
+        if (appState.stateMode === "error") {
+          body.innerHTML = `
+            <div style="font-size:12px;color:var(--mod-status-err);background:var(--mod-status-err-bg);padding:8px;border-radius:8px;">Sumber data modul gagal dijangkau. Periksa koneksi lalu coba lagi.</div>
+            <button type="button" class="mod-btn-primary" style="margin-top:8px;width:100%;" data-pop-action="retry">Coba lagi</button>`;
+        } else if (appState.stateMode === "denied") {
+          body.innerHTML = `
+            <div style="font-size:12px;color:var(--mod-status-warn);background:var(--mod-status-warn-bg);padding:8px;border-radius:8px;">Akses API/Izin Windows belum diberikan untuk modul ini.</div>
+            <button type="button" class="mod-btn-secondary" style="margin-top:8px;width:100%;" data-pop-action="close">Buka Pengaturan Windows</button>`;
+        } else {
+          body.innerHTML = pat.renderPopBody();
+        }
+      }
+
+      function renderAll() {
+        applyAccentTokens();
+        renderSwatches();
+        document.querySelectorAll("[data-bg-stage]").forEach((el) => {
+          el.classList.remove("bg-stage-dark", "bg-stage-light", "bg-stage-busy");
+          el.classList.add(bgStageClass());
+        });
+        document.body.classList.toggle("reduce-motion", appState.reducedMotion);
+        renderDockStrips();
+        renderGallery();
+        renderBeforeAfter();
+        updatePopoverContent();
+      }
+
+      document.addEventListener("click", (e) => {
+        const bgBtn = e.target.closest("button[data-bg]");
+        if (bgBtn) {
+          appState.bg = bgBtn.getAttribute("data-bg");
+          document.querySelectorAll("button[data-bg]").forEach((b) => b.setAttribute("aria-pressed", String(b === bgBtn)));
+          renderAll();
+          return;
+        }
+
+        const brBtn = e.target.closest("button[data-brightness]");
+        if (brBtn) {
+          appState.brightness = brBtn.getAttribute("data-brightness");
+          document.querySelectorAll("button[data-brightness]").forEach((b) => b.setAttribute("aria-pressed", String(b === brBtn)));
+          renderAll();
+          return;
+        }
+
+        const swBtn = e.target.closest("button[data-accent]");
+        if (swBtn) {
+          appState.accentId = swBtn.getAttribute("data-accent");
+          renderAll();
+          return;
+        }
+
+        const scBtn = e.target.closest("button[data-scale]");
+        if (scBtn) {
+          appState.scale = Number(scBtn.getAttribute("data-scale")) || 1;
+          document.querySelectorAll("button[data-scale]").forEach((b) => b.setAttribute("aria-pressed", String(b === scBtn)));
+          renderAll();
+          return;
+        }
+
+        const dvBtn = e.target.closest("button[data-dock-view]");
+        if (dvBtn) {
+          appState.dockView = dvBtn.getAttribute("data-dock-view");
+          document.querySelectorAll("button[data-dock-view]").forEach((b) => b.setAttribute("aria-pressed", String(b === dvBtn)));
+          renderAll();
+          return;
+        }
+
+        const fltBtn = e.target.closest("button[data-filter]");
+        if (fltBtn) {
+          appState.filter = fltBtn.getAttribute("data-filter");
+          document.querySelectorAll("button[data-filter]").forEach((b) => b.setAttribute("aria-pressed", String(b === fltBtn)));
+          renderAll();
+          return;
+        }
+
+        if (e.target.closest("#toggle-reduced-motion")) {
+          appState.reducedMotion = !appState.reducedMotion;
+          document.getElementById("toggle-reduced-motion").setAttribute("aria-pressed", String(appState.reducedMotion));
+          renderAll();
+          return;
+        }
+
+        if (e.target.closest("#trigger-live-tick")) {
+          appState.tickCount += 1;
+          appState.pomoSec = appState.pomoSec > 60 ? appState.pomoSec - 1 : 1500;
+          appState.cpuPct = 12 + ((appState.tickCount * 11) % 68);
+          appState.downMbps = 18.4 + ((appState.tickCount * 4.7) % 35);
+          renderAll();
+          return;
+        }
+
+        const inlineBtn = e.target.closest("[data-inline]");
+        if (inlineBtn) {
+          const act = inlineBtn.getAttribute("data-inline");
+          if (act === "pomo-toggle") appState.pomoRunning = !appState.pomoRunning;
+          if (act === "todo-toggle") appState.todoDone = !appState.todoDone;
+          if (act === "focus-toggle") appState.focusOn = !appState.focusOn;
+          if (act === "media-toggle") appState.mediaPlaying = !appState.mediaPlaying;
+          renderAll();
+          return;
+        }
+
+        const moodBtn = e.target.closest("[data-inline-mood]");
+        if (moodBtn) {
+          appState.moodScore = Number(moodBtn.getAttribute("data-inline-mood")) || 4;
+          renderAll();
+          return;
+        }
+
+        const popOpen = e.target.closest("[data-open-pop]");
+        if (popOpen) {
+          appState.openPopoverId = popOpen.getAttribute("data-open-pop");
+          appState.openPopoverTheme = popOpen.getAttribute("data-pop-theme") || "solid";
+          updatePopoverContent();
+          document.getElementById("popover-close-btn").focus();
+          return;
+        }
+
+        const popViewBtn = e.target.closest("[data-pop-view]");
+        if (popViewBtn && appState.openPopoverId) {
+          appState.popoverViews[appState.openPopoverId] = popViewBtn.getAttribute("data-pop-view");
+          updatePopoverContent();
+          return;
+        }
+
+        const popAct = e.target.closest("[data-pop-action]");
+        if (popAct) {
+          const a = popAct.getAttribute("data-pop-action");
+          if (a === "pomo-toggle") appState.pomoRunning = !appState.pomoRunning;
+          if (a === "pomo-reset") { appState.pomoRunning = false; appState.pomoSec = 1500; }
+          if (a === "todo-toggle") appState.todoDone = !appState.todoDone;
+          if (a === "focus-toggle") appState.focusOn = !appState.focusOn;
+          if (a === "media-toggle") appState.mediaPlaying = !appState.mediaPlaying;
+          if (a === "ping") appState.downMbps = 21.5 + ((Date.now() % 19) * 1.1);
+          if (a === "retry") {
+            appState.stateMode = "normal";
+            document.getElementById("global-state-select").value = "normal";
+          }
+          if (a === "close") appState.openPopoverId = null;
+          renderAll();
+          return;
+        }
+
+        if (e.target.id === "popover-backdrop" || e.target.closest("#popover-close-btn")) {
+          appState.openPopoverId = null;
+          updatePopoverContent();
+        }
+      });
+
+      document.getElementById("global-state-select").addEventListener("change", (e) => {
+        appState.stateMode = e.target.value;
+        renderAll();
+      });
+
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && appState.openPopoverId) {
+          appState.openPopoverId = null;
+          updatePopoverContent();
+        }
+      });
+
+      renderAll();
+    })();
+  </script>
+</body>
+</html>
