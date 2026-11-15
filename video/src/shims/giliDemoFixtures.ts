@@ -1,0 +1,259 @@
+import React from "react";
+import { Bell, BellOff, Gamepad2, BedDouble } from "lucide-react";
+import {
+  DEFAULT_NAVBAR_CONFIG,
+  DEFAULT_NAVBAR_MODULES,
+  NavbarConfig,
+  NavbarModuleConfig,
+} from "../../../src/types/navbar";
+import type { MediaPayload } from "../../../src/types";
+import type { LyricsData } from "../../../src/services/lyrics/types";
+import type { StashedFile } from "../../../src/components/ui/DropShelfPanel";
+import type { TodoItem } from "../../../src/services/todoUtils";
+import type { WaterData } from "../../../src/services/waterService";
+import type { FocusModeOption } from "../../../src/components/ui/ControlCenterPanel";
+import { MOCK_MEDIA_STATE, NEUTRAL_PINNED_APPS } from "./tauriMockData";
+
+export const DEMO_FIXED_DATE = new Date(2026, 10, 15, 19, 30, 0);
+export const DEMO_FIXED_TIMESTAMP = DEMO_FIXED_DATE.getTime();
+
+export const DEMO_BATTERY = {
+  is_charging: false,
+  percent: 92,
+};
+
+export const DEMO_WEATHER = {
+  temp: "27",
+  code: 2,
+  locationName: "Jakarta",
+};
+
+export const DEMO_MEDIA_PAYLOAD: MediaPayload = {
+  title: MOCK_MEDIA_STATE.title,
+  artist: MOCK_MEDIA_STATE.artist,
+  album: "Gili Ambient Sessions",
+  is_playing: true,
+  thumbnail: MOCK_MEDIA_STATE.album_art,
+  playback_type: 1,
+  position: 42,
+  duration: 185,
+  is_browser: false,
+  app_id: "Pemutar Audio",
+  can_seek: true,
+};
+
+export const DEMO_LYRICS_DATA: LyricsData = {
+  synced: true,
+  provider: "lrclib",
+  providerName: "Studio Lyrics",
+  lines: [
+    { time: 18, text: "Lampu kota redup di balik jendela" },
+    { time: 30, text: "Layar menyala tanpa terasa ramai" },
+    { time: 40, text: "Satu sentuhan di tepi atas layar" },
+    { time: 52, text: "Semua kontrol rapi dalam sekejap" },
+    { time: 65, text: "Musik mengalun pelan menemani kerja" },
+  ],
+};
+
+export const DEMO_STASHED_FILES: StashedFile[] = [
+  {
+    id: "shelf-1",
+    name: "Brief_Desain.pdf",
+    path: "C:\\Studio\\Brief_Desain.pdf",
+    ext: "pdf",
+    sizeFormatted: "2.4 MB",
+    addedAt: DEMO_FIXED_TIMESTAMP - 420_000,
+    source: "local",
+  },
+  {
+    id: "shelf-2",
+    name: "Rencana_Produk.md",
+    path: "C:\\Studio\\Rencana_Produk.md",
+    ext: "md",
+    sizeFormatted: "48 KB",
+    addedAt: DEMO_FIXED_TIMESTAMP - 240_000,
+    source: "phone",
+    deviceName: "HP Studio",
+  },
+  {
+    id: "shelf-3",
+    name: "Palet_Gili_v3.png",
+    path: "C:\\Studio\\Palet_Gili_v3.png",
+    ext: "png",
+    sizeFormatted: "1.3 MB",
+    addedAt: DEMO_FIXED_TIMESTAMP - 90_000,
+    source: "local",
+    thumbnail: MOCK_MEDIA_STATE.album_art,
+  },
+];
+
+export const DEMO_TODO_ITEMS: TodoItem[] = [
+  {
+    id: "todo-1",
+    text: "Finalisasi preset Liquid Glass untuk dock",
+    completed: true,
+    createdAt: DEMO_FIXED_TIMESTAMP - 7_200_000,
+    dueAt: DEMO_FIXED_TIMESTAMP + 3_600_000,
+  },
+  {
+    id: "todo-2",
+    text: "Review transisi File Shelf laptop ke HP",
+    completed: false,
+    createdAt: DEMO_FIXED_TIMESTAMP - 3_600_000,
+    dueAt: DEMO_FIXED_TIMESTAMP + 7_200_000,
+  },
+  {
+    id: "todo-3",
+    text: "Rapikan susunan modul CPU dan Audio Mixer",
+    completed: false,
+    createdAt: DEMO_FIXED_TIMESTAMP - 1_800_000,
+    dueAt: DEMO_FIXED_TIMESTAMP + 14_400_000,
+  },
+];
+
+export const DEMO_WATER_DATA: WaterData = {
+  records: [
+    { id: "w-1", timestamp: DEMO_FIXED_TIMESTAMP - 14_400_000, amountMl: 350 },
+    { id: "w-2", timestamp: DEMO_FIXED_TIMESTAMP - 10_800_000, amountMl: 450 },
+    { id: "w-3", timestamp: DEMO_FIXED_TIMESTAMP - 5_400_000, amountMl: 500 },
+    { id: "w-4", timestamp: DEMO_FIXED_TIMESTAMP - 1_800_000, amountMl: 350 },
+  ],
+  settings: {
+    dailyTargetMl: 2200,
+    defaultCupMl: 250,
+    unit: "ml",
+    dayStartHour: 4,
+    reminderEnabled: true,
+    reminderIntervalHours: 2,
+    activeStartHour: 8,
+    activeEndHour: 22,
+    dndFocus: true,
+    snoozeDurationMinutes: 10,
+    streakThresholdPercent: 80,
+    autoUseFreeze: true,
+    freezeCount: 1,
+  },
+  snoozedUntil: null,
+  bestStreakDays: 14,
+  lastDrinkTimestamp: DEMO_FIXED_TIMESTAMP - 1_800_000,
+  lastUndoneRecord: null,
+  celebratedMilestones: [50],
+  frozenDateKeys: [],
+};
+
+export function createDemoFocusModeOptions(): FocusModeOption[] {
+  return [
+    {
+      id: "Normal",
+      label: "Normal",
+      desc: "Semua notifikasi aktif",
+      icon: React.createElement(Bell, { size: 13, className: "text-amber-300" }),
+      color: "bg-amber-500/20 text-amber-300 border border-amber-500/30",
+    },
+    {
+      id: "DND",
+      label: "Jangan Ganggu",
+      desc: "Heningkan semua gangguan",
+      icon: React.createElement(BellOff, { size: 13, className: "text-indigo-200" }),
+      color: "bg-indigo-500/25 border border-indigo-500/35 text-indigo-200",
+    },
+    {
+      id: "Gaming",
+      label: "Gaming",
+      desc: "Prioritaskan performa game",
+      icon: React.createElement(Gamepad2, { size: 13, className: "text-rose-200" }),
+      color: "bg-rose-500/25 border border-rose-500/35 text-rose-200",
+    },
+    {
+      id: "Sleep",
+      label: "Tidur",
+      desc: "Istirahat malam tenang",
+      icon: React.createElement(BedDouble, { size: 13, className: "text-teal-200" }),
+      color: "bg-teal-500/25 border border-teal-500/35 text-teal-200",
+    },
+  ];
+}
+
+const DEMO_DOCK_MODULES: NavbarModuleConfig[] = [
+  ...DEFAULT_NAVBAR_MODULES,
+  { id: "pomodoro", group: 1, enabled: true, view: "compact" },
+  { id: "pantau_sistem", group: 3, enabled: true, view: "compact" },
+  { id: "gpu_suhu", group: 3, enabled: true, view: "compact" },
+  { id: "output_audio", group: 3, enabled: true, view: "compact" },
+];
+
+export const DEMO_NAVBAR_CONFIG_SOLID_ANCHORED: NavbarConfig = {
+  ...DEFAULT_NAVBAR_CONFIG,
+  enabled: true,
+  shape: "anchored",
+  style: "solid",
+  background: "black",
+  accent: "#3882F6",
+  opacity: 100,
+  blur: 0,
+  modules: DEMO_DOCK_MODULES,
+};
+
+export const DEMO_NAVBAR_CONFIG_SOLID_FLOATING: NavbarConfig = {
+  ...DEMO_NAVBAR_CONFIG_SOLID_ANCHORED,
+  shape: "floating",
+};
+
+export const DEMO_NAVBAR_CONFIG_LIQUID_FLOATING: NavbarConfig = {
+  ...DEMO_NAVBAR_CONFIG_SOLID_FLOATING,
+  style: "liquid",
+  opacity: 72,
+  blur: 68,
+};
+
+let storageSeeded = false;
+
+export function seedGiliVideoStorage(): void {
+  if (storageSeeded || typeof window === "undefined") return;
+  storageSeeded = true;
+
+  try {
+    window.localStorage.setItem("island_language", "id");
+    window.localStorage.setItem("island_theme", "dark");
+    window.localStorage.setItem("gili_follow_system_text_scale", "false");
+    window.localStorage.setItem("gili_system_text_scale", "1");
+
+    const demoNotifs = [
+      {
+        id: "demo-n1",
+        title: "Raka Pradana",
+        body: "Draft layout dock Liquid sudah siap direview",
+        category: "message",
+        appName: "Pesan Studio",
+        timestamp: DEMO_FIXED_TIMESTAMP - 480_000,
+        read: false,
+        icon: NEUTRAL_PINNED_APPS[4].icon_base64,
+      },
+      {
+        id: "demo-n2",
+        title: "Sinkronisasi Mobile",
+        body: "Rencana_Produk.md diterima ke File Shelf",
+        category: "reminder",
+        appName: "Gili Shelf",
+        timestamp: DEMO_FIXED_TIMESTAMP - 1_200_000,
+        read: false,
+        icon: NEUTRAL_PINNED_APPS[0].icon_base64,
+      },
+      {
+        id: "demo-n3",
+        title: "Catatan Studio",
+        body: "Jadwal demo produk pukul 19:45 WIB",
+        category: "system",
+        appName: "Kalender Kerja",
+        timestamp: DEMO_FIXED_TIMESTAMP - 3_600_000,
+        read: true,
+        icon: NEUTRAL_PINNED_APPS[6].icon_base64,
+      },
+    ];
+    window.localStorage.setItem("island_notification_history", JSON.stringify(demoNotifs));
+    window.localStorage.setItem("island_todos", JSON.stringify(DEMO_TODO_ITEMS));
+    window.localStorage.setItem("gili_water_data", JSON.stringify(DEMO_WATER_DATA));
+  } catch {
+    // Ignore storage quota issues in restricted preview environments
+  }
+}

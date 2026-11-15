@@ -1,16 +1,40 @@
 {
   "compilerOptions": {
-    "target": "ES2018",
+    "target": "ES2022",
     "module": "Preserve",
     "moduleResolution": "Bundler",
     "jsx": "react-jsx",
     "strict": true,
     "noEmit": true,
-    "lib": ["es2015"],
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "esModuleInterop": true,
     "skipLibCheck": true,
+    "resolveJsonModule": true,
+    "allowImportingTsExtensions": true,
     "forceConsistentCasingInFileNames": true,
-    "noUnusedLocals": true
+    "noUnusedLocals": true,
+    "baseUrl": ".",
+    "paths": {
+      "react": ["./node_modules/@types/react/index.d.ts"],
+      "react/*": ["./node_modules/@types/react/*"],
+      "react-dom": ["./node_modules/@types/react-dom/index.d.ts"],
+      "react-dom/*": ["./node_modules/@types/react-dom/*"],
+      "react-dom-original": ["./node_modules/@types/react-dom/index.d.ts"],
+      "@tauri-apps/api/core": ["./src/shims/tauriCore.ts"],
+      "@tauri-apps/api/event": ["./src/shims/tauriEvent.ts"],
+      "@tauri-apps/api/window": ["./src/shims/tauriWindow.ts"],
+      "@tauri-apps/api/webview": ["./src/shims/tauriWindow.ts"],
+      "@tauri-apps/api/app": ["./src/shims/tauriPlugins.ts"],
+      "@tauri-apps/api/dpi": ["./src/shims/tauriPlugins.ts"],
+      "@tauri-apps/plugin-store": ["./src/shims/tauriStore.ts"],
+      "@tauri-apps/plugin-opener": ["./src/shims/tauriPlugins.ts"],
+      "@tauri-apps/plugin-clipboard-manager": ["./src/shims/tauriPlugins.ts"],
+      "@tauri-apps/plugin-autostart": ["./src/shims/tauriPlugins.ts"],
+      "@tauri-apps/plugin-global-shortcut": ["./src/shims/tauriPlugins.ts"],
+      "@tauri-apps/plugin-updater": ["./src/shims/tauriPlugins.ts"],
+      "@crabnebula/tauri-plugin-drag": ["./src/shims/tauriPlugins.ts"]
+    }
   },
-  "exclude": ["remotion.config.ts"]
+  "include": ["src/**/*.ts", "src/**/*.tsx"],
+  "exclude": ["remotion.config.ts", "node_modules", "out"]
 }

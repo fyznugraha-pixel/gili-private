@@ -1,0 +1,72 @@
+@import "../../../src/index.css";
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+.bg-noise {
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noiseFilter'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noiseFilter)'/%3E%3C/svg%3E");
+  opacity: 0.03;
+  pointer-events: none;
+}
+
+.navbar-surface-light {
+  color: #18181b !important;
+}
+.navbar-surface-light .text-white:not(.navbar-preview-dark *),
+.navbar-surface-light .text-zinc-100:not(.navbar-preview-dark *),
+.navbar-surface-light .text-zinc-200:not(.navbar-preview-dark *),
+.navbar-surface-light .text-zinc-300:not(.navbar-preview-dark *),
+.navbar-surface-light .text-white\/95:not(.navbar-preview-dark *),
+.navbar-surface-light .text-white\/90:not(.navbar-preview-dark *),
+.navbar-surface-light .text-white\/85:not(.navbar-preview-dark *),
+.navbar-surface-light .text-white\/80:not(.navbar-preview-dark *),
+.navbar-surface-light .text-white\/75:not(.navbar-preview-dark *),
+.navbar-surface-light .text-white\/70:not(.navbar-preview-dark *),
+.navbar-surface-light .text-white\/65:not(.navbar-preview-dark *),
+.navbar-surface-light .text-white\/60:not(.navbar-preview-dark *) {
+  color: #18181b !important;
+}
+.navbar-surface-light .text-zinc-400:not(.navbar-preview-dark *),
+.navbar-surface-light .text-zinc-500:not(.navbar-preview-dark *),
+.navbar-surface-light .text-white\/55:not(.navbar-preview-dark *),
+.navbar-surface-light .text-white\/50:not(.navbar-preview-dark *),
+.navbar-surface-light .text-white\/45:not(.navbar-preview-dark *),
+.navbar-surface-light .text-white\/40:not(.navbar-preview-dark *),
+.navbar-surface-light .text-white\/30:not(.navbar-preview-dark *) {
+  color: #52525b !important;
+}
+.navbar-surface-light .bg-white\/10:not(.navbar-preview-dark *) {
+  background-color: rgba(15, 23, 42, 0.08) !important;
+}
+
+/* Freeze wall-clock CSS transitions & keyframe loops inside headless Remotion frames */
+.gili-remotion-freeze *,
+.gili-remotion-freeze *::before,
+.gili-remotion-freeze *::after {
+  transition: none !important;
+  animation: none !important;
+}
+
+/* Scope fixed modals (e.g. AddModuleDialog) cleanly inside video camera containers */
+.gili-portal-host .fixed.inset-0,
+[data-gili-modal-stage="true"] .fixed.inset-0 {
+  position: absolute !important;
+  inset: 0 !important;
+  padding: 12px !important;
+}
+
+[data-gili-modal-stage="true"] [role="dialog"] {
+  max-width: 100% !important;
+  max-height: 100% !important;
+}
+
+.gili-remotion-freeze * {
+  scrollbar-width: none !important;
+  -ms-overflow-style: none !important;
+}
+.gili-remotion-freeze *::-webkit-scrollbar {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}

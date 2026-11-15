@@ -8,15 +8,25 @@
     "node": "^20.19.0 || ^22.13.0 || >=24"
   },
   "private": true,
+  "sideEffects": [
+    "*.css"
+  ],
   "dependencies": {
     "@remotion/cli": "4.0.543",
     "@remotion/google-fonts": "4.0.543",
+    "@remotion/tailwind": "4.0.543",
+    "clsx": "^2.1.1",
+    "framer-motion": "^13.5.1",
+    "lucide-react": "^1.73.0",
+    "qrcode": "^1.5.4",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "remotion": "4.0.543"
+    "remotion": "4.0.543",
+    "tailwind-merge": "^3.7.0"
   },
   "devDependencies": {
     "@remotion/eslint-config-flat": "4.0.543",
+    "@types/qrcode": "^1.5.6",
     "@types/react": "19.3.0",
     "@types/web": "0.0.166",
     "eslint": "10.12.0",
