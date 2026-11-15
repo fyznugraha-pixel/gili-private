@@ -1,14 +1,16 @@
 # STATUS PROYEK VIDEO GILI (REMOTION)
 
-Dokumen serah terima status proyek video perkenalan Gili (protokol P7). Setiap awal sesi baru wajib membaca instruksi utama proyek video dan berkas ini terlebih dahulu. Persetujuan pemilik tidak boleh disimpulkan dari berkas ini; setiap langkah baru menunggu persetujuan eksplisit pemilik (protokol P1).
+Dokumen serah terima status proyek video perkenalan Gili (protokol P7). Setiap awal sesi baru wajib membaca instruksi utama proyek video dan berkas ini terlebih dahulu. Persetujuan pemilik tidak boleh disimpulkan dari berkas ini; setiap langkah baru menunggu persetujuan pemilik sesuai protokol P1 yang berlaku.
 
 ---
 
 ## Ringkasan Status Saat Ini
 
 - **Branch Git**: `video-gili` (dibuat dari `modul-redesign` commit `abb0a51`)
-- **Langkah Selesai**: `V0` (Persiapan proyek Remotion, struktur folder, font Inter resmi, dan uji render 3 detik)
-- **Langkah Aktif**: Berhenti di akhir `V0`, menunggu persetujuan pemilik (`LANJUT V1`)
+- **Langkah Selesai**:
+  - `V0` (Persiapan proyek Remotion, struktur folder, font Inter resmi, dan uji render 3 detik)
+  - `V1` (Inventaris fitur, klasifikasi status jujur `BERFUNGSI`/`SEBAGIAN`/`HANYA DESAIN`, bahan visual, kelayakan reuse, dan nilai jual utama pada `docs/video/V1-inventaris.md`)
+- **Langkah Aktif**: Berhenti di akhir `V1`, menunggu arahan pemilik untuk lanjut ke `V2` (Brief Kreatif dan Storyboard, gerbang keras)
 - **Status Kode Aplikasi Gili**: Tidak diubah sama sekali (protokol P5)
 
 ---
@@ -17,19 +19,20 @@ Dokumen serah terima status proyek video perkenalan Gili (protokol P7). Setiap a
 
 | Langkah | Nama | Status | Tanggal Selesai | Catatan |
 |---|---|---|---|---|
-| V0 | Persiapan | LULUS [TERVERIFIKASI] | 2026-11-15 | Uji render 3 detik `V0Test` dan font Inter terverifikasi dari frame PNG |
-| V1 | Inventaris Fitur dan Bahan Visual | BELUM DIMULAI | - | Menunggu `LANJUT V1` |
-| V2 | Brief Kreatif dan Storyboard (Gerbang Keras) | BELUM DIMULAI | - | Menunggu `V1` selesai dan persetujuan |
-| V3 | Sistem Dasar Video | BELUM DIMULAI | - | Menunggu `V2` disetujui (`LANJUT V3`) |
-| V4 | Adegan Perintis (Gerbang Keras) | BELUM DIMULAI | - | Menunggu `V3` selesai dan persetujuan |
+| V0 | Persiapan | LULUS [TERVERIFIKASI] | 2026-11-15 | Uji render 3 detik `V0Test` dan font Inter terverifikasi dari frame PNG (`105755c`) |
+| V1 | Inventaris Fitur dan Bahan Visual (Baca Saja) | LULUS | 2026-11-15 | Dokumen `docs/video/V1-inventaris.md` lengkap mencakup seluruh area Notch s.d. Taskbar Dock + 40 modul + 6 flyout + fitur tambahan |
+| V2 | Brief Kreatif dan Storyboard (Gerbang Keras) | BELUM DIMULAI | - | Menunggu persetujuan `lanjut` / `LANJUT V2` |
+| V3 | Sistem Dasar Video | BELUM DIMULAI | - | Menunggu `V2` dikunci dan disetujui (`lanjut` / `LANJUT V3`) |
+| V4 | Adegan Perintis (Gerbang Keras) | BELUM DIMULAI | - | Menunggu `V3` selesai dan disetujui |
 | V5+ | Produksi Lanjutan, Audio, Varian 9:16, Render Final | BELUM DIMULAI | - | Sesuai alur setelah `V4` |
 
 ---
 
 ## Keputusan Pemilik Beserta Tanggal
 
-- **2026-11-15**: Inisiasi proyek video perkenalan Gili berbasis Remotion dengan protokol P1 sampai P8, dimulai dari langkah `V0`.
-- *(Menunggu keputusan pemilik di akhir V0 terkait font offline vs CDN saat render, serta `LANJUT V1`.)*
+- **2026-11-15 (V0)**: Inisiasi proyek video perkenalan Gili berbasis Remotion (`remotion@4.0.543`) dengan protokol P1 sampai P8, dimulai dari langkah `V0`.
+- **2026-11-15 (Pembaruan Protokol P1)**: Pemilik memberi persetujuan `LANJUT V1` dan melonggarkan aturan kalimat persetujuan P1: jika pemilik menjawab `lanjut`, agen boleh langsung memproses langkah berikutnya `V(x+1)` tanpa menuntut ketikan persis `LANJUT Vx`. Gerbang keras (`V2` dan `V4`) tetap menunggu konfirmasi sebelum melampauinya.
+- *(Menunggu jawaban pemilik pada 4 butir keputusan di akhir `V1` dan konfirmasi `lanjut` untuk memulai `V2`.)*
 
 ---
 
