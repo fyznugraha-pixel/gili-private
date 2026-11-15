@@ -11,7 +11,7 @@ interface ModuleCapsuleButtonProps {
   expanded?: boolean;
   label: string;
   onClick?: () => void;
-  buttonRef?: React.RefObject<HTMLButtonElement | null>;
+  buttonRef?: React.Ref<HTMLButtonElement>;
   className?: string;
   children: React.ReactNode;
 }
@@ -56,7 +56,7 @@ interface ModuleSplitGroupProps {
   label: string;
   isActive?: boolean;
   isDisabled?: boolean;
-  groupRef?: React.RefObject<HTMLDivElement | null>;
+  groupRef?: React.Ref<HTMLDivElement>;
   className?: string;
   children: React.ReactNode;
 }
