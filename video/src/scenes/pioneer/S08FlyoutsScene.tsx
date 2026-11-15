@@ -33,7 +33,7 @@ const FLYOUT_STEPS: readonly FlyoutStep[] = [
   { flyout: "search", label: "SEARCH GILI", anchorLeft: 200, cursorX: 178, panX: 98 },
   { flyout: "quickSettings", label: "QUICK SETTINGS", anchorRight: 245, cursorX: 656, panX: -92 },
   { flyout: "volume", label: "VOLUME MIXER", anchorRight: 215, cursorX: 684, panX: -102 },
-  { flyout: "notificationsCalendar", label: "NOTIFIKASI & KALENDER", anchorRight: 158, cursorX: 768, panX: -116 },
+  { flyout: "notificationsCalendar", label: "NOTIFIKASI & KALENDER", anchorRight: 108, cursorX: 812, panX: -116 },
   { flyout: "tray", label: "SYSTEM TRAY", anchorRight: 278, cursorX: 612, panX: -82 },
 ];
 
@@ -157,7 +157,7 @@ export const S08FlyoutsScene: React.FC<SceneProps> = ({ layout }) => {
             key={step.flyout}
             style={{
               position: "absolute",
-              bottom: 86,
+              bottom: step.flyout === "notificationsCalendar" ? 78 : 86,
               left: step.anchorLeft,
               right: step.anchorRight,
               transform: `translateY(${(1 - popScale) * 14}px) scale(${0.92 + popScale * 0.08})`,
@@ -168,7 +168,7 @@ export const S08FlyoutsScene: React.FC<SceneProps> = ({ layout }) => {
             <GiliFlyoutsShowcase
               flyout={step.flyout}
               theme="solid"
-              scale={step.flyout === "notificationsCalendar" ? 0.72 : 0.92}
+              scale={step.flyout === "notificationsCalendar" ? 0.66 : 0.92}
               height={step.flyout === "notificationsCalendar" ? 640 : undefined}
             />
           </div>

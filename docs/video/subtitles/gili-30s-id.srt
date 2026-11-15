@@ -1,0 +1,39 @@
+1
+00:00:00,000 --> 00:00:01,133
+Desktop Windows lo masih berantakan gini?
+
+2
+00:00:01,133 --> 00:00:02,400
+Bikin jadi clean pake Gili: Notch hidup di atas plus Dock rapi di bawah.
+
+3
+00:00:02,400 --> 00:00:06,000
+Hover dikit, Control Center kebuka buat Wi-Fi, DND, hotspot, dan musik.
+
+4
+00:00:06,000 --> 00:00:10,200
+Lirik sinkron jalan bareng lagu, atau shrink ke Mini Player melayang.
+
+5
+00:00:10,200 --> 00:00:14,400
+Tarik file ke Notch, pindahin ke HP tinggal scan QR LAN tanpa kabel.
+
+6
+00:00:14,400 --> 00:00:18,000
+Quick To-Do sampai AI Chat via Ctrl+Alt+A, lalu meluncur ke Dock.
+
+7
+00:00:18,000 --> 00:00:21,600
+Dock floating auto-width plus 40+ modul: Pomodoro, CPU/RAM, suhu GPU, audio.
+
+8
+00:00:21,600 --> 00:00:25,200
+Start, Quick Settings, sampai Kalender semuanya nyatu dalam satu tema.
+
+9
+00:00:25,200 --> 00:00:27,200
+Tim Solid pekat yang clean atau Liquid Glass yang bening nge-blur?
+
+10
+00:00:27,200 --> 00:00:30,000
+Setup Windows lo: rapi, cepat, estetik. Cek link di bio atau pin komentar!

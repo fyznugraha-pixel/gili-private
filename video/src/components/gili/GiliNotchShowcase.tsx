@@ -1,11 +1,7 @@
-import React, { useMemo, useRef } from "react";
+import React, { useMemo, useState } from "react";
 import { Img, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
+import type { FocusModeType } from "../../../../src/components/ui/ControlCenterPanel";
 import { PanelFrame } from "../../../../src/components/ui/PanelNavHeader";
-import { ControlCenterPanel, FocusModeType } from "../../../../src/components/ui/ControlCenterPanel";
-import { SystemMonitorPanel } from "../../../../src/components/ui/SystemMonitorPanel";
-import { MediaExpandedPanel } from "../../../../src/components/ui/MediaExpandedPanel";
-import { DropShelfPanel } from "../../../../src/components/ui/DropShelfPanel";
-import { DropShelfTransferModal } from "../../../../src/components/ui/shelf/DropShelfTransferModal";
 import { QuickAiChatNotchCard } from "../../../../src/components/ui/aichat/QuickAiChatNotchCard";
 import { QuickTodoNotchCard } from "../../../../src/components/ui/QuickTodoNotchCard";
 import { WaterNotchToast } from "../../../../src/components/ui/water/WaterNotchToast";
@@ -15,41 +11,53 @@ import type {
   ShelfTransferProgressPayload,
 } from "../../../../src/types/shelfTransfer";
 import {
-  createDemoFocusModeOptions,
   DEMO_BATTERY,
   DEMO_FIXED_DATE,
-  DEMO_LYRICS_DATA,
   DEMO_MEDIA_PAYLOAD,
-  DEMO_SHELF_SESSION,
-  DEMO_STASHED_FILES,
   DEMO_TODO_ITEMS,
   DEMO_WATER_DATA,
   DEMO_WEATHER,
 } from "../../shims/giliDemoFixtures";
-import { GILI_ACCENTS, GiliThemeMode } from "../../theme/tokens";
 import { clampedInterpolate } from "../../theme/timing";
-import { GiliNotchShell, NotchVisualState } from "./GiliNotchShell";
+import { GILI_ACCENTS, GiliThemeMode } from "../../theme/tokens";
 import { useGiliDelayRender } from "./GiliNativeHost";
+import { GiliNotchShell, NotchVisualState } from "./GiliNotchShell";
+import { InteractiveQuickAiCard, QuickAiInteractionState } from "./NotchAiAndToolsDrivers";
+import {
+  InteractiveQuickNoteCard,
+  InteractiveQuickTodoCard,
+  QuickNoteInteractionState,
+  QuickTodoInteractionState,
+} from "./NotchInteractionDrivers";
+import {
+  ExpandedPanelTab,
+  HEADER_TITLES,
+  NotchPanelBodies,
+  PANEL_TABS,
+  PANEL_TAB_INDEX,
+  PomodoroStateOverride,
+} from "./NotchPanelBodies";
 
 export type NotchPanelTab =
   | "idle_compact"
   | "idle_media"
   | "hover_media"
-  | "control_center"
-  | "system_monitor"
-  | "media_lyrics"
-  | "drop_shelf"
   | "quick_todo"
+  | "quick_note"
   | "quick_ai"
-  | "water_toast";
+  | "water_toast"
+  | ExpandedPanelTab;
 
-interface GiliNotchShowcaseProps {
+export interface GiliNotchShowcaseProps {
   panel: NotchPanelTab;
   morphFromState?: NotchVisualState;
   morphProgress?: number;
   theme?: GiliThemeMode;
   isIsland?: boolean;
+  liquidBlurOverride?: number;
   scale?: number;
+  widthOverride?: number;
+  heightOverride?: number;
   showLyrics?: boolean;
   focusMode?: FocusModeType;
   isHotspotOn?: boolean;
@@ -58,27 +66,27 @@ interface GiliNotchShowcaseProps {
   transferProgress?: Record<string, ShelfTransferProgressPayload>;
   todoItemsOverride?: TodoItem[];
   displayLevelOverride?: number;
+  quickTodoInteraction?: QuickTodoInteractionState;
+  quickNoteInteraction?: QuickNoteInteractionState;
+  quickAiInteraction?: QuickAiInteractionState;
+  clipboardSearchText?: string;
+  pomodoroState?: PomodoroStateOverride;
 }
 
 const noop = () => undefined;
-
-const HEADER_TITLES: Partial<Record<NotchPanelTab, string>> = {
-  control_center: "Pusat Kontrol",
-  system_monitor: "Monitor Sistem",
-  media_lyrics: "Media & Lirik",
-  drop_shelf: "File Shelf",
-};
-
-const PANEL_TABS = ["quick_control", "media_expanded", "drop_shelf", "sys_monitor"];
-
-const PANEL_TAB_INDEX: Partial<Record<NotchPanelTab, number>> = {
-  control_center: 0,
-  media_lyrics: 1,
-  drop_shelf: 2,
-  system_monitor: 3,
-};
-
 const EQUALIZER_BARS = [0.42, 0.85, 0.64, 0.94, 0.52];
+
+function isExpandedPanelTab(panel: NotchPanelTab): panel is ExpandedPanelTab {
+  return (
+    panel !== "idle_compact" &&
+    panel !== "idle_media" &&
+    panel !== "hover_media" &&
+    panel !== "quick_todo" &&
+    panel !== "quick_note" &&
+    panel !== "quick_ai" &&
+    panel !== "water_toast"
+  );
+}
 
 export const GiliNotchShowcase: React.FC<GiliNotchShowcaseProps> = ({
   panel,
@@ -86,7 +94,10 @@ export const GiliNotchShowcase: React.FC<GiliNotchShowcaseProps> = ({
   morphProgress = 1,
   theme = "solid",
   isIsland = false,
+  liquidBlurOverride,
   scale = 1,
+  widthOverride,
+  heightOverride,
   showLyrics = true,
   focusMode = "Normal",
   isHotspotOn = false,
@@ -95,15 +106,31 @@ export const GiliNotchShowcase: React.FC<GiliNotchShowcaseProps> = ({
   transferProgress = {},
   todoItemsOverride,
   displayLevelOverride,
+  quickTodoInteraction,
+  quickNoteInteraction,
+  quickAiInteraction,
+  clipboardSearchText = "",
+  pomodoroState,
 }) => {
   useGiliDelayRender(
     transferModalMode !== "idle" ? "Notch-QRTransfer" : "Notch-Panel",
-    transferModalMode !== "idle" ? 130 : 40
+    transferModalMode !== "idle" ? 130 : 40,
   );
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
-  const volumeAdjustRef = useRef(false);
-  const focusModeOptions = useMemo(() => createDemoFocusModeOptions(), []);
+  const [dynamicHeightEntry, setDynamicHeightEntry] = useState<{
+    panel: NotchPanelTab;
+    height: number;
+  } | null>(null);
+
+  const handleDynamicHeightChange = React.useCallback(
+    (height: number) => {
+      setDynamicHeightEntry({ panel, height });
+    },
+    [panel],
+  );
+  const dynamicCardHeight =
+    dynamicHeightEntry?.panel === panel ? dynamicHeightEntry.height : null;
 
   const visualState: NotchVisualState =
     panel === "idle_compact"
@@ -114,11 +141,25 @@ export const GiliNotchShowcase: React.FC<GiliNotchShowcaseProps> = ({
       ? "hover"
       : panel === "quick_todo"
       ? "quick_todo"
+      : panel === "quick_note"
+      ? "quick_note"
       : panel === "quick_ai"
       ? "quick_ai"
       : panel === "water_toast"
       ? "water_toast"
+      : panel === "ai_chat"
+      ? "ai_chat"
       : "expanded";
+
+  const resolvedDynamicHeight =
+    heightOverride ??
+    (panel === "quick_todo" && quickTodoInteraction
+      ? (dynamicCardHeight ?? 204)
+      : panel === "quick_note" && quickNoteInteraction
+      ? (dynamicCardHeight ?? 156)
+      : panel === "quick_ai" && quickAiInteraction
+      ? (dynamicCardHeight ?? 138)
+      : undefined);
 
   const elapsedSec = Math.min(180, 42 + mediaSecondsOffset + frame / fps);
   const dynamicMedia = useMemo(
@@ -126,7 +167,7 @@ export const GiliNotchShowcase: React.FC<GiliNotchShowcaseProps> = ({
       ...DEMO_MEDIA_PAYLOAD,
       position: Math.round(elapsedSec),
     }),
-    [elapsedSec]
+    [elapsedSec],
   );
 
   const ambientUrl =
@@ -134,8 +175,9 @@ export const GiliNotchShowcase: React.FC<GiliNotchShowcaseProps> = ({
       ? DEMO_MEDIA_PAYLOAD.thumbnail || null
       : null;
 
-  const isExpandedPanel = visualState === "expanded";
-  const panelTitle = HEADER_TITLES[panel];
+  const isExpandedPanel = isExpandedPanelTab(panel);
+  const displayLevel =
+    displayLevelOverride ?? clampedInterpolate(frame, [0, 90], [72, 86]);
 
   return (
     <GiliNotchShell
@@ -144,9 +186,12 @@ export const GiliNotchShowcase: React.FC<GiliNotchShowcaseProps> = ({
       morphProgress={morphProgress}
       theme={theme}
       isIsland={isIsland}
+      liquidBlurOverride={liquidBlurOverride}
       ambientImageUrl={ambientUrl}
       surfaceTone={panel === "drop_shelf" && frame % 120 > 85 ? "drag_over" : "default"}
       scale={scale}
+      widthOverride={widthOverride}
+      heightOverride={resolvedDynamicHeight}
     >
       {panel === "idle_media" && (
         <div className="w-full h-full px-3 flex items-center justify-between gap-2.5">
@@ -164,11 +209,7 @@ export const GiliNotchShowcase: React.FC<GiliNotchShowcaseProps> = ({
             {EQUALIZER_BARS.map((base, idx) => {
               const wave =
                 0.35 +
-                0.65 *
-                  Math.abs(
-                    Math.sin((frame / fps) * 4.5 + idx * 1.15)
-                  ) *
-                  base;
+                0.65 * Math.abs(Math.sin((frame / fps) * 4.5 + idx * 1.15)) * base;
               return (
                 <span
                   key={idx}
@@ -208,9 +249,9 @@ export const GiliNotchShowcase: React.FC<GiliNotchShowcaseProps> = ({
         </div>
       )}
 
-      {isExpandedPanel && panelTitle && (
+      {isExpandedPanel && (
         <PanelFrame
-          title={panelTitle}
+          title={HEADER_TITLES[panel]}
           battery={DEMO_BATTERY}
           time={DEMO_FIXED_DATE}
           weather={DEMO_WEATHER}
@@ -218,111 +259,79 @@ export const GiliNotchShowcase: React.FC<GiliNotchShowcaseProps> = ({
           hasNext
           onPrev={noop}
           onNext={noop}
+          hideTitleBar={panel === "ai_chat" || panel === "prayer_reminder"}
           totalPages={PANEL_TABS.length}
-          currentPageIndex={PANEL_TAB_INDEX[panel] ?? 0}
+          currentPageIndex={PANEL_TAB_INDEX[panel]}
           tabs={PANEL_TABS}
           optLanguage="id"
           isMusicPage={panel === "media_lyrics"}
           themeMode={theme === "liquid" ? "glass" : "solid"}
         >
-          <div className="relative w-full h-full min-w-0 overflow-hidden">
-            {panel === "control_center" && (
-              <ControlCenterPanel
-                displayLevel={displayLevelOverride ?? clampedInterpolate(frame, [0, 90], [72, 86])}
-                onSetDisplayLevel={noop}
-                brightnessMode="manual"
-                onSetBrightnessMode={noop}
-                soundLevel={74}
-                onSetSoundLevel={noop}
-                wifiName="WiFi-Studio-5G"
-                networkPing={14}
-                btName="Studio Buds"
-                isHotspotOn={isHotspotOn}
-                onToggleHotspot={noop}
-                focusMode={focusMode}
-                onSelectFocusMode={noop}
-                focusModeOptions={focusModeOptions}
-                stashedFilesCount={DEMO_STASHED_FILES.length}
-                onGoToTab={noop}
-                onClose={noop}
-              />
-            )}
-
-            {panel === "system_monitor" && (
-              <SystemMonitorPanel ping={14} wifiSsid="WiFi-Studio-5G" />
-            )}
-
-            {panel === "media_lyrics" && (
-              <MediaExpandedPanel
-                slideDirection={0}
-                media={dynamicMedia}
-                isPlaying
-                onMediaControl={noop}
-                optAccent={GILI_ACCENTS.sapphire}
-                showLyrics={showLyrics}
-                onToggleLyrics={noop}
-                lyricsData={DEMO_LYRICS_DATA}
-                isLyricsLoading={false}
-                mediaProgress={{ position: Math.round(elapsedSec), duration: 185 }}
-                onSetMediaProgress={noop}
-                isSeeking={false}
-                onSetIsSeeking={noop}
-                seekValue={Math.round(elapsedSec)}
-                onSetSeekValue={noop}
-                soundLevel={74}
-                onSetSoundLevel={noop}
-                isAdjustingVolumeRef={volumeAdjustRef}
-              />
-            )}
-
-            {panel === "drop_shelf" && (
-              <>
-                <DropShelfPanel
-                  files={DEMO_STASHED_FILES}
-                  onRemoveFile={noop}
-                  onClearAll={noop}
-                  isDragOver={false}
-                />
-                {transferModalMode !== "idle" && (
-                  <DropShelfTransferModal
-                    mode={transferModalMode}
-                    session={DEMO_SHELF_SESSION}
-                    incomingProgress={transferProgress}
-                    activeDeviceName="HP Studio"
-                    onClose={noop}
-                    onCancel={noop}
-                  />
-                )}
-              </>
-            )}
-          </div>
+          <NotchPanelBodies
+            panel={panel}
+            displayLevel={displayLevel}
+            focusMode={focusMode}
+            isHotspotOn={isHotspotOn}
+            dynamicMedia={dynamicMedia}
+            elapsedSec={elapsedSec}
+            showLyrics={showLyrics}
+            transferModalMode={transferModalMode}
+            transferProgress={transferProgress}
+            todoItemsOverride={todoItemsOverride}
+            pomodoroState={pomodoroState}
+            clipboardSearchText={clipboardSearchText}
+          />
         </PanelFrame>
       )}
 
-      {panel === "quick_todo" && (
-        <QuickTodoNotchCard
-          todoItems={todoItemsOverride ?? DEMO_TODO_ITEMS}
-          optAccent={GILI_ACCENTS.sapphire}
-          optLanguage="id"
-          shortcutLabel="Alt + T"
-          isIsland={isIsland}
-          onSave={noop}
-          onToggleTodo={noop}
-          onDeleteTodo={noop}
-          onCancel={noop}
-          onOpenTodoList={noop}
-        />
-      )}
+      {panel === "quick_todo" &&
+        (quickTodoInteraction ? (
+          <InteractiveQuickTodoCard
+            interaction={quickTodoInteraction}
+            baseItems={todoItemsOverride ?? DEMO_TODO_ITEMS}
+            isIsland={isIsland}
+            onHeightChange={handleDynamicHeightChange}
+          />
+        ) : (
+          <QuickTodoNotchCard
+            todoItems={todoItemsOverride ?? DEMO_TODO_ITEMS}
+            optAccent={GILI_ACCENTS.sapphire}
+            optLanguage="id"
+            shortcutLabel="Alt + T"
+            isIsland={isIsland}
+            onSave={noop}
+            onToggleTodo={noop}
+            onDeleteTodo={noop}
+            onCancel={noop}
+            onOpenTodoList={noop}
+          />
+        ))}
 
-      {panel === "quick_ai" && (
-        <QuickAiChatNotchCard
-          isIsland={isIsland}
-          shortcutLabel="Ctrl + Alt + A"
-          optLanguage="id"
-          onOpenFullChat={noop}
-          onCancel={noop}
-        />
-      )}
+      {panel === "quick_note" &&
+        (quickNoteInteraction ? (
+          <InteractiveQuickNoteCard
+            interaction={quickNoteInteraction}
+            isIsland={isIsland}
+            onHeightChange={handleDynamicHeightChange}
+          />
+        ) : null)}
+
+      {panel === "quick_ai" &&
+        (quickAiInteraction ? (
+          <InteractiveQuickAiCard
+            interaction={quickAiInteraction}
+            isIsland={isIsland}
+            onHeightChange={handleDynamicHeightChange}
+          />
+        ) : (
+          <QuickAiChatNotchCard
+            isIsland={isIsland}
+            shortcutLabel="Ctrl + Alt + A"
+            optLanguage="id"
+            onOpenFullChat={noop}
+            onCancel={noop}
+          />
+        ))}
 
       {panel === "water_toast" && (
         <div className="w-full h-full flex items-center">

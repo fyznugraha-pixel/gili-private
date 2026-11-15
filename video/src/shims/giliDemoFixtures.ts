@@ -13,7 +13,18 @@ import type { StashedFile } from "../../../src/components/ui/DropShelfPanel";
 import type { TodoItem } from "../../../src/services/todoUtils";
 import type { WaterData } from "../../../src/services/waterService";
 import type { FocusModeOption } from "../../../src/components/ui/ControlCenterPanel";
+import { AI_MODELS } from "../../../src/services/aiChatService";
+import {
+  DEMO_AI_CHAT_MESSAGES,
+  DEMO_CLIPBOARD_ITEMS,
+  DEMO_MINI_NOTES,
+  DEMO_POMODORO_SETTINGS,
+  DEMO_POMODORO_STATS,
+  DEMO_PRAYER_SCHEDULE,
+} from "./giliProductivityFixtures";
 import { MOCK_MEDIA_STATE, NEUTRAL_PINNED_APPS } from "./tauriMockData";
+
+export * from "./giliProductivityFixtures";
 
 export const DEMO_FIXED_DATE = new Date(2026, 10, 15, 19, 30, 0);
 export const DEMO_FIXED_TIMESTAMP = DEMO_FIXED_DATE.getTime();
@@ -294,7 +305,66 @@ export function seedGiliVideoStorage(): void {
     window.localStorage.setItem("island_notification_history", JSON.stringify(demoNotifs));
     window.localStorage.setItem("island_todos", JSON.stringify(DEMO_TODO_ITEMS));
     window.localStorage.setItem("gili_water_data", JSON.stringify(DEMO_WATER_DATA));
+    window.localStorage.setItem("gili_prayer_reminder_configured_v1", "true");
+    window.localStorage.setItem(
+      "gili_prayer_settings_v1",
+      JSON.stringify({ reminderEnabled: false, soundEnabled: false })
+    );
+    window.localStorage.setItem("gili_mini_notes_v2", JSON.stringify(DEMO_MINI_NOTES));
+    window.localStorage.setItem("island_clipboard_history", JSON.stringify(DEMO_CLIPBOARD_ITEMS));
+    window.localStorage.setItem("gili_pomodoro_settings", JSON.stringify(DEMO_POMODORO_SETTINGS));
+    window.localStorage.setItem("gili_pomodoro_daily_stats", JSON.stringify(DEMO_POMODORO_STATS));
+    window.localStorage.setItem(
+      "gili_prayer_schedule_cache_v1",
+      JSON.stringify(DEMO_PRAYER_SCHEDULE)
+    );
+    window.localStorage.setItem("island_ai_active_provider", "openai");
+    window.localStorage.setItem("island_ai_active_provider_v1", "openai");
+    window.localStorage.setItem(
+      "island_ai_api_keys_v1",
+      JSON.stringify({ openai: "sk-gili-demo-key" })
+    );
+    window.localStorage.setItem(
+      "island_ai_registered_models_v2_openai",
+      JSON.stringify(AI_MODELS.filter((m) => m.provider === "openai"))
+    );
+    window.localStorage.setItem("island_ai_active_model_v1_openai", "gpt-4o-mini");
+    window.localStorage.setItem(
+      "island_ai_conversations_v1",
+      JSON.stringify([
+        {
+          id: "conv-demo-1",
+          title: "Fokus & To-Do Harian",
+          modelId: "gpt-4o-mini",
+          providerId: "openai",
+          messages: DEMO_AI_CHAT_MESSAGES.map((msg) => ({
+            ...msg,
+            provider: msg.role === "assistant" ? "openai" : undefined,
+          })),
+          createdAt: DEMO_FIXED_TIMESTAMP - 60_000,
+          updatedAt: DEMO_FIXED_TIMESTAMP - 15_000,
+          totalTokens: 320,
+        },
+      ])
+    );
+    window.localStorage.setItem("island_ai_active_conv_id_v1", "conv-demo-1");
+    window.localStorage.setItem("island_show_greeting", "true");
+    window.localStorage.setItem("island_greeting_name_mode", "custom");
+    window.localStorage.setItem("island_custom_greeting_name", "Faiz");
+    window.localStorage.setItem(
+      "island_navbar_config_v1",
+      JSON.stringify(DEMO_NAVBAR_CONFIG_SOLID_ANCHORED)
+    );
+
+    const win = window as unknown as Record<string, unknown>;
+    if (!win.__TAURI_INTERNALS__) {
+      win.__TAURI_INTERNALS__ = { metadata: { currentWindow: { label: "main" } } };
+    }
   } catch {
     // Ignore storage quota issues in restricted preview environments
   }
+}
+
+if (typeof window !== "undefined") {
+  seedGiliVideoStorage();
 }

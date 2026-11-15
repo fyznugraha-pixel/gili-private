@@ -1,0 +1,110 @@
+1
+00:00:00,000 --> 00:00:01,767
+Still dealing with a cluttered Windows desktop?
+Stacked windows and a rigid taskbar eat up your focus.
+
+2
+00:00:01,767 --> 00:00:04,000
+Clean it up instantly with Gili.
+A live Notch on top paired with a sleek Dock below.
+
+3
+00:00:04,000 --> 00:00:09,500
+Slim on standby. Hover once to expand.
+Reach music, Wi-Fi, Focus Mode, and Hotspot right from the top bezel.
+
+4
+00:00:09,500 --> 00:00:12,500
+Track live CPU, RAM, top processes, and network speeds at a glance.
+
+5
+00:00:12,500 --> 00:00:15,500
+Real-time synced lyrics flow right alongside your playback controls.
+
+6
+00:00:15,500 --> 00:00:18,000
+Need full screen space? Shrink to a floating Mini Player with lyrics.
+
+7
+00:00:18,000 --> 00:00:20,917
+Drag any file straight into the Notch to stash it safely in File Shelf.
+
+8
+00:00:20,917 --> 00:00:25,500
+Send files between phone and PC over local Wi-Fi QR, no cables or cloud needed.
+
+9
+00:00:25,500 --> 00:00:27,083
+Gentle hydration reminders pop neatly from the Notch and tuck back away.
+
+10
+00:00:27,083 --> 00:00:32,000
+Type natural Quick To-Dos with Ctrl+Alt+T: smart date parsing creates deadlines, saves, and checks off fast.
+
+11
+00:00:32,000 --> 00:00:35,967
+Sudden idea? Hit Ctrl+Shift+N for Quick Note, pick a coral tag, and pin it right away.
+
+12
+00:00:35,967 --> 00:00:38,000
+Every color-coded Mini Note stays organized with pinned cards upfront for quick access.
+
+13
+00:00:38,000 --> 00:00:43,083
+Summon Quick AI with Ctrl+Alt+A: watch live streaming replies execute Gili To-Do actions automatically.
+
+14
+00:00:43,083 --> 00:00:45,500
+Need deeper context? Switch to full AI Chat with OpenAI, Claude, and Gemini model routing.
+
+15
+00:00:45,500 --> 00:00:48,583
+Run a 25-minute Pomodoro focus timer right inside the bezel without leaving your work.
+
+16
+00:00:48,583 --> 00:00:51,917
+Search past snippets instantly in Clipboard History and pin important clips to the top.
+
+17
+00:00:51,917 --> 00:00:55,000
+Automatic city prayer times stay tracked from Fajr to Isha cleanly inside the Notch.
+
+18
+00:00:55,000 --> 00:00:58,583
+Open Gili Settings: morph Notch to Floating Island, enable Liquid Glass, and dial 68% blur live.
+
+19
+00:00:58,583 --> 00:01:03,167
+Reorder 13 modular tabs freely and customize left, center, and right Idle Bar widgets.
+
+20
+00:01:03,167 --> 00:01:06,750
+Type a custom greeting name and remap global Keyboard Shortcuts to fit your muscle memory.
+
+21
+00:01:06,750 --> 00:01:09,000
+Configure your Taskbar Dock shape directly inside Settings, anchored or floating.
+
+22
+00:01:09,000 --> 00:01:16,000
+The Taskbar Dock auto-fits your open apps in crisp Solid Obsidian or frosted Liquid Glass.
+
+23
+00:01:16,000 --> 00:01:23,000
+Mix and match 40+ modules across Productivity, System, and Media, from CPU stats to GPU temps.
+
+24
+00:01:23,000 --> 00:01:26,500
+Gili Start, Search, and Quick Settings unify stock Windows flyouts under one dark glass look.
+
+25
+00:01:26,500 --> 00:01:30,000
+Per-app Volume Mixer, Calendar, Notifications, and System Tray match cleanly without clutter.
+
+26
+00:01:30,000 --> 00:01:32,917
+Team matte Solid Obsidian or frosted Liquid Glass? Tune each bar your own way.
+
+27
+00:01:32,917 --> 00:01:36,000
+Gili for Windows 11: clean, fast, aesthetic. Check the link in bio or pinned comment!

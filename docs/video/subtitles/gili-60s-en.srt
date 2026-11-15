@@ -1,0 +1,82 @@
+1
+00:00:00,000 --> 00:00:01,767
+Still dealing with a cluttered Windows desktop?
+Stacked windows and a rigid taskbar eat up your focus.
+
+2
+00:00:01,767 --> 00:00:04,000
+Clean it up instantly with Gili.
+A live Notch on top paired with a sleek Dock below.
+
+3
+00:00:04,000 --> 00:00:09,500
+Slim on standby. Hover once to expand.
+Reach music, Wi-Fi, Focus Mode, and Hotspot right from the top bezel.
+
+4
+00:00:09,500 --> 00:00:12,500
+Track live CPU, RAM, top processes, and network speeds at a glance.
+
+5
+00:00:12,500 --> 00:00:15,500
+Real-time synced lyrics flow right alongside your playback controls.
+
+6
+00:00:15,500 --> 00:00:18,000
+Need full screen space? Shrink to a floating Mini Player with lyrics.
+
+7
+00:00:18,000 --> 00:00:20,917
+Drag any file straight into the Notch to stash it safely in File Shelf.
+
+8
+00:00:20,917 --> 00:00:25,500
+Send files between phone and PC over local Wi-Fi QR, no cables or cloud needed.
+
+9
+00:00:25,500 --> 00:00:27,917
+Gentle hydration reminders pop neatly from the Notch and tuck back away.
+
+10
+00:00:27,917 --> 00:00:30,250
+Capture quick To-Dos from keyboard shortcuts without leaving your workflow.
+
+11
+00:00:30,250 --> 00:00:33,000
+Press Ctrl+Alt+A for instant AI Chat on top, then glide down to the Dock.
+
+12
+00:00:33,000 --> 00:00:36,500
+Pick Anchored or Floating Dock styles that auto-fit your open apps.
+
+13
+00:00:36,500 --> 00:00:40,000
+Switch effortlessly between matte Solid Obsidian and frosted Liquid Glass.
+
+14
+00:00:40,000 --> 00:00:44,167
+Browse 40+ ready-to-add modules across Productivity, System, and Audio.
+
+15
+00:00:44,167 --> 00:00:47,000
+Pin Pomodoro timers, CPU/RAM stats, GPU temps, and audio output pills.
+
+16
+00:00:47,000 --> 00:00:49,333
+Gili Start and Search replace stock Windows flyouts with one unified look.
+
+17
+00:00:49,333 --> 00:00:51,667
+Control Quick Settings and per-app Volume Mixer directly from the Dock.
+
+18
+00:00:51,667 --> 00:00:54,000
+Notifications, Calendar, and System Tray match in one cohesive dark glass style.
+
+19
+00:00:54,000 --> 00:00:56,917
+Team Solid Obsidian or frosted Liquid Glass? Customize each bar your way.
+
+20
+00:00:56,917 --> 00:01:00,000
+Gili for Windows: clean, fast, aesthetic. Check link in bio or pinned comment!

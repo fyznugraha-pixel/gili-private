@@ -22,6 +22,14 @@ function preloadGiliLazyModules(): Promise<void> {
       import("../../../../src/modules/components/MixerNavbarModule"),
       import("../../../../src/modules/components/PomodoroNavbarModule"),
       import("../../../../src/modules/components/NavbarModuleUnifiedPreview"),
+      import("../../../../src/components/settingsWindow/TabsManagerView"),
+      import("../../../../src/components/settingsWindow/navbar/NavbarSettingsTab"),
+      import("../../../../src/components/ui/settings/AppearanceTab"),
+      import("../../../../src/components/ui/settings/IdleTab"),
+      import("../../../../src/components/ui/settings/GeneralTab"),
+      import("../../../../src/components/ui/settings/ModulesTab"),
+      import("../../../../src/components/ui/settings/KeyboardShortcutsCard"),
+      import("../../../../src/components/ui/settings/AdvancedTab"),
     ])
       .then(() => undefined)
       .catch(() => undefined);

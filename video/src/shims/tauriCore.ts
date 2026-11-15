@@ -99,17 +99,90 @@ const COMMAND_RESPONSES: Record<string, () => unknown> = {
       is_primary: false,
     },
   ],
+  get_taskbar_pro_status: () => ({
+    isPackagedMsix: false,
+    hasPro: true,
+    isLocked: false,
+    source: "nsis_free",
+    offerToken: "gili_taskbar_pro",
+    storeId: null,
+    productTitle: null,
+    formattedPrice: null,
+    checking: false,
+    lastError: null,
+  }),
+  get_secure_ai_key: () => "sk-gili-demo-key",
+  save_secure_ai_key: () => null,
+  save_navbar_config: () => null,
   subscribe_system_metrics: () => {
     void emit("gili-system-metrics", MOCK_SYSTEM_METRICS);
     return null;
   },
 };
 
+interface ActiveAiStream {
+  streamId: string;
+  sentLength: number;
+  doneSent: boolean;
+}
+
+let currentAiStream: ActiveAiStream | null = null;
+let targetAiText = "";
+let targetAiComplete = false;
+
+export function syncVideoAiStreamState(text: string, complete: boolean): void {
+  targetAiText = text;
+  targetAiComplete = complete;
+  flushAiStream();
+}
+
+export function resetVideoAiStreamState(): void {
+  currentAiStream = null;
+  targetAiText = "";
+  targetAiComplete = false;
+}
+
+function flushAiStream(): void {
+  const stream = currentAiStream;
+  if (!stream) return;
+
+  if (targetAiText.length > stream.sentLength) {
+    const delta = targetAiText.slice(stream.sentLength);
+    stream.sentLength = targetAiText.length;
+    const ssePayload = `data: ${JSON.stringify({
+      choices: [{ delta: { content: delta } }],
+    })}\n\n`;
+    void emit(`ai-stream-chunk:${stream.streamId}`, ssePayload);
+  }
+
+  if (targetAiComplete && !stream.doneSent) {
+    stream.doneSent = true;
+    void emit(`ai-stream-chunk:${stream.streamId}`, "data: [DONE]\n\n");
+    void emit(`ai-stream-done:${stream.streamId}`);
+  }
+}
+
 export async function invoke<T>(
   cmd: string,
   args?: Record<string, unknown>,
 ): Promise<T> {
-  void args;
+  if (cmd === "ai_http_stream") {
+    const streamId = String(args?.streamId ?? args?.stream_id ?? "");
+    if (streamId) {
+      currentAiStream = { streamId, sentLength: 0, doneSent: false };
+      queueMicrotask(() => flushAiStream());
+    }
+    return null as T;
+  }
+
+  if (cmd === "cancel_ai_http_stream") {
+    const streamId = String(args?.streamId ?? args?.stream_id ?? "");
+    if (!streamId || currentAiStream?.streamId === streamId) {
+      currentAiStream = null;
+    }
+    return null as T;
+  }
+
   const resolver = COMMAND_RESPONSES[cmd];
   return (resolver ? resolver() : null) as T;
 }

@@ -8,7 +8,9 @@ export type NotchVisualState =
   | "idle"
   | "hover"
   | "expanded"
+  | "ai_chat"
   | "quick_todo"
+  | "quick_note"
   | "quick_ai"
   | "water_toast";
 
@@ -19,6 +21,7 @@ interface GiliNotchShellProps {
   theme?: GiliThemeMode;
   isIsland?: boolean;
   isLightMode?: boolean;
+  liquidBlurOverride?: number;
   ambientImageUrl?: string | null;
   surfaceTone?: "default" | "drag_over";
   scale?: number;
@@ -40,10 +43,20 @@ function resolveStateDimensions(state: NotchVisualState): { width: number; heigh
         width: GILI_NOTCH_SIZES.expanded.width,
         height: GILI_NOTCH_SIZES.expanded.height,
       };
+    case "ai_chat":
+      return {
+        width: GILI_NOTCH_SIZES.expanded.width,
+        height: 430,
+      };
     case "quick_todo":
       return {
         width: GILI_NOTCH_SIZES.quickTodo.width,
         height: GILI_NOTCH_SIZES.quickTodo.heightExpanded,
+      };
+    case "quick_note":
+      return {
+        width: 520,
+        height: 156,
       };
     case "quick_ai":
       return {
@@ -65,6 +78,7 @@ export const GiliNotchShell: React.FC<GiliNotchShellProps> = ({
   theme = "solid",
   isIsland = false,
   isLightMode = false,
+  liquidBlurOverride,
   ambientImageUrl = null,
   surfaceTone = "default",
   scale = 1,
@@ -83,17 +97,27 @@ export const GiliNotchShell: React.FC<GiliNotchShellProps> = ({
 
   const isExpanded =
     visualState === "expanded" ||
+    visualState === "ai_chat" ||
     visualState === "quick_todo" ||
+    visualState === "quick_note" ||
     visualState === "quick_ai" ||
     width >= 400;
   const isHover = visualState === "hover";
   const surfaceTokens = GILI_SURFACE_MODES[theme];
+  const effectiveBlurPx = liquidBlurOverride ?? surfaceTokens.blurPx;
+  const effectiveBackdrop =
+    liquidBlurOverride !== undefined
+      ? `blur(${liquidBlurOverride}px) saturate(180%)`
+      : surfaceTokens.backdropFilter;
 
+  const bothWide = fromDims.width >= 380 && targetDims.width >= 380;
   const contentOpacity =
     visualState === "compact"
       ? 0
       : morphFromState && morphFromState !== visualState
-      ? clampedInterpolate(t, [0.35, 0.92], [0, 1])
+      ? bothWide
+        ? clampedInterpolate(t, [0, 0.35], [0.78, 1])
+        : clampedInterpolate(t, [0.18, 0.72], [0.15, 1])
       : 1;
 
   return (
@@ -131,7 +155,7 @@ export const GiliNotchShell: React.FC<GiliNotchShellProps> = ({
             height,
             "--notch-bg": surfaceTokens.background,
             "--notch-stroke": surfaceTokens.stroke,
-            "--notch-blur": surfaceTokens.backdropFilter,
+            "--notch-blur": effectiveBackdrop,
           } as React.CSSProperties
         }
       >
@@ -146,7 +170,7 @@ export const GiliNotchShell: React.FC<GiliNotchShellProps> = ({
           themeMode={surfaceTokens.notchMode}
           isLightMode={isLightMode}
           opacity={surfaceTokens.opacityPercent / 100}
-          blur={surfaceTokens.blurPx}
+          blur={effectiveBlurPx}
           ambientImageUrl={ambientImageUrl}
           surfaceTone={surfaceTone}
         />

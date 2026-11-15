@@ -10,12 +10,25 @@ const noopWindow = {
   hide: async () => undefined,
   show: async () => undefined,
   close: async () => undefined,
+  destroy: async () => undefined,
+  minimize: async () => undefined,
+  isMaximized: async () => false,
+  toggleMaximize: async () => undefined,
   setSize: async () => undefined,
   setPosition: async () => undefined,
   setFocus: async () => undefined,
-  onFocusChanged: async () => () => undefined,
-  onResized: async () => () => undefined,
-  onMoved: async () => () => undefined,
+  onFocusChanged: async (cb?: (event: unknown) => void) => {
+    void cb;
+    return () => undefined;
+  },
+  onResized: async (cb?: () => void) => {
+    void cb;
+    return () => undefined;
+  },
+  onMoved: async (cb?: () => void) => {
+    void cb;
+    return () => undefined;
+  },
   isVisible: async () => true,
   scaleFactor: async () => 1,
 };

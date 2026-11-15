@@ -1,0 +1,110 @@
+1
+00:00:00,000 --> 00:00:01,767
+Desktop Windows lo masih berantakan gini?
+Window numpuk, taskbar kaku, layar kerjaan gampang penuh.
+
+2
+00:00:01,767 --> 00:00:04,000
+Bikin jadi clean pake Gili.
+Notch hidup di atas plus Dock rapi di bawah dalam satu ekosistem.
+
+3
+00:00:04,000 --> 00:00:09,500
+Standby super slim, hover dikit langsung kebuka.
+Dari musik, Wi-Fi, Mode Fokus, sampai Hotspot tinggal klik di bezel atas.
+
+4
+00:00:09,500 --> 00:00:12,500
+CPU 28%, RAM 54%, dan speed Wi-Fi semuanya kepantau real-time di atas.
+
+5
+00:00:12,500 --> 00:00:15,500
+Lirik lagu jalan bareng, lengkap sama kontrol media dan visualizer.
+
+6
+00:00:15,500 --> 00:00:18,000
+Butuh layar lega? Tinggal shrink ke Mini Player melayang bareng liriknya.
+
+7
+00:00:18,000 --> 00:00:20,917
+Tarik file ke Notch, otomatis masuk rak aman File Shelf.
+
+8
+00:00:20,917 --> 00:00:25,500
+Kirim file ke HP tinggal scan QR LAN di Wi-Fi lokal, no kabel no cloud.
+
+9
+00:00:25,500 --> 00:00:27,083
+Pengingat minum air muncul sopan di bezel atas lalu balik meramping.
+
+10
+00:00:27,083 --> 00:00:32,000
+Ketik Quick To-Do natural aja lewat Ctrl+Alt+T, deadline kebaca otomatis, tinggal simpan dan centang.
+
+11
+00:00:32,000 --> 00:00:35,967
+Ide mendadak? Tekan Ctrl+Shift+N buat Quick Note, pilih label coral, lalu pin.
+
+12
+00:00:35,967 --> 00:00:38,000
+Semua Mini Note warna-warni ngumpul rapi dan catatan pinned nongkrong paling depan.
+
+13
+00:00:38,000 --> 00:00:43,083
+Tanya Quick AI lewat Ctrl+Alt+A: balasan ngalir live sekaligus eksekusi To-Do otomatis.
+
+14
+00:00:43,083 --> 00:00:45,500
+Butuh diskusi panjang? Pindah ke AI Chat penuh: OpenAI, Claude, sampai Gemini bebas switch model.
+
+15
+00:00:45,500 --> 00:00:48,583
+Jalankan sesi Pomodoro 25 menit langsung di bezel tanpa nutup workspace.
+
+16
+00:00:48,583 --> 00:00:51,917
+Ketik kata kunci di Clipboard History, semua riwayat copy lama langsung ketemu & bisa di-pin.
+
+17
+00:00:51,917 --> 00:00:55,000
+Jadwal sholat dari Imsak sampai Isya lengkap dengan kota otomatis selalu ke-track.
+
+18
+00:00:55,000 --> 00:00:58,583
+Buka Pengaturan Gili: ubah Notch ke Island, aktifin Liquid Glass, dan geser blur 68% real-time.
+
+19
+00:00:58,583 --> 00:01:03,167
+Susun 13 tab modular sesukamu, plus kustom widget Idle Bar slot kiri, tengah, dan kanan.
+
+20
+00:01:03,167 --> 00:01:06,750
+Ketik sapaan personal sesuka hati, lalu atur hotkey global di Pintasan Keyboard.
+
+21
+00:01:06,750 --> 00:01:09,000
+Atur juga Taskbar Dock langsung dari Settings: nempel apa melayang bebas pilihan lo.
+
+22
+00:01:09,000 --> 00:01:16,000
+Taskbar Dock auto ngepasin lebar deretan aplikasi, hadir dalam gaya Solid atau Liquid Glass blur halus.
+
+23
+00:01:16,000 --> 00:01:23,000
+Jelajahi 40+ modul siap tempel dari kategori Produktif, Sistem, sampai Media: CPU, suhu GPU, dan audio switcher.
+
+24
+00:01:23,000 --> 00:01:26,500
+Start, Search, dan Quick Settings Gili ngegantiin flyout bawaan Windows dengan desain seragam.
+
+25
+00:01:26,500 --> 00:01:30,000
+Volume Mixer per aplikasi, Kalender, sampai System Tray ngumpul rapi tanpa campur aduk.
+
+26
+00:01:30,000 --> 00:01:32,917
+Tim Solid Obsidian yang pekat atau Liquid Glass yang bening? Pilih vibe desktop lo sendiri.
+
+27
+00:01:32,917 --> 00:01:36,000
+Gili untuk Windows 11: rapi, cepat, estetik. Cek link di bio atau pin komentar buat cobain!

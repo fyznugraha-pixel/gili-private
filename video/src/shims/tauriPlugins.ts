@@ -1,6 +1,13 @@
+export type DownloadEvent =
+  | { event: "Started"; data: { contentLength?: number } }
+  | { event: "Progress"; data: { chunkLength: number } }
+  | { event: "Finished" };
+
 export type Update = {
   version: string;
+  currentVersion: string;
   body?: string;
+  downloadAndInstall: (onEvent?: (event: DownloadEvent) => void) => Promise<void>;
 };
 
 export async function getVersion(): Promise<string> {

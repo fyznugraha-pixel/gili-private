@@ -70,3 +70,9 @@
   width: 0 !important;
   height: 0 !important;
 }
+
+.gili-settings-embedded,
+.gili-settings-embedded > div {
+  width: 100% !important;
+  height: 100% !important;
+}

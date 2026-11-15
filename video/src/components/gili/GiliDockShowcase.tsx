@@ -7,6 +7,7 @@ import {
   DEMO_NAVBAR_CONFIG_SOLID_FLOATING,
 } from "../../shims/giliDemoFixtures";
 import { NavbarConfig } from "../../../../src/types/navbar";
+import { useGiliDomInteraction } from "../../shims/remotionInteractionDriver";
 import { useGiliDelayRender } from "./GiliNativeHost";
 
 export type DockShowcaseVariant = "solidAnchored" | "solidFloating" | "liquidFloating";
@@ -108,6 +109,18 @@ export const GiliDockShowcase: React.FC<GiliDockShowcaseProps> = ({
         : DEMO_NAVBAR_CONFIG_LIQUID_FLOATING;
     return configOverride ? { ...base, ...configOverride } : base;
   }, [variant, configOverride]);
+
+  useGiliDomInteraction("dock-telemetry", `${variant}|${showAddModuleDialog}|${isLightMode}`, () => {
+    const root = hostRef.current;
+    if (!root) return false;
+    const text = root.textContent ?? "";
+    if (!text.includes("19:30")) return false;
+    const hasSys = config.modules.some((m) => m.id === "system" && m.enabled);
+    const hasGpu = config.modules.some((m) => m.id === "gpu_suhu" && m.enabled);
+    if (hasSys && (!/\d+%/.test(text) || text.includes("--"))) return false;
+    if (hasGpu && (!/\d+°/.test(text) || /\bN\/A\b/.test(text))) return false;
+    return true;
+  });
 
   const themeAttr = config.style === "liquid" ? "liquid" : "solid";
 
