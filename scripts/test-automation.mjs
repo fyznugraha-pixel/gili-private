@@ -1956,6 +1956,489 @@ const sharedSuiteLoader = {
 registerTaskbarSuites(() => sharedSuiteLoader);
 registerNotchAndUtilsSuites(() => sharedSuiteLoader);
 
+describe("Suite 9 — Taskbar AI Quota Module & Telemetry Integration", () => {
+  it("computes remaining percentages and auto-selects most recently active installed agent", async () => {
+    const quotaSvc = await sharedSuiteLoader.loadModule("/src/services/aiQuotaModuleService.ts");
+    const telemetry = [
+      {
+        id: "antigravity",
+        name: "Antigravity",
+        installed: true,
+        window_5h_turns: 30,
+        window_5h_tokens: 45000,
+        today_turns: 42,
+        today_tokens: 60000,
+        window_reset_in_secs: 7200,
+        last_active_ms: 1_700_000_000_000,
+      },
+      {
+        id: "claude_code",
+        name: "Claude Code",
+        installed: true,
+        window_5h_turns: 9,
+        window_5h_tokens: 18000,
+        today_turns: 12,
+        today_tokens: 22000,
+        window_reset_in_secs: 5400,
+        last_active_ms: 1_800_000_000_000,
+      },
+    ];
+
+    const res = quotaSvc.computeAgentQuotaStatuses(telemetry, {
+      pinnedAgentId: "auto",
+      overrides: {},
+    });
+    assert.equal(res.primary.id, "claude_code");
+    assert.equal(res.primary.remaining, 36);
+    assert.equal(res.primary.remainingPercent, 80);
+
+    const ag = res.agents.find((a) => a.id === "antigravity");
+    assert.equal(ag.limit, 150);
+    assert.equal(ag.remaining, 120);
+    assert.equal(ag.remainingPercent, 80);
+  });
+
+  it("persists pinned agent, 5h/weekly window choice, visibility toggles, and overrides cleanly", async () => {
+    const quotaSvc = await sharedSuiteLoader.loadModule("/src/services/aiQuotaModuleService.ts");
+    const saved = quotaSvc.saveAiQuotaPreferences({
+      pinnedAgentId: "cursor",
+      activeWindow: "weekly",
+      shownAgents: ["cursor"],
+      hiddenAgents: [],
+      overrides: {
+        cursor: { customWeeklyLimit: 500, manualWeeklyUsedOverride: 125 },
+        copilot: { customWeeklyLimit: 100, manualWeeklyUsedOverride: 140 },
+      },
+    });
+    const loaded = quotaSvc.loadAiQuotaPreferences();
+    assert.deepEqual(loaded, saved);
+
+    const res = quotaSvc.computeAgentQuotaStatuses(
+      [
+        {
+          id: "antigravity",
+          name: "Antigravity",
+          installed: true,
+          window_5h_turns: 17,
+          window_5h_tokens: 45000,
+          window_7d_turns: 200,
+          window_7d_tokens: 310000,
+          today_turns: 42,
+          today_tokens: 60000,
+          window_reset_in_secs: 7200,
+          window_7d_reset_in_secs: 259200,
+          last_active_ms: 1_900_000_000_000,
+        },
+        {
+          id: "claude_code",
+          name: "Claude Code",
+          installed: true,
+          window_5h_turns: 0,
+          window_5h_tokens: 0,
+          today_turns: 0,
+          today_tokens: 0,
+          window_reset_in_secs: null,
+          last_active_ms: 1_800_000_000_000,
+        },
+      ],
+      loaded
+    );
+    assert.equal(res.activeWindow, "weekly");
+    assert.equal(res.primary.id, "cursor");
+    assert.equal(res.primary.visible, true);
+    assert.equal(res.primary.isManualOverride, true);
+    assert.equal(res.primary.used, 125);
+    assert.equal(res.primary.remaining, 375);
+    assert.equal(res.primary.remainingPercent, 75);
+
+    const agWeekly = res.agents.find((a) => a.id === "antigravity");
+    assert.equal(agWeekly.windowType, "weekly");
+    assert.equal(agWeekly.limit, 1000);
+    assert.equal(agWeekly.used, 200);
+    assert.equal(agWeekly.remainingPercent, 80);
+    assert.equal(agWeekly.activeTokens, 310000);
+    assert.equal(agWeekly.activeResetInSecs, 259200);
+
+    const copilot = res.agents.find((a) => a.id === "copilot");
+    assert.equal(copilot.remaining, 0);
+    assert.equal(copilot.remainingPercent, 0);
+    assert.equal(copilot.visible, false);
+
+    // Hide installed Claude Code & unshow Cursor -> Antigravity becomes primary & only visible agent
+    const afterHideClaude = quotaSvc.toggleAgentVisibility({ id: "claude_code", installed: true }, loaded);
+    const afterHideCursor = quotaSvc.toggleAgentVisibility({ id: "cursor", installed: false }, afterHideClaude);
+    const filtered = quotaSvc.computeAgentQuotaStatuses(res.agents, afterHideCursor);
+    assert.equal(afterHideCursor.pinnedAgentId, "auto");
+    assert.equal(filtered.primary.id, "antigravity");
+    assert.deepEqual(
+      filtered.agents.filter((a) => a.visible).map((a) => a.id),
+      ["antigravity"]
+    );
+
+    // Dual-AI (2 AI stacked Pill) & 2-slot pinning
+    let dualPrefs = quotaSvc.saveAiQuotaPreferences({
+      pinnedAgentId: "auto",
+      pinnedAgentIds: [],
+      pillCount: 2,
+      activeWindow: "5h",
+      hiddenAgents: [],
+      shownAgents: [],
+      overrides: {},
+    });
+    dualPrefs = quotaSvc.pinAgentInPrefs("claude_code", dualPrefs);
+    dualPrefs = quotaSvc.pinAgentInPrefs("antigravity", dualPrefs);
+    const dualSnap = quotaSvc.computeAgentQuotaStatuses(res.agents, dualPrefs);
+    assert.equal(dualSnap.pillCount, 2);
+    assert.deepEqual(
+      dualSnap.displayAgents.map((a) => a.id),
+      ["claude_code", "antigravity"]
+    );
+
+    // When only 1 agent is visible, displayAgents gracefully falls back to 1 item even with pillCount=2
+    const singleVisibleSnap = quotaSvc.computeAgentQuotaStatuses(
+      res.agents,
+      quotaSvc.toggleAgentVisibility({ id: "claude_code", installed: true }, dualPrefs)
+    );
+    assert.deepEqual(
+      singleVisibleSnap.displayAgents.map((a) => a.id),
+      ["antigravity"]
+    );
+  });
+
+  it("formats compact tokens, multi-day countdowns, and exposes kuota_ai in catalog & registry", async () => {
+    const quotaSvc = await sharedSuiteLoader.loadModule("/src/services/aiQuotaModuleService.ts");
+    const registry = await sharedSuiteLoader.loadModule("/src/modules/registry.ts");
+    const modComps = await sharedSuiteLoader.loadModule("/src/modules/moduleComponents.ts");
+
+    assert.equal(quotaSvc.formatCompactTokens(0), "0");
+    assert.equal(quotaSvc.formatCompactTokens(142500), "142.5K");
+    assert.equal(quotaSvc.formatCompactTokens(2500000), "2.5M");
+    assert.equal(quotaSvc.formatResetCountdown(8100, "id"), "2j 15m");
+    assert.equal(quotaSvc.formatResetCountdown(8100, "en"), "2h 15m");
+    assert.equal(quotaSvc.formatResetCountdown(3 * 86400 + 5 * 3600, "id"), "3h 5j");
+    assert.equal(quotaSvc.formatResetCountdown(3 * 86400 + 5 * 3600, "en"), "3d 5h");
+
+    const byId = registry.getNavbarModuleById("kuota_ai");
+    const byAlias = registry.getNavbarModuleById("ai_quota");
+    assert.equal(byId?.id, "kuota_ai");
+    assert.equal(byAlias?.id, "kuota_ai");
+    assert.ok(modComps.getNavbarModuleComponent("kuota_ai"));
+
+    const enMeta = registry.getLocalizedNavbarModuleById("kuota_ai", "en");
+    const idMeta = registry.getLocalizedNavbarModuleById("kuota_ai", "id");
+    assert.equal(enMeta?.name, "AI Quota");
+    assert.equal(idMeta?.name, "Kuota AI");
+  });
+
+  it("clears stale manual used overrides when detected account_id switches", async () => {
+    const quotaSvc = await sharedSuiteLoader.loadModule("/src/services/aiQuotaModuleService.ts");
+
+    const basePrefs = quotaSvc.saveAiQuotaPreferences({
+      pinnedAgentId: "antigravity",
+      pinnedAgentIds: ["antigravity"],
+      pillCount: 1,
+      activeWindow: "5h",
+      hiddenAgents: [],
+      shownAgents: [],
+      lastAccountIds: { antigravity: "acct_old111" },
+      overrides: {
+        antigravity: {
+          customLimit: 200,
+          manualUsedOverride: 90,
+          manualWeeklyUsedOverride: 300,
+        },
+      },
+    });
+
+    const reconciled = quotaSvc.reconcileAccountOverrides(
+      [
+        {
+          id: "antigravity",
+          name: "Antigravity",
+          installed: true,
+          window_5h_turns: 0,
+          window_5h_tokens: 0,
+          today_turns: 0,
+          today_tokens: 0,
+          window_reset_in_secs: null,
+          last_active_ms: 1_800_000_000_000,
+          account_id: "acct_new222",
+          account_label: "Campus Care",
+        },
+      ],
+      basePrefs
+    );
+
+    assert.equal(reconciled.changed, true);
+    assert.equal(reconciled.prefs.lastAccountIds.antigravity, "acct_new222");
+    assert.equal(reconciled.prefs.overrides.antigravity?.customLimit, 200);
+    assert.equal(reconciled.prefs.overrides.antigravity?.manualUsedOverride, undefined);
+    assert.equal(reconciled.prefs.overrides.antigravity?.manualWeeklyUsedOverride, undefined);
+
+    const status = quotaSvc.computeAgentQuotaStatuses(
+      [
+        {
+          id: "antigravity",
+          name: "Antigravity",
+          installed: true,
+          window_5h_turns: 0,
+          window_5h_tokens: 0,
+          today_turns: 0,
+          today_tokens: 0,
+          window_reset_in_secs: null,
+          last_active_ms: 1_800_000_000_000,
+          account_id: "acct_new222",
+          account_label: "Campus Care",
+        },
+      ],
+      reconciled.prefs
+    );
+    assert.equal(status.primary.used, 0);
+    assert.equal(status.primary.remaining, 200);
+    assert.equal(status.primary.remainingPercent, 100);
+    assert.equal(status.primary.account_label, "Campus Care");
+  });
+
+  it("calibrates remaining percent + reset timer, drains live with token/turn usage, and auto-expires", async () => {
+    const quotaSvc = await sharedSuiteLoader.loadModule("/src/services/aiQuotaModuleService.ts");
+
+    assert.equal(quotaSvc.parseResetCountdownInput("3d 10h"), 3 * 86400 + 10 * 3600);
+    assert.equal(quotaSvc.parseResetCountdownInput("3h 58m"), 3 * 3600 + 58 * 60);
+    assert.equal(quotaSvc.parseResetCountdownInput("3h 10j"), 3 * 86400 + 10 * 3600);
+    assert.equal(quotaSvc.parseResetCountdownInput("3j 58m"), 3 * 3600 + 58 * 60);
+    assert.equal(quotaSvc.parseResetCountdownInput("90"), 5400);
+    assert.equal(quotaSvc.parseResetCountdownInput(""), null);
+
+    const t0 = 1_800_000_000_000;
+    const baseAgent = {
+      id: "antigravity",
+      name: "Antigravity",
+      installed: true,
+      window_5h_turns: 3,
+      window_5h_tokens: 600_000,
+      window_7d_turns: 10,
+      window_7d_tokens: 2_000_000,
+      today_turns: 10,
+      today_tokens: 2_000_000,
+      window_reset_in_secs: 18000,
+      window_7d_reset_in_secs: 604800,
+      last_active_ms: t0,
+      account_id: "acct_ag_1",
+      account_label: "fayiz@example.com",
+    };
+
+    const edited5h = quotaSvc.applyAgentQuotaEdit({
+      agent: { ...baseAgent, remainingPercent: 98 },
+      activeWindow: "5h",
+      prefs: quotaSvc.saveAiQuotaPreferences({
+        pinnedAgentId: "antigravity",
+        pinnedAgentIds: ["antigravity"],
+        activeWindow: "5h",
+        overrides: { antigravity: { manualUsedOverride: 50 } },
+      }),
+      draftSyncPercent: "72",
+      draftResetCountdown: "3h 58m",
+      draftLimit: "150",
+      draftUsed: "",
+      nowMs: t0,
+    });
+    const persisted = quotaSvc.saveAiQuotaPreferences(edited5h);
+    assert.deepEqual(quotaSvc.loadAiQuotaPreferences(), persisted);
+    assert.equal(persisted.overrides.antigravity?.manualUsedOverride, undefined);
+    assert.equal(persisted.overrides.antigravity?.calibration5h?.remainingPercent, 72);
+
+    // At baseline: exact 72% with 3h 58m countdown
+    const atBase = quotaSvc.computeAgentQuotaStatuses([baseAgent], persisted, t0);
+    assert.equal(atBase.primary.isCalibrated, true);
+    assert.equal(atBase.primary.isManualOverride, false);
+    assert.equal(atBase.primary.remainingPercent, 72);
+    assert.equal(atBase.primary.activeResetInSecs, 3 * 3600 + 58 * 60);
+
+    // After +1M tokens in 5h window (5% of 20M budget) and 30m elapsed: drains live to 67%
+    const tPlus30m = t0 + 1800_000;
+    const afterDrain = quotaSvc.computeAgentQuotaStatuses(
+      [{ ...baseAgent, window_5h_turns: 4, window_5h_tokens: 1_600_000 }],
+      persisted,
+      tPlus30m
+    );
+    assert.equal(afterDrain.primary.remainingPercent, 67);
+    assert.equal(afterDrain.primary.activeResetInSecs, 3 * 3600 + 28 * 60);
+
+    // Past resetAtMs: calibration expires cleanly
+    const tExpired = t0 + (4 * 3600) * 1000;
+    const expiredSnap = quotaSvc.computeAgentQuotaStatuses([baseAgent], persisted, tExpired);
+    assert.equal(expiredSnap.primary.isCalibrated, false);
+    assert.equal(expiredSnap.primary.remainingPercent, 100);
+
+    const reconciledExpired = quotaSvc.reconcileAccountOverrides([baseAgent], persisted, tExpired);
+    assert.equal(reconciledExpired.changed, true);
+    assert.equal(reconciledExpired.prefs.overrides.antigravity?.calibration5h, undefined);
+
+    // Account switch also clears calibration cleanly
+    const switched = quotaSvc.reconcileAccountOverrides(
+      [{ ...baseAgent, account_id: "acct_ag_2" }],
+      persisted,
+      tPlus30m
+    );
+    assert.equal(switched.changed, true);
+    assert.equal(switched.prefs.overrides.antigravity?.calibration5h, undefined);
+  });
+
+  it("applies token drain in uncalibrated mode, guards rolling-window drops, parses Indonesian word units, and preserves calibration on Max-only edits", async () => {
+    const quotaSvc = await sharedSuiteLoader.loadModule("/src/services/aiQuotaModuleService.ts");
+
+    assert.equal(quotaSvc.parseResetCountdownInput("30 detik"), 30);
+    assert.equal(quotaSvc.parseResetCountdownInput("3 hari"), 3 * 86400);
+    assert.equal(quotaSvc.parseResetCountdownInput("3 hari 2 jam"), 3 * 86400 + 2 * 3600);
+    assert.equal(quotaSvc.parseResetCountdownInput("3h foo"), null);
+    assert.equal(quotaSvc.validateResetCountdownDraft(""), true);
+    assert.equal(quotaSvc.validateResetCountdownDraft("30 detik"), true);
+    assert.equal(quotaSvc.validateResetCountdownDraft("not-a-duration"), false);
+
+    // Uncalibrated heavy token session (3 turns, 6.4M / 20M = 32% token drain -> 68% left)
+    const heavyTokenUncal = quotaSvc.computeAgentQuotaStatuses(
+      [
+        {
+          id: "antigravity",
+          name: "Antigravity",
+          installed: true,
+          window_5h_turns: 3,
+          window_5h_tokens: 6_400_000,
+          today_turns: 3,
+          today_tokens: 6_400_000,
+          window_reset_in_secs: 10000,
+          last_active_ms: 1_800_000_000_000,
+        },
+      ],
+      { pinnedAgentId: "auto", activeWindow: "5h", overrides: {} }
+    );
+    assert.equal(heavyTokenUncal.primary.remainingPercent, 68);
+    assert.equal(heavyTokenUncal.primary.used, 48);
+
+    // Calibrated rolling-window aging out must not cause false drain when no session reset happened
+    const t0 = 1_800_000_000_000;
+    const t0Secs = Math.floor(t0 / 1000) - 7200;
+    const calPrefs = quotaSvc.applyAgentQuotaEdit({
+      agent: {
+        id: "antigravity",
+        account_id: "acct_rw",
+        remainingPercent: 80,
+        window_5h_turns: 10,
+        window_5h_tokens: 2_000_000,
+        window_7d_turns: 10,
+        window_7d_tokens: 2_000_000,
+        today_turns: 10,
+        today_tokens: 2_000_000,
+        session_started_at_secs: t0Secs,
+      },
+      activeWindow: "5h",
+      prefs: { pinnedAgentId: "antigravity", activeWindow: "5h", overrides: {} },
+      draftSyncPercent: "75",
+      draftResetCountdown: "3h",
+      draftLimit: "150",
+      draftUsed: "",
+      nowMs: t0,
+    });
+    const afterWindowShrink = quotaSvc.computeAgentQuotaStatuses(
+      [
+        {
+          id: "antigravity",
+          name: "Antigravity",
+          installed: true,
+          window_5h_turns: 6,
+          window_5h_tokens: 1_200_000,
+          today_turns: 6,
+          today_tokens: 1_200_000,
+          window_reset_in_secs: 9000,
+          last_active_ms: t0 + 60_000,
+          account_id: "acct_rw",
+          session_started_at_secs: t0Secs,
+        },
+      ],
+      calPrefs,
+      t0 + 60_000
+    );
+    assert.equal(afterWindowShrink.primary.remainingPercent, 75);
+
+    // Explicit newer session reset DOES drain from post-reset baseline
+    const afterExplicitReset = quotaSvc.computeAgentQuotaStatuses(
+      [
+        {
+          id: "antigravity",
+          name: "Antigravity",
+          installed: true,
+          window_5h_turns: 0,
+          window_5h_tokens: 4_000_000,
+          today_turns: 0,
+          today_tokens: 4_000_000,
+          window_reset_in_secs: 18000,
+          last_active_ms: t0 + 120_000,
+          account_id: "acct_rw",
+          session_started_at_secs: Math.floor((t0 + 90_000) / 1000),
+        },
+      ],
+      calPrefs,
+      t0 + 120_000
+    );
+    assert.equal(afterExplicitReset.primary.remainingPercent, 55);
+
+    // Max-only edit preserves original calibration anchor verbatim; invalid reset does not clear anchor
+    const maxOnlyEdited = quotaSvc.applyAgentQuotaEdit({
+      agent: {
+        id: "antigravity",
+        account_id: "acct_rw",
+        remainingPercent: 70,
+        window_5h_turns: 12,
+        window_5h_tokens: 3_000_000,
+        window_7d_turns: 12,
+        window_7d_tokens: 3_000_000,
+        today_turns: 12,
+        today_tokens: 3_000_000,
+        session_started_at_secs: t0Secs,
+      },
+      activeWindow: "5h",
+      prefs: calPrefs,
+      draftSyncPercent: "75",
+      draftResetCountdown: "3h",
+      draftLimit: "200",
+      draftUsed: "",
+      initialDraftSyncPercent: "75",
+      initialDraftResetCountdown: "3h",
+      nowMs: t0 + 500_000,
+    });
+    assert.equal(maxOnlyEdited.overrides.antigravity?.customLimit, 200);
+    assert.deepEqual(
+      maxOnlyEdited.overrides.antigravity?.calibration5h,
+      calPrefs.overrides.antigravity?.calibration5h
+    );
+
+    const invalidResetPreserved = quotaSvc.applyAgentQuotaEdit({
+      agent: {
+        id: "antigravity",
+        account_id: "acct_rw",
+        remainingPercent: 75,
+        window_5h_turns: 10,
+        window_5h_tokens: 2_000_000,
+        window_7d_turns: 10,
+        window_7d_tokens: 2_000_000,
+        today_turns: 10,
+        today_tokens: 2_000_000,
+      },
+      activeWindow: "5h",
+      prefs: calPrefs,
+      draftSyncPercent: "",
+      draftResetCountdown: "bogus",
+      draftLimit: "150",
+      draftUsed: "",
+      nowMs: t0 + 500_000,
+    });
+    assert.deepEqual(
+      invalidResetPreserved.overrides.antigravity?.calibration5h,
+      calPrefs.overrides.antigravity?.calibration5h
+    );
+  });
+});
+
 // ============================================================================
 // SUITE 10: Lyrics Share Card Studio Service & Canvas Dimensions
 // ============================================================================

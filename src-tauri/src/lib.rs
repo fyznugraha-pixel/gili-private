@@ -37,6 +37,9 @@ pub mod system_hardware;
 pub mod gpu_telemetry;
 pub mod memory_optimizer;
 pub mod store_license;
+pub mod ai_quota_account;
+pub mod ai_quota_telemetry;
+pub mod ai_quota_watcher;
 pub mod lyrics_share;
 
 pub(crate) struct ComGuard(bool);
@@ -4655,7 +4658,9 @@ pub fn run() {
             store_license::refresh_taskbar_pro_license,
             store_license::purchase_taskbar_pro,
             install_repair::get_autostart_state,
-            install_repair::sync_autostart_state
+            install_repair::sync_autostart_state,
+            ai_quota_telemetry::get_local_ai_agents_telemetry,
+            ai_quota_telemetry::reset_ai_agent_usage_session
         ])
         .setup(|app| {
             shared_sampler::SharedSampler::global().start_worker(app.handle().clone());
@@ -4722,6 +4727,7 @@ pub fn run() {
             let app_h = app.handle().clone();
             std::thread::spawn(move || {
                 windows_pinned_apps::start_pinned_apps_watcher(app_h.clone());
+                ai_quota_watcher::start_ai_quota_watcher(app_h.clone());
                 window_preview::start_preview_prewarmer();
                 memory_optimizer::start_memory_optimizer();
                 std::thread::sleep(std::time::Duration::from_millis(900));

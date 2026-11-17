@@ -54,9 +54,11 @@ const VisualizerNavbarModule = lazyMod(loadMediaLifestyleExtraModules, "Visualiz
 const AmbientSoundNavbarModule = lazyMod(loadMediaLifestyleExtraModules, "AmbientSoundNavbarModule");
 const AirQualityNavbarModule = lazyMod(loadMediaLifestyleExtraModules, "AirQualityNavbarModule");
 const MoodCheckinNavbarModule = lazyMod(loadMediaLifestyleExtraModules, "MoodCheckinNavbarModule");
+const AiQuotaNavbarModule = lazyMod(() => import("./components/AiQuotaNavbarModule"), "AiQuotaNavbarModule");
 
 // Alias map for legacy IDs to match canonical catalog IDs
 export const MODULE_ID_ALIASES: Record<string, string> = {
+  ai_quota: "kuota_ai",
   event: "acara_berikutnya",
   todo: "to_do_fokus",
   pomodoro: "pomodoro",
@@ -176,6 +178,8 @@ export const COMPONENT_MAP: Record<string, ComponentType<any>> = {
   check_in_mood: MoodCheckinNavbarModule,
   istirahat_mata: IstirahatMataNavbarModule,
   eye_rest: IstirahatMataNavbarModule,
+  kuota_ai: AiQuotaNavbarModule,
+  ai_quota: AiQuotaNavbarModule,
 };
 
 export const getNavbarModuleComponent = (id: string): ComponentType<any> | undefined => {

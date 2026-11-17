@@ -30,6 +30,14 @@ const CHANGELOG: ChangelogEntry[] = [
         badge: "new",
       },
       {
+        icon: <BarChart2 size={14} />,
+        titleId: "Modul Monitor Sisa Kuota AI Realtime di Taskbar",
+        titleEn: "Realtime Taskbar AI Coding Quota Monitor Module",
+        descId: "Memantau pemakaian lokal Antigravity, Claude Code, Codex, dan GitHub Copilot secara realtime (file watcher + scan inkremental) pada jendela 5h maupun Weekly, otomatis mereset hitungan sesi saat akun berganti disertai tombol reset sesi per akun, mode Ikon ring progres berlogo agen, mode Pill 1 AI atau 2 AI bertumpuk dengan lebar tetap, filter deteksi CLI/log .jsonl lokal, serta pin/sembunyikan agen.",
+        descEn: "Tracks local usage windows (5h and Weekly) for Antigravity, Claude Code, Codex, and GitHub Copilot in realtime via filesystem watching and incremental scanning, resets session usage automatically when switching accounts with a manual per-account reset action, shows a circular ring with centered logo in Compact mode or 1 AI / stacked 2 AI rows at fixed width in Pill mode, and includes strict CLI/.jsonl detection, agent pinning, and visibility toggles.",
+        badge: "new",
+      },
+      {
         icon: <Layers size={14} />,
         titleId: "Akses System Tray Windows 11 Asli & Tutup Aplikasi Tray",
         titleEn: "Native Windows 11 System Tray & Tray App Close Action",
