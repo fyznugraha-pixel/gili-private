@@ -3,7 +3,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::AppHandle;
 
 const MAX_ARTWORK_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_PNG_BYTES: usize = 15 * 1024 * 1024;
@@ -22,92 +22,8 @@ pub async fn open_lyrics_share_window(app: AppHandle, payload: serde_json::Value
     if let Ok(mut guard) = PENDING_LYRICS_SHARE.lock() {
         *guard = Some(payload.clone());
     }
-
-    let app_handle = app.clone();
-    // Spawn off the UI thread on Windows to avoid WebView2 CreateCoreWebView2Controller deadlock
-    std::thread::spawn(move || {
-        if let Some(w) = app_handle.get_webview_window("lyrics_share") {
-            let _ = w.emit_to("lyrics_share", "lyrics-share:update", payload);
-            let _ = w.unminimize();
-            let _ = w.show();
-            let _ = w.set_focus();
-            #[cfg(windows)]
-            if let Ok(hwnd) = w.hwnd() {
-                use windows::Win32::Foundation::HWND;
-                use windows::Win32::UI::WindowsAndMessaging::{SetForegroundWindow, ShowWindow, SW_RESTORE};
-                unsafe {
-                    let h = HWND(hwnd.0);
-                    let _ = ShowWindow(h, SW_RESTORE);
-                    let _ = SetForegroundWindow(h);
-                }
-            }
-            return;
-        }
-
-        match tauri::WebviewWindowBuilder::new(
-            &app_handle,
-            "lyrics_share",
-            tauri::WebviewUrl::App("index.html".into()),
-        )
-        .title("Gili Share Lyrics")
-        .inner_size(840.0, 590.0)
-        .min_inner_size(700.0, 500.0)
-        .maximizable(false)
-        .resizable(true)
-        .decorations(false)
-        .transparent(false)
-        .shadow(true)
-        .center()
-        .visible(true)
-        .focused(true)
-        .skip_taskbar(false)
-        .initialization_script("window.__IS_LYRICS_SHARE_WINDOW__ = true;")
-        .additional_browser_args(crate::WEBVIEW_BROWSER_ARGS)
-        .build()
-        {
-            Ok(win) => {
-                if let Some(icon) = app_handle.default_window_icon() {
-                    let _ = win.set_icon(icon.clone());
-                }
-                win.on_window_event(|event| {
-                    if matches!(event, tauri::WindowEvent::Destroyed) {
-                        crate::memory_optimizer::schedule_working_set_trim(900);
-                    }
-                });
-
-                #[cfg(windows)]
-                {
-                    use windows::Win32::Foundation::HWND;
-                    use windows::Win32::UI::WindowsAndMessaging::{
-                        GetWindowLongW, SetWindowLongW, SetWindowPos, GWL_EXSTYLE, SWP_FRAMECHANGED,
-                        SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
-                    };
-
-                    if let Ok(hwnd_val) = win.hwnd() {
-                        let hwnd = HWND(hwnd_val.0);
-                        unsafe {
-                            let mut ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
-                            ex_style &= !WS_EX_TOOLWINDOW.0;
-                            ex_style |= WS_EX_APPWINDOW.0;
-                            SetWindowLongW(hwnd, GWL_EXSTYLE, ex_style as i32);
-                            let _ = SetWindowPos(
-                                hwnd,
-                                None,
-                                0,
-                                0,
-                                0,
-                                0,
-                                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED,
-                            );
-                        }
-                    }
-                }
-            }
-            Err(e) => {
-                eprintln!("Failed to create lyrics_share window: {:?}", e);
-            }
-        }
-    });
+    crate::native_lyrics_share::set_app_handle(&app);
+    crate::native_lyrics_share::open_native_lyrics_share(Some(payload));
 }
 
 fn detect_image_mime(bytes: &[u8], content_type: Option<&str>) -> &'static str {

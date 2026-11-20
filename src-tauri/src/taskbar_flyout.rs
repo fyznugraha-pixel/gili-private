@@ -1,28 +1,17 @@
 use serde::{Deserialize, Serialize};
-use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Emitter, Manager, WebviewWindow, WebviewWindowBuilder};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use tauri::{AppHandle, Emitter};
 use windows::Win32::Foundation::{HWND, POINT, RECT};
-use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
-};
-use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetForegroundWindow, GetWindowRect, IsChild, SetForegroundWindow,
-};
-
-const FLYOUT_IDLE_DESTROY_SECS: u64 = 60;
+use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetWindowRect};
 
 static FLYOUT_OPEN: AtomicBool = AtomicBool::new(false);
 static FLYOUT_READY: AtomicBool = AtomicBool::new(false);
 static FLYOUT_CREATING: AtomicBool = AtomicBool::new(false);
 static FLYOUT_IDLE_GEN: AtomicU64 = AtomicU64::new(0);
-static FLYOUT_OPEN_GEN: AtomicU64 = AtomicU64::new(0);
 static FLYOUT_OPENED_AT_MS: AtomicU64 = AtomicU64::new(0);
-static FLYOUT_OPEN_SEQ: AtomicU64 = AtomicU64::new(0);
-static FLYOUT_BUILD_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 static ACTIVE_TARGET: Mutex<String> = Mutex::new(String::new());
-static LAST_FG_HWND: AtomicIsize = AtomicIsize::new(0);
 static APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
 static LAST_DISMISSED: Mutex<Option<(String, Instant, POINT)>> = Mutex::new(None);
 static LAST_OPEN_CONTEXT: Mutex<Option<(Option<FlyoutTriggerRect>, String, Option<String>)>> =
@@ -36,45 +25,18 @@ fn now_epoch_ms() -> u64 {
 }
 
 pub fn is_flyout_open() -> bool {
-    FLYOUT_OPEN.load(Ordering::SeqCst)
+    crate::native_flyout::is_native_flyout_open()
 }
 
 fn cancel_flyout_idle_destroy() {
     FLYOUT_IDLE_GEN.fetch_add(1, Ordering::SeqCst);
 }
 
+#[allow(dead_code)]
 fn should_abort_idle_destroy(gen: u64) -> bool {
     FLYOUT_IDLE_GEN.load(Ordering::SeqCst) != gen
         || FLYOUT_OPEN.load(Ordering::SeqCst)
         || FLYOUT_CREATING.load(Ordering::SeqCst)
-}
-
-fn schedule_flyout_idle_destroy() {
-    let gen = FLYOUT_IDLE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
-    std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_secs(FLYOUT_IDLE_DESTROY_SECS));
-        if should_abort_idle_destroy(gen) {
-            return;
-        }
-        let Some(app) = APP_HANDLE.get() else {
-            return;
-        };
-        // Synchronize with flyout creation so an open transition cannot race destroy
-        let _build_guard = FLYOUT_BUILD_LOCK
-            .get_or_init(|| Mutex::new(()))
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        if should_abort_idle_destroy(gen) {
-            return;
-        }
-        if let Some(win) = app.get_webview_window("taskbar_flyout") {
-            if !win.is_visible().unwrap_or(false) {
-                FLYOUT_READY.store(false, Ordering::SeqCst);
-                let _ = win.destroy();
-                crate::memory_optimizer::schedule_working_set_trim(800);
-            }
-        }
-    });
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -93,33 +55,13 @@ pub struct FlyoutOpenPayload {
     pub theme: Option<String>,
 }
 
-fn set_flyout_click_through(win: &WebviewWindow, ignore: bool) {
-    #[cfg(windows)]
-    if let Ok(raw_hwnd) = win.hwnd() {
-        use windows::Win32::UI::WindowsAndMessaging::{
-            GetWindowLongW, SetWindowLongW, GWL_EXSTYLE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
-        };
-        let hwnd = HWND(raw_hwnd.0);
-        unsafe {
-            let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
-            let new_ex = if ignore {
-                ex | WS_EX_TOOLWINDOW.0 | WS_EX_TRANSPARENT.0
-            } else {
-                (ex | WS_EX_TOOLWINDOW.0) & !WS_EX_TRANSPARENT.0
-            };
-            if new_ex != ex {
-                let _ = SetWindowLongW(hwnd, GWL_EXSTYLE, new_ex as i32);
-            }
-        }
-    }
-    let _ = win.set_ignore_cursor_events(ignore);
-}
-
 pub fn init_flyout_manager(app: &AppHandle) {
     let _ = APP_HANDLE.set(app.clone());
+    crate::native_flyout::set_app_handle(app);
     crate::shell_surface_toggle::ensure_watcher();
 }
 
+#[allow(dead_code)]
 fn resolve_theme_str(theme_opt: Option<&str>) -> &'static str {
     let (hint_glass, _) = crate::window_backdrop::get_shared_theme_hint();
     let is_liquid = match theme_opt {
@@ -127,148 +69,6 @@ fn resolve_theme_str(theme_opt: Option<&str>) -> &'static str {
         None => hint_glass,
     };
     if is_liquid { "liquid" } else { "solid" }
-}
-
-fn ensure_flyout_window_with_initial(
-    app: &AppHandle,
-    initial: Option<(&str, &str)>,
-) -> Option<WebviewWindow> {
-    let _build_guard = FLYOUT_BUILD_LOCK
-        .get_or_init(|| Mutex::new(()))
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-
-    if let Some(win) = app.get_webview_window("taskbar_flyout") {
-        return Some(win);
-    }
-
-    FLYOUT_READY.store(false, Ordering::SeqCst);
-
-    let init_script = if let Some((target, theme)) = initial {
-        let escaped_target = target.replace('\'', "\\'");
-        let escaped_theme = theme.replace('\'', "\\'");
-        format!(
-            "window.__IS_TASKBAR_FLYOUT_WINDOW__ = true; window.__PENDING_TASKBAR_FLYOUT__ = {{ target: '{}', theme: '{}' }};",
-            escaped_target, escaped_theme
-        )
-    } else {
-        "window.__IS_TASKBAR_FLYOUT_WINDOW__ = true;".to_string()
-    };
-
-    match WebviewWindowBuilder::new(
-        app,
-        "taskbar_flyout",
-        tauri::WebviewUrl::App("index.html?window=flyout".into()),
-    )
-    .title("Gili System Flyout")
-    .inner_size(400.0, 520.0)
-    .position(-10000.0, -10000.0)
-    .decorations(false)
-    .transparent(true)
-    .shadow(false)
-    .always_on_top(true)
-    .skip_taskbar(true)
-    .resizable(false)
-    .minimizable(false)
-    .maximizable(false)
-    .closable(false)
-    .focused(false)
-    .visible(false)
-    .initialization_script(&init_script)
-    .additional_browser_args(crate::WEBVIEW_BROWSER_ARGS)
-    .build()
-    {
-        Ok(win) => {
-            let win_for_events = win.clone();
-            win.on_window_event(move |event| match event {
-                tauri::WindowEvent::Focused(false) => {
-                    if !FLYOUT_OPEN.load(Ordering::SeqCst) || !FLYOUT_READY.load(Ordering::SeqCst) {
-                        return;
-                    }
-                    if now_epoch_ms().saturating_sub(FLYOUT_OPENED_AT_MS.load(Ordering::SeqCst))
-                        < 550
-                    {
-                        return;
-                    }
-                    let open_gen = FLYOUT_OPEN_GEN.load(Ordering::SeqCst);
-                    let win_clone = win_for_events.clone();
-                    std::thread::spawn(move || {
-                        std::thread::sleep(Duration::from_millis(65));
-                        if FLYOUT_OPEN_GEN.load(Ordering::SeqCst) != open_gen
-                            || !FLYOUT_OPEN.load(Ordering::SeqCst)
-                            || now_epoch_ms()
-                                .saturating_sub(FLYOUT_OPENED_AT_MS.load(Ordering::SeqCst))
-                                < 550
-                        {
-                            return;
-                        }
-                        #[cfg(windows)]
-                        {
-                            let fg = unsafe { GetForegroundWindow() };
-                            if !fg.0.is_null() {
-                                if let Ok(raw) = win_clone.hwnd() {
-                                    let flyout_hwnd = HWND(raw.0);
-                                    if fg == flyout_hwnd
-                                        || unsafe { IsChild(flyout_hwnd, fg).as_bool() }
-                                        || win_clone.is_focused().unwrap_or(false)
-                                    {
-                                        return;
-                                    }
-                                }
-                            } else if win_clone.is_focused().unwrap_or(false) {
-                                return;
-                            }
-                        }
-                        #[cfg(not(windows))]
-                        if win_clone.is_focused().unwrap_or(false) {
-                            return;
-                        }
-                        hide_taskbar_flyout();
-                    });
-                }
-                tauri::WindowEvent::CloseRequested { api, .. } => {
-                    api.prevent_close();
-                    FLYOUT_OPEN_GEN.fetch_add(1, Ordering::SeqCst);
-                    FLYOUT_OPEN.store(false, Ordering::SeqCst);
-                    let _ = win_for_events.hide();
-                    schedule_flyout_idle_destroy();
-                }
-                tauri::WindowEvent::Destroyed => {
-                    FLYOUT_READY.store(false, Ordering::SeqCst);
-                    FLYOUT_OPEN.store(false, Ordering::SeqCst);
-                    FLYOUT_OPEN_GEN.fetch_add(1, Ordering::SeqCst);
-                }
-                _ => {}
-            });
-            #[cfg(windows)]
-            if let Ok(raw_hwnd) = win.hwnd() {
-                let hwnd = HWND(raw_hwnd.0);
-                unsafe {
-                    use windows::Win32::UI::WindowsAndMessaging::{
-                        GetWindowLongW, SetWindowLongW, GWL_EXSTYLE, WS_EX_APPWINDOW,
-                        WS_EX_TOOLWINDOW,
-                    };
-                    let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
-                    let new_ex = (ex | WS_EX_TOOLWINDOW.0) & !WS_EX_APPWINDOW.0;
-                    if new_ex != ex {
-                        let _ = SetWindowLongW(hwnd, GWL_EXSTYLE, new_ex as i32);
-                    }
-                }
-                let (is_glass, is_light) = crate::window_backdrop::get_shared_theme_hint();
-                crate::window_backdrop::apply_flyout_backdrop(hwnd, is_glass, is_light);
-            }
-            Some(win)
-        }
-        Err(e) => {
-            eprintln!("[Gili Flyout] Error building window: {:?}", e);
-            None
-        }
-    }
-}
-
-/// Ensures the dedicated flyout window exists (hidden initially).
-pub fn ensure_flyout_window(app: &AppHandle) -> Option<WebviewWindow> {
-    ensure_flyout_window_with_initial(app, None)
 }
 
 pub fn get_flyout_dimensions_for_target(target: &str) -> (f64, f64) {
@@ -431,231 +231,30 @@ pub fn resolve_navbar_tray_anchor(
 }
 
 pub fn open_taskbar_flyout_by_target(target: &str) {
+    let nav_cfg = crate::native_navbar::get_navbar_config();
+    let theme = if nav_cfg.style == "liquid" { "liquid" } else { "solid" };
     if let Some(app) = APP_HANDLE.get() {
-        let (trigger_rect, dock_pos) = resolve_navbar_anchor_for_target(app, target);
-        open_taskbar_flyout_internal(app, target, trigger_rect, dock_pos, None);
+        crate::native_flyout::set_app_handle(app);
     }
-}
-
-pub fn toggle_taskbar_flyout_by_target(target: &str) {
-    if FLYOUT_OPEN.load(Ordering::SeqCst) {
-        let current = ACTIVE_TARGET.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        if current == target {
-            hide_taskbar_flyout();
-            return;
-        }
-    }
-    open_taskbar_flyout_by_target(target);
-}
-
-fn apply_target_to_flyout_window(
-    app: &AppHandle,
-    win: &WebviewWindow,
-    target: &str,
-    trigger_rect: Option<&FlyoutTriggerRect>,
-    pos_str: &str,
-    theme_opt: Option<&str>,
-    action_log: &str,
-) {
-    let (desired_w, desired_h) = get_flyout_dimensions_for_target(target);
-    let placement = resolve_flyout_placement(win, pos_str, desired_w, desired_h, trigger_rect);
-
-    let (hint_glass, hint_light) = crate::window_backdrop::get_shared_theme_hint();
-    let is_liquid = match theme_opt {
-        Some(t) => t == "liquid",
-        None => hint_glass,
-    };
-    let theme_str = if is_liquid { "liquid" } else { "solid" };
-
-    let escaped_target = target.replace('\'', "\\'");
-    let escaped_theme = theme_str.replace('\'', "\\'");
-
-    // Synchronously set webview state BEFORE show/resize so there is zero view flash
+    *LAST_DISMISSED.lock().unwrap_or_else(|e| e.into_inner()) = None;
     cancel_flyout_idle_destroy();
     FLYOUT_OPENED_AT_MS.store(now_epoch_ms(), Ordering::SeqCst);
     FLYOUT_OPEN.store(true, Ordering::SeqCst);
     *ACTIVE_TARGET.lock().unwrap_or_else(|e| e.into_inner()) = target.to_string();
-
-    if let Some(trig) = trigger_rect {
-        crate::window_dock_anim::record_last_dock_anchor(crate::window_dock_anim::DockAnchorRect {
-            x: trig.x,
-            y: trig.y,
-            width: trig.width,
-            height: trig.height,
-            position: Some(pos_str.to_string()),
-        });
-    }
-
-    let open_seq = FLYOUT_OPEN_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
-    let anchor_json = serde_json::json!({
-        "originX": placement.origin_x,
-        "originY": placement.origin_y,
-        "position": pos_str,
-        "seq": open_seq,
-    });
-
-    let eval_script = format!(
-        "window.__PENDING_TASKBAR_FLYOUT__ = {{ target: '{}', theme: '{}', anchor: {} }}; if (typeof window.__setTaskbarFlyoutState === 'function') {{ window.__setTaskbarFlyoutState('{}', '{}', {}); }} window.focus();",
-        escaped_target, escaped_theme, anchor_json, escaped_target, escaped_theme, anchor_json
-    );
-
-    FLYOUT_OPEN_GEN.fetch_add(1, Ordering::SeqCst);
-    FLYOUT_OPENED_AT_MS.store(now_epoch_ms(), Ordering::SeqCst);
-    FLYOUT_OPEN.store(true, Ordering::SeqCst);
-
-    let win_main = win.clone();
-    let _ = app.run_on_main_thread(move || {
-        if !FLYOUT_OPEN.load(Ordering::SeqCst) || FLYOUT_OPEN_SEQ.load(Ordering::SeqCst) != open_seq {
-            return;
-        }
-        let _ = win_main.eval(&eval_script);
-        // Move to target monitor BEFORE sizing so DPI switches before size takes effect.
-        let pos = tauri::PhysicalPosition::new(placement.phys_x, placement.phys_y);
-        let size = tauri::PhysicalSize::new(placement.phys_w, placement.phys_h);
-        let _ = win_main.set_position(pos);
-        let _ = win_main.set_size(size);
-        let _ = win_main.set_position(pos);
-        let _ = win_main.set_size(size);
-        #[cfg(windows)]
-        if let Ok(raw_hwnd) = win_main.hwnd() {
-            crate::window_backdrop::apply_flyout_backdrop(HWND(raw_hwnd.0), is_liquid, hint_light);
-        }
-        set_flyout_click_through(&win_main, false);
-        FLYOUT_OPENED_AT_MS.store(now_epoch_ms(), Ordering::SeqCst);
-        let _ = win_main.show();
-        #[cfg(windows)]
-        if let Ok(raw_hwnd) = win_main.hwnd() {
-            unsafe {
-                use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
-                use windows::Win32::UI::WindowsAndMessaging::{
-                    BringWindowToTop, GetWindowThreadProcessId,
-                };
-                let target_hwnd = HWND(raw_hwnd.0);
-                let fg = GetForegroundWindow();
-                let fg_tid = GetWindowThreadProcessId(fg, None);
-                let cur_tid = GetCurrentThreadId();
-                let attached = if fg_tid != 0 && fg_tid != cur_tid {
-                    AttachThreadInput(cur_tid, fg_tid, true).as_bool()
-                } else {
-                    false
-                };
-                let _ = BringWindowToTop(target_hwnd);
-                let _ = SetForegroundWindow(target_hwnd);
-                if attached {
-                    let _ = AttachThreadInput(cur_tid, fg_tid, false);
-                }
-            }
-        }
-        let _ = win_main.set_focus();
-    });
-
-    let win_focus_followup = win.clone();
-    let app_followup = app.clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(45));
-        if FLYOUT_OPEN.load(Ordering::SeqCst) && FLYOUT_OPEN_SEQ.load(Ordering::SeqCst) == open_seq {
-            let _ = app_followup.run_on_main_thread(move || {
-                if FLYOUT_OPEN.load(Ordering::SeqCst) && FLYOUT_OPEN_SEQ.load(Ordering::SeqCst) == open_seq {
-                    let _ = win_focus_followup.set_focus();
-                    let _ = win_focus_followup.eval("window.focus();");
-                }
-            });
-        }
-    });
-
-    let state_payload = serde_json::json!({
-        "isOpen": true,
-        "target": target,
-        "theme": theme_str,
-        "width": placement.logical_w,
-        "height": placement.logical_h,
-        "anchor": anchor_json
-    });
-
-    let _ = app.emit("taskbar-flyout-state-changed", state_payload);
-
-    let log_target = target.to_string();
-    let log_action = action_log.to_string();
-    let log_details = serde_json::json!({
-        "x": placement.logical_x,
-        "y": placement.logical_y,
-        "w": placement.logical_w,
-        "h": placement.logical_h,
-        "theme": theme_str
-    });
-    std::thread::spawn(move || {
-        crate::taskbar_logger::log_taskbar_event(
-            &log_target,
-            &log_action,
-            "ok",
-            Some(log_details),
-        );
-    });
+    *LAST_OPEN_CONTEXT.lock().unwrap_or_else(|e| e.into_inner()) =
+        Some((None, nav_cfg.position.clone(), Some(theme.to_string())));
+    crate::native_flyout::open_native_flyout(target, None, Some(&nav_cfg.position), Some(theme));
 }
 
-fn spawn_lazy_flyout_and_apply(app: &AppHandle, target: &str, theme_str: &str, action_log: &'static str) {
-    if FLYOUT_CREATING
-        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-        .is_err()
+pub fn toggle_taskbar_flyout_by_target(target: &str) {
+    let norm = crate::native_flyout::layout::normalize_flyout_target(target);
+    if crate::native_flyout::is_native_flyout_open()
+        && crate::native_flyout::current_flyout_target() == norm
     {
+        hide_taskbar_flyout();
         return;
     }
-
-    struct CreatingResetGuard;
-    impl Drop for CreatingResetGuard {
-        fn drop(&mut self) {
-            FLYOUT_CREATING.store(false, Ordering::SeqCst);
-        }
-    }
-
-    let app_clone = app.clone();
-    let init_target = target.to_string();
-    let init_theme = theme_str.to_string();
-    std::thread::spawn(move || {
-        let _guard = CreatingResetGuard;
-        let Some(win) = ensure_flyout_window_with_initial(
-            &app_clone,
-            Some((&init_target, &init_theme)),
-        ) else {
-            FLYOUT_OPEN.store(false, Ordering::SeqCst);
-            return;
-        };
-
-        // Wait up to 1500ms for TaskbarFlyoutApp cold mount so WebView2 child HWNDs exist before show()
-        for _ in 0..100 {
-            if FLYOUT_READY.load(Ordering::SeqCst) || !FLYOUT_OPEN.load(Ordering::SeqCst) {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(15));
-        }
-
-        if !FLYOUT_OPEN.load(Ordering::SeqCst) {
-            schedule_flyout_idle_destroy();
-            return;
-        }
-
-        let latest_target = ACTIVE_TARGET.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let target_to_apply = if latest_target.is_empty() {
-            init_target
-        } else {
-            latest_target
-        };
-        let (trigger_rect, pos_str, theme_opt) = LAST_OPEN_CONTEXT
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
-            .unwrap_or((None, "bottom".to_string(), None));
-
-        apply_target_to_flyout_window(
-            &app_clone,
-            &win,
-            &target_to_apply,
-            trigger_rect.as_ref(),
-            &pos_str,
-            theme_opt.as_deref(),
-            action_log,
-        );
-    });
+    open_taskbar_flyout_by_target(target);
 }
 
 pub fn open_taskbar_flyout_internal(
@@ -665,62 +264,40 @@ pub fn open_taskbar_flyout_internal(
     dock_position: Option<String>,
     theme_opt: Option<String>,
 ) {
-    // Check toggle: if clicking same target while open, close it
-    if FLYOUT_OPEN.load(Ordering::SeqCst) {
-        let current = ACTIVE_TARGET.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        if current == target {
-            hide_taskbar_flyout();
-            return;
-        }
+    let norm = crate::native_flyout::layout::normalize_flyout_target(target);
+    if crate::native_flyout::is_native_flyout_open()
+        && crate::native_flyout::current_flyout_target() == norm
+    {
+        hide_taskbar_flyout();
+        return;
     }
     *LAST_DISMISSED.lock().unwrap_or_else(|e| e.into_inner()) = None;
     cancel_flyout_idle_destroy();
 
-    let pos_str = dock_position.unwrap_or_else(|| "bottom".into());
+    let pos_str = dock_position.unwrap_or_else(|| crate::native_navbar::get_navbar_config().position);
     *LAST_OPEN_CONTEXT.lock().unwrap_or_else(|e| e.into_inner()) =
         Some((trigger_rect.clone(), pos_str.clone(), theme_opt.clone()));
 
-    if let Some(win) = app.get_webview_window("taskbar_flyout") {
-        if FLYOUT_READY.load(Ordering::SeqCst) && !FLYOUT_CREATING.load(Ordering::SeqCst) {
-            unsafe {
-                let fg = GetForegroundWindow();
-                if let Ok(raw_hwnd) = win.hwnd() {
-                    if fg.0 != raw_hwnd.0 {
-                        LAST_FG_HWND.store(fg.0 as isize, Ordering::SeqCst);
-                    }
-                }
-            }
-
-            apply_target_to_flyout_window(
-                app,
-                &win,
-                target,
-                trigger_rect.as_ref(),
-                &pos_str,
-                theme_opt.as_deref(),
-                "open_flyout",
-            );
-            return;
-        }
-    }
-
-    unsafe {
-        let fg = GetForegroundWindow();
-        let is_flyout_fg = app
-            .get_webview_window("taskbar_flyout")
-            .and_then(|w| w.hwnd().ok())
-            .map(|h| h.0 == fg.0)
-            .unwrap_or(false);
-        if !is_flyout_fg {
-            LAST_FG_HWND.store(fg.0 as isize, Ordering::SeqCst);
-        }
-    }
     FLYOUT_OPENED_AT_MS.store(now_epoch_ms(), Ordering::SeqCst);
     FLYOUT_OPEN.store(true, Ordering::SeqCst);
     *ACTIVE_TARGET.lock().unwrap_or_else(|e| e.into_inner()) = target.to_string();
 
-    let theme_str = resolve_theme_str(theme_opt.as_deref());
-    spawn_lazy_flyout_and_apply(app, target, theme_str, "open_flyout");
+    crate::native_flyout::set_app_handle(app);
+    let trig_xywh = trigger_rect.map(|t| (t.x, t.y, t.width, t.height));
+    crate::native_flyout::open_native_flyout(
+        target,
+        trig_xywh,
+        Some(&pos_str),
+        theme_opt.as_deref(),
+    );
+    let _ = app.emit(
+        "taskbar-flyout-state-changed",
+        serde_json::json!({
+            "isOpen": true,
+            "target": target,
+            "theme": resolve_theme_str(theme_opt.as_deref()),
+        }),
+    );
 }
 
 #[tauri::command]
@@ -760,6 +337,7 @@ struct WorkAreaBounds {
     bottom: f64,
 }
 
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct FlyoutPlacement {
     phys_x: i32,
@@ -775,6 +353,7 @@ struct FlyoutPlacement {
     nav_scale: f64,
 }
 
+#[allow(dead_code)]
 fn compute_flyout_placement_in_phys_work(
     pos: &str,
     desired_w: f64,
@@ -847,77 +426,7 @@ fn compute_flyout_placement_in_phys_work(
     }
 }
 
-fn resolve_target_monitor_context(win: &WebviewWindow) -> (f64, f64, f64, RECT) {
-    let fallback_scale = win.scale_factor().unwrap_or(1.0).max(1.0);
-    let active_nav = crate::navbar_window::get_active_navbar_window(win.app_handle());
-
-    let (nav_x_px, nav_y_px, nav_scale, target_hwnd) = if let Some(ref navbar_win) = active_nav {
-        let n_scale = navbar_win.scale_factor().unwrap_or(fallback_scale).max(1.0);
-        if let Ok(raw_hwnd) = navbar_win.hwnd() {
-            let hwnd = HWND(raw_hwnd.0);
-            let mut r = RECT::default();
-            let (nx, ny) = if unsafe { GetWindowRect(hwnd, &mut r).is_ok() } {
-                (r.left as f64, r.top as f64)
-            } else {
-                let p = navbar_win.outer_position().unwrap_or_default();
-                (p.x as f64, p.y as f64)
-            };
-            (nx, ny, n_scale, Some(hwnd))
-        } else {
-            let p = navbar_win.outer_position().unwrap_or_default();
-            (p.x as f64, p.y as f64, n_scale, None)
-        }
-    } else {
-        (0.0, 0.0, fallback_scale, None)
-    };
-
-    let mut work_rect = RECT {
-        left: 0,
-        top: 0,
-        right: (1920.0 * nav_scale).round() as i32,
-        bottom: (1080.0 * nav_scale).round() as i32,
-    };
-
-    unsafe {
-        let hmon = if let Some(hwnd) = target_hwnd {
-            MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)
-        } else {
-            let mut pt = POINT::default();
-            let _ = GetCursorPos(&mut pt);
-            MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST)
-        };
-        let mut mi = MONITORINFO {
-            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
-        if GetMonitorInfoW(hmon, &mut mi).as_bool() {
-            work_rect = mi.rcWork;
-        }
-    }
-
-    (nav_x_px, nav_y_px, nav_scale, work_rect)
-}
-
-fn resolve_flyout_placement(
-    win: &WebviewWindow,
-    pos: &str,
-    desired_w: f64,
-    desired_h: f64,
-    trigger: Option<&FlyoutTriggerRect>,
-) -> FlyoutPlacement {
-    let (nav_x_px, nav_y_px, nav_scale, work_rect) = resolve_target_monitor_context(win);
-    compute_flyout_placement_in_phys_work(
-        pos,
-        desired_w,
-        desired_h,
-        work_rect,
-        nav_x_px,
-        nav_y_px,
-        nav_scale,
-        trigger,
-    )
-}
-
+#[allow(dead_code)]
 fn compute_anchor_origin_from_logical(
     pos: &str,
     target_x: f64,
@@ -938,6 +447,7 @@ fn compute_anchor_origin_from_logical(
     }
 }
 
+#[allow(dead_code)]
 fn calculate_anchored_position_in_bounds(
     pos: &str,
     width: f64,
@@ -949,65 +459,35 @@ fn calculate_anchored_position_in_bounds(
 
     let (x, y) = match pos {
         "top" => {
-            let (initial_x, initial_y) = if let Some(trig) = trigger_rect {
-                (
-                    trig.x + (trig.width - width) / 2.0,
-                    trig.y + trig.height + margin,
-                )
+            if let Some(trig) = trigger_rect {
+                (trig.x + (trig.width - width) / 2.0, trig.y + trig.height + margin)
             } else {
-                (
-                    (bounds.left + bounds.right - width) / 2.0,
-                    bounds.top + margin,
-                )
-            };
-            (initial_x, initial_y)
+                ((bounds.left + bounds.right - width) / 2.0, bounds.top + margin)
+            }
         }
         "left" => {
-            let (initial_x, initial_y) = if let Some(trig) = trigger_rect {
-                (
-                    trig.x + trig.width + margin,
-                    trig.y + (trig.height - height) / 2.0,
-                )
+            if let Some(trig) = trigger_rect {
+                (trig.x + trig.width + margin, trig.y + (trig.height - height) / 2.0)
             } else {
-                (
-                    bounds.left + margin,
-                    (bounds.top + bounds.bottom - height) / 2.0,
-                )
-            };
-            (initial_x, initial_y)
+                (bounds.left + margin, (bounds.top + bounds.bottom - height) / 2.0)
+            }
         }
         "right" => {
-            let (initial_x, initial_y) = if let Some(trig) = trigger_rect {
-                (
-                    trig.x - width - margin,
-                    trig.y + (trig.height - height) / 2.0,
-                )
+            if let Some(trig) = trigger_rect {
+                (trig.x - width - margin, trig.y + (trig.height - height) / 2.0)
             } else {
-                (
-                    bounds.right - width - margin,
-                    (bounds.top + bounds.bottom - height) / 2.0,
-                )
-            };
-            (initial_x, initial_y)
+                (bounds.right - width - margin, (bounds.top + bounds.bottom - height) / 2.0)
+            }
         }
         _ => {
-            // "bottom"
-            let (initial_x, initial_y) = if let Some(trig) = trigger_rect {
-                (
-                    trig.x + (trig.width - width) / 2.0,
-                    trig.y - height - margin,
-                )
+            if let Some(trig) = trigger_rect {
+                (trig.x + (trig.width - width) / 2.0, trig.y - height - margin)
             } else {
-                (
-                    (bounds.left + bounds.right - width) / 2.0,
-                    bounds.bottom - height - margin,
-                )
-            };
-            (initial_x, initial_y)
+                ((bounds.left + bounds.right - width) / 2.0, bounds.bottom - height - margin)
+            }
         }
     };
 
-    // Clamp coordinates strictly within monitor work area, pinning left/top margin on narrow screens.
     let max_x = (bounds.right - width - margin).max(bounds.left + margin);
     let max_y = (bounds.bottom - height - margin).max(bounds.top + margin);
     let clamped_x = x.clamp(bounds.left + margin, max_x);
@@ -1017,10 +497,11 @@ fn calculate_anchored_position_in_bounds(
 }
 
 pub fn hide_taskbar_flyout() {
-    if !FLYOUT_OPEN.swap(false, Ordering::SeqCst) {
+    let was_open = FLYOUT_OPEN.swap(false, Ordering::SeqCst)
+        || crate::native_flyout::is_native_flyout_open();
+    if !was_open {
         return;
     }
-    FLYOUT_OPEN_GEN.fetch_add(1, Ordering::SeqCst);
 
     let target = {
         let mut lock = ACTIVE_TARGET.lock().unwrap_or_else(|e| e.into_inner());
@@ -1038,61 +519,12 @@ pub fn hide_taskbar_flyout() {
             Some((target.clone(), Instant::now(), dismiss_pt));
     }
 
-    let close_seq = FLYOUT_OPEN_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
-    let mut flyout_hwnd_raw: isize = 0;
+    crate::native_flyout::close_native_flyout();
     if let Some(app) = APP_HANDLE.get() {
         let _ = app.emit(
             "taskbar-flyout-state-changed",
-            serde_json::json!({ "isOpen": false, "target": target, "closing": true }),
+            serde_json::json!({ "isOpen": false, "target": target }),
         );
-        if let Some(win) = app.get_webview_window("taskbar_flyout") {
-            set_flyout_click_through(&win, true);
-            if let Ok(h) = win.hwnd() {
-                flyout_hwnd_raw = h.0 as isize;
-            }
-            let _ = win.eval(
-                "if (typeof window.__playTaskbarFlyoutClose === 'function') { window.__playTaskbarFlyoutClose(); }",
-            );
-            let win_hide = win.clone();
-            let target_done = target.clone();
-            let hide_delay_ms = if crate::window_dock_anim::is_genie_animation_enabled() {
-                175
-            } else {
-                125
-            };
-            std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_millis(hide_delay_ms));
-                if FLYOUT_OPEN.load(Ordering::SeqCst)
-                    || FLYOUT_OPEN_SEQ.load(Ordering::SeqCst) != close_seq
-                {
-                    return;
-                }
-                let _ = win_hide.hide();
-                let _ = win_hide.eval(
-                    "delete window.__PENDING_TASKBAR_FLYOUT__; if (window.__resetTaskbarFlyoutState) { window.__resetTaskbarFlyoutState(); }",
-                );
-                let _ = win_hide.emit(
-                    "taskbar-flyout-state-changed",
-                    serde_json::json!({ "isOpen": false, "target": target_done }),
-                );
-                schedule_flyout_idle_destroy();
-            });
-        } else {
-            schedule_flyout_idle_destroy();
-        }
-    } else {
-        schedule_flyout_idle_destroy();
-    }
-
-    // Restore focus only if focus stayed on the now-closing flyout or nowhere (don't steal from a newly clicked window)
-    let prev_hwnd = LAST_FG_HWND.swap(0, Ordering::SeqCst);
-    if prev_hwnd != 0 {
-        unsafe {
-            let fg = GetForegroundWindow();
-            if fg.0.is_null() || (flyout_hwnd_raw != 0 && fg.0 as isize == flyout_hwnd_raw) {
-                let _ = SetForegroundWindow(HWND(prev_hwnd as *mut _));
-            }
-        }
     }
 
     std::thread::spawn(move || {
@@ -1104,39 +536,29 @@ pub fn hide_taskbar_flyout() {
 /// preventing focus theft right before summoning a native Windows tray overflow or menu.
 pub fn dismiss_flyout_for_native_handoff() {
     FLYOUT_OPEN.store(false, Ordering::SeqCst);
-    FLYOUT_OPEN_GEN.fetch_add(1, Ordering::SeqCst);
-    FLYOUT_OPEN_SEQ.fetch_add(1, Ordering::SeqCst);
-    LAST_FG_HWND.store(0, Ordering::SeqCst);
     let target = {
         let mut lock = ACTIVE_TARGET.lock().unwrap_or_else(|e| e.into_inner());
         let prev = lock.clone();
         lock.clear();
         prev
     };
+    crate::native_flyout::close_native_flyout();
     if let Some(app) = APP_HANDLE.get() {
-        if let Some(win) = app.get_webview_window("taskbar_flyout") {
-            set_flyout_click_through(&win, true);
-            let _ = win.hide();
-            let _ = win.eval(
-                "delete window.__PENDING_TASKBAR_FLYOUT__; if (window.__resetTaskbarFlyoutState) { window.__resetTaskbarFlyoutState(); }",
-            );
-        }
         let _ = app.emit(
             "taskbar-flyout-state-changed",
             serde_json::json!({ "isOpen": false, "target": target }),
         );
     }
-    schedule_flyout_idle_destroy();
 }
 
 #[tauri::command]
 pub fn toggle_taskbar_flyout(app: AppHandle, payload: FlyoutOpenPayload) {
-    if FLYOUT_OPEN.load(Ordering::SeqCst) {
-        let current = ACTIVE_TARGET.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        if current == payload.target {
-            hide_taskbar_flyout();
-            return;
-        }
+    let norm = crate::native_flyout::layout::normalize_flyout_target(&payload.target);
+    if crate::native_flyout::is_native_flyout_open()
+        && crate::native_flyout::current_flyout_target() == norm
+    {
+        hide_taskbar_flyout();
+        return;
     } else {
         let mut ld = LAST_DISMISSED.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((prev_target, dismissed_at, dismiss_pt)) = ld.take() {
@@ -1172,27 +594,19 @@ pub fn switch_taskbar_flyout_target(app: AppHandle, target: String) {
         .clone()
         .unwrap_or((None, "bottom".to_string(), None));
 
-    if let Some(win) = app.get_webview_window("taskbar_flyout") {
-        if FLYOUT_READY.load(Ordering::SeqCst) && !FLYOUT_CREATING.load(Ordering::SeqCst) {
-            apply_target_to_flyout_window(
-                &app,
-                &win,
-                &target,
-                trigger_rect.as_ref(),
-                &pos_str,
-                theme_opt.as_deref(),
-                "switch_flyout_target",
-            );
-            return;
-        }
-    }
-
     FLYOUT_OPEN.store(true, Ordering::SeqCst);
     *ACTIVE_TARGET.lock().unwrap_or_else(|e| e.into_inner()) = target.clone();
-    let theme_str = resolve_theme_str(theme_opt.as_deref());
-    spawn_lazy_flyout_and_apply(&app, &target, theme_str, "switch_flyout_target");
+    crate::native_flyout::set_app_handle(&app);
+    let trig_xywh = trigger_rect.map(|t| (t.x, t.y, t.width, t.height));
+    crate::native_flyout::open_native_flyout(
+        &target,
+        trig_xywh,
+        Some(&pos_str),
+        theme_opt.as_deref(),
+    );
 }
 
+#[allow(dead_code)]
 fn clamp_flyout_resize_height(height: f64, default_h: f64) -> f64 {
     if height.is_finite() {
         height.clamp(160.0, 760.0).round()
@@ -1202,50 +616,9 @@ fn clamp_flyout_resize_height(height: f64, default_h: f64) -> f64 {
 }
 
 #[tauri::command]
-pub fn resize_taskbar_flyout(app: AppHandle, height: f64) {
-    if !FLYOUT_OPEN.load(Ordering::SeqCst) {
-        return;
-    }
-    let Some(win) = app.get_webview_window("taskbar_flyout") else {
-        return;
-    };
-    let active_target = ACTIVE_TARGET.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    if active_target.is_empty() {
-        return;
-    }
-
-    let (trigger_rect, pos_str, _) = LAST_OPEN_CONTEXT
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone()
-        .unwrap_or((None, "bottom".to_string(), None));
-
-    let (desired_w, default_h) = get_flyout_dimensions_for_target(&active_target);
-    let desired_h = clamp_flyout_resize_height(height, default_h);
-    let placement =
-        resolve_flyout_placement(&win, &pos_str, desired_w, desired_h, trigger_rect.as_ref());
-
-    let current_h_log = win
-        .inner_size()
-        .map(|s| s.height as f64 / placement.nav_scale)
-        .unwrap_or(placement.logical_h);
-
-    if (current_h_log - placement.logical_h).abs() < 1.5 {
-        return;
-    }
-
-    FLYOUT_OPENED_AT_MS.store(now_epoch_ms(), Ordering::SeqCst);
-    let pos = tauri::PhysicalPosition::new(placement.phys_x, placement.phys_y);
-    let size = tauri::PhysicalSize::new(placement.phys_w, placement.phys_h);
-    // Move first when growing so bottom-anchored flyouts don't momentarily push over the dock
-    if placement.logical_h > current_h_log {
-        let _ = win.set_position(pos);
-        let _ = win.set_size(size);
-        let _ = win.set_position(pos);
-    } else {
-        let _ = win.set_size(size);
-        let _ = win.set_position(pos);
-    }
+pub fn resize_taskbar_flyout(app: AppHandle, _height: f64) {
+    crate::native_flyout::set_app_handle(&app);
+    crate::native_flyout::notify_flyout_state_changed();
 }
 
 #[tauri::command]
@@ -1255,7 +628,7 @@ pub fn close_taskbar_flyout() {
 
 #[tauri::command]
 pub fn is_taskbar_flyout_open() -> bool {
-    FLYOUT_OPEN.load(Ordering::SeqCst)
+    crate::native_flyout::is_native_flyout_open()
 }
 
 #[cfg(test)]

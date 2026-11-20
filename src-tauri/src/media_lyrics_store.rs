@@ -184,13 +184,21 @@ pub fn set_song_offset(app: &AppHandle, artist: &str, title: &str, offset: f64) 
     }
 
     // Update in-memory lyrics state if currently playing this track
+    let mut updated_current = false;
     let lyrics_arc = get_lyrics_store();
-    let mut guard = lyrics_arc.lock().unwrap();
-    if let Some(ref mut cur) = *guard {
-        if normalize_track_key(&cur.artist, &cur.title) == key {
-            cur.offset = offset;
-            let _ = app.emit("lyrics:update", cur.clone());
+    {
+        let mut guard = lyrics_arc.lock().unwrap();
+        if let Some(ref mut cur) = *guard {
+            if normalize_track_key(&cur.artist, &cur.title) == key {
+                cur.offset = offset;
+                updated_current = true;
+                let _ = app.emit("lyrics:update", cur.clone());
+            }
         }
+    }
+    if updated_current {
+        crate::native_notch::notify_media_changed();
+        crate::native_miniplayer::notify_miniplayer_state_changed();
     }
 
     Ok(())
@@ -395,15 +403,20 @@ pub fn on_media_state_changed(
                 offset: 0.0,
             };
             let lyrics_arc = get_lyrics_store();
-            let mut guard = lyrics_arc.lock().unwrap();
-            *guard = Some(empty_payload.clone());
+            {
+                let mut guard = lyrics_arc.lock().unwrap();
+                *guard = Some(empty_payload.clone());
+            }
             let _ = app.emit("lyrics:update", empty_payload);
+            crate::native_services::notify_media_track(artist, title, duration);
         } else {
             // Check disk cache first
             if let Some(cached) = get_disk_cached_lyrics(app, artist, title) {
                 let lyrics_arc = get_lyrics_store();
-                let mut guard = lyrics_arc.lock().unwrap();
-                *guard = Some(cached.clone());
+                {
+                    let mut guard = lyrics_arc.lock().unwrap();
+                    *guard = Some(cached.clone());
+                }
                 let _ = app.emit("lyrics:update", cached);
             } else {
                 // Not in cache, emit loading state so coordinator fetches it
@@ -420,21 +433,31 @@ pub fn on_media_state_changed(
                     offset,
                 };
                 let lyrics_arc = get_lyrics_store();
-                let mut guard = lyrics_arc.lock().unwrap();
-                *guard = Some(loading_payload.clone());
+                {
+                    let mut guard = lyrics_arc.lock().unwrap();
+                    *guard = Some(loading_payload.clone());
+                }
                 let _ = app.emit("lyrics:update", loading_payload);
+                crate::native_services::notify_media_track(artist, title, duration);
             }
         }
     }
+
+    crate::native_notch::notify_media_changed();
+    crate::native_miniplayer::notify_miniplayer_state_changed();
+    crate::native_flyout::notify_flyout_state_changed();
 }
 
 pub fn on_media_progress(app: &AppHandle, position: f64, duration: f64) {
-    {
+    let changed = {
         let media_arc = get_media_store();
         let mut guard = media_arc.lock().unwrap();
+        let diff = (guard.position - position).abs() > f64::EPSILON
+            || (guard.duration - duration).abs() > f64::EPSILON;
         guard.position = position;
         guard.duration = duration;
-    }
+        diff
+    };
 
     #[derive(serde::Serialize, Clone)]
     struct ProgressPayload {
@@ -445,6 +468,11 @@ pub fn on_media_progress(app: &AppHandle, position: f64, duration: f64) {
     let payload = ProgressPayload { position, duration };
     let _ = app.emit("media:progress", payload.clone());
     let _ = app.emit("media-progress", payload);
+
+    if changed {
+        crate::native_notch::notify_media_changed();
+        crate::native_miniplayer::notify_miniplayer_state_changed();
+    }
 }
 
 // --- Tauri Commands ---
@@ -461,6 +489,16 @@ pub fn get_current_lyrics() -> Option<LyricsPayload> {
     let lyrics_arc = get_lyrics_store();
     let guard = lyrics_arc.lock().unwrap();
     guard.clone()
+}
+
+pub fn set_current_lyrics(payload: LyricsPayload) {
+    let lyrics_arc = get_lyrics_store();
+    {
+        let mut guard = lyrics_arc.lock().unwrap_or_else(|e| e.into_inner());
+        *guard = Some(payload);
+    }
+    crate::native_notch::notify_media_changed();
+    crate::native_miniplayer::notify_miniplayer_state_changed();
 }
 
 #[tauri::command]
@@ -515,6 +553,8 @@ pub fn store_lyrics_result(app: AppHandle, mut payload: LyricsPayload) -> Result
 
     // Broadcast lyrics:update to all windows
     let _ = app.emit("lyrics:update", payload);
+    crate::native_notch::notify_media_changed();
+    crate::native_miniplayer::notify_miniplayer_state_changed();
     Ok(())
 }
 
@@ -545,6 +585,8 @@ pub fn broadcast_lyrics_loading(
         *guard = Some(payload.clone());
     }
     let _ = app.emit("lyrics:update", payload);
+    crate::native_notch::notify_media_changed();
+    crate::native_miniplayer::notify_miniplayer_state_changed();
     Ok(())
 }
 

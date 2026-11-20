@@ -1,5 +1,6 @@
 use tauri::Manager;
 
+#[allow(dead_code)]
 pub(crate) const WEBVIEW_BROWSER_ARGS: &str =
     "--autoplay-policy=no-user-gesture-required";
 
@@ -42,6 +43,16 @@ pub mod memory_optimizer;
 pub mod store_license;
 pub mod lyrics_share;
 pub mod display_topology;
+pub mod native_d2d;
+pub mod widget_state;
+pub mod native_ai;
+pub mod native_services;
+pub mod native_notch;
+pub mod native_miniplayer;
+pub mod native_settings;
+pub mod native_navbar;
+pub mod native_flyout;
+pub mod native_lyrics_share;
 mod http_guard;
 mod style_file_dialog;
 
@@ -2122,6 +2133,10 @@ fn sync_all_displays_windows(
 
 fn reconcile_displays_on_change(app: &tauri::AppHandle) {
     let Some(main_win) = app.get_webview_window("main") else {
+        crate::native_notch::on_display_topology_changed();
+        crate::native_navbar::on_display_topology_changed();
+        navbar_window::on_display_topology_changed(app);
+        backdrop_blur::invalidate_all_backdrops();
         return;
     };
     let monitors = match main_win.available_monitors() {
@@ -2180,6 +2195,8 @@ fn reconcile_displays_on_change(app: &tauri::AppHandle) {
     };
     position_notch_window(&main_win, pos, phys_offset, target_mon.as_deref());
     sync_all_displays_windows(app, is_all);
+    crate::native_notch::on_display_topology_changed();
+    crate::native_navbar::on_display_topology_changed();
     navbar_window::on_display_topology_changed(app);
     backdrop_blur::invalidate_all_backdrops();
 
@@ -2193,167 +2210,29 @@ fn sync_all_displays_windows_inner(
     app_handle: &tauri::AppHandle,
     is_all: bool,
 ) {
-        let app_handle = app_handle.clone();
-
-        let state_guard = app_handle.state::<PillSize>();
-        if !is_all {
-            for (label, win) in app_handle.webview_windows() {
-                if label.starts_with("notch_secondary_") {
-                    destroy_secondary_notch_window(&app_handle, &label, &win);
-                }
-            }
-            if let Ok(mut s) = state_guard.0.lock() {
+    let state_guard = app_handle.state::<PillSize>();
+    for (label, win) in app_handle.webview_windows() {
+        if label.starts_with("notch_secondary_") {
+            destroy_secondary_notch_window(app_handle, &label, &win);
+        }
+    }
+    let target_mode = if is_all {
+        Some("all".to_string())
+    } else {
+        state_guard
+            .0
+            .lock()
+            .ok()
+            .and_then(|mut s| {
                 s.secondary_pills.clear();
-            }
-            return;
-        }
-
-        let main_win = match app_handle.get_webview_window("main") {
-            Some(w) => w,
-            None => return,
-        };
-
-        let monitors = match main_win.available_monitors() {
-            Ok(m) => m,
-            Err(_) => return,
-        };
-
-        let primary_mon = main_win.primary_monitor().ok().flatten();
-        let descriptors = display_topology::build_display_descriptors(&monitors, primary_mon.as_ref());
-        let (_, sec_indices) = display_topology::split_primary_and_secondary_indices(&descriptors);
-
-        // If only 1 distinct display or mirror/duplicate mode, destroy every secondary notch
-        if sec_indices.is_empty() {
-            for (label, win) in app_handle.webview_windows() {
-                if label.starts_with("notch_secondary_") {
-                    destroy_secondary_notch_window(&app_handle, &label, &win);
-                }
-            }
-            if let Ok(mut s) = state_guard.0.lock() {
-                s.secondary_pills.clear();
-            }
-            return;
-        }
-
-        let (pos, top_offset, is_island, dpr) = if let Ok(s) = state_guard.0.lock() {
-            (s.pos, s.top_offset, s.is_island, s.dpr)
-        } else {
-            (NotchPos::Top, 0.0, false, 1.0)
-        };
-
-        let sec_count = sec_indices.len();
-
-        for (label, win) in app_handle.webview_windows() {
-            if display_topology::should_destroy_secondary_notch(&label, sec_count, true) {
-                destroy_secondary_notch_window(&app_handle, &label, &win);
-            }
-        }
-
-        for (i, mon_idx) in sec_indices.into_iter().enumerate() {
-            let mon = monitors[mon_idx].clone();
-            let sec_idx = i + 1;
-            let label = format!("notch_secondary_{}", sec_idx);
-            let m_sf = mon.scale_factor();
-            let effective_sf = if dpr > 0.0 { (dpr as f64).max(m_sf) } else { m_sf * get_system_text_scale() };
-            let phys_offset = if is_island { (top_offset as f64 * effective_sf).round() as i32 } else { 0 };
-
-            if let Some(sec_win) = app_handle.get_webview_window(&label) {
-                let _ = sec_win.set_decorations(false);
-                let _ = sec_win.set_shadow(false);
-                position_notch_window_on_monitor(&sec_win, &mon, pos, phys_offset);
-                let _ = sec_win.show();
-                ensure_window_topmost(&sec_win);
-            } else {
-                let (init_x, init_y, _, _) = compute_notch_window_rect(&mon, pos, phys_offset);
-                let init_log_x = (init_x as f64) / m_sf;
-                let init_log_y = (init_y as f64) / m_sf;
-                let sec_url = format!("index.html?window=secondary&monitor={}", sec_idx);
-                let builder = tauri::WebviewWindowBuilder::new(
-                    &app_handle,
-                    &label,
-                    tauri::WebviewUrl::App(sec_url.into()),
-                )
-                .title(format!("Gili Secondary Notch {}", sec_idx))
-                .position(init_log_x, init_log_y)
-                .inner_size(820.0, 460.0)
-                .decorations(false)
-                .transparent(true)
-                .shadow(false)
-                .always_on_top(true)
-                .skip_taskbar(true)
-                .resizable(false)
-                .maximizable(false)
-                .minimizable(false)
-                .visible(true)
-                .focused(false)
-                .initialization_script("window.__IS_SECONDARY_NOTCH_WINDOW__ = true;")
-                .additional_browser_args(WEBVIEW_BROWSER_ARGS);
-
-                match builder.build() {
-                    Ok(sec_win) => {
-                        let _ = sec_win.set_decorations(false);
-                        navbar_window::set_overlay_click_through(&sec_win, true);
-                        let _ = sec_win.set_shadow(false);
-                        position_notch_window_on_monitor(&sec_win, &mon, pos, phys_offset);
-                        ensure_window_topmost(&sec_win);
-
-                        let sec_for_events = sec_win.clone();
-                        let sec_label_for_ev = label.clone();
-                        let app_for_sec = app_handle.clone();
-                        sec_win.on_window_event(move |event| {
-                            match event {
-                                tauri::WindowEvent::CloseRequested { api, .. } => {
-                                    api.prevent_close();
-                                }
-                                tauri::WindowEvent::Destroyed => {
-                                    clear_secondary_notch_tracking(&app_for_sec, &sec_label_for_ev);
-                                }
-                                tauri::WindowEvent::ScaleFactorChanged { .. } | tauri::WindowEvent::Resized(_) => {
-                                    let (p, off, isl, d, target_mon) = app_for_sec
-                                        .state::<PillSize>()
-                                        .0
-                                        .lock()
-                                        .map(|s| (s.pos, s.top_offset, s.is_island, s.dpr, s.target_monitor.clone()))
-                                        .unwrap_or((NotchPos::Top, 0.0, false, 1.0, None));
-                                    let cur_is_all = target_mon
-                                        .as_deref()
-                                        .is_some_and(|t| t.trim().eq_ignore_ascii_case("all"));
-                                    let mons = sec_for_events.available_monitors().unwrap_or_default();
-                                    let prim = sec_for_events.primary_monitor().ok().flatten();
-                                    let descs = display_topology::build_display_descriptors(&mons, prim.as_ref());
-
-                                    let Some(target_idx) = display_topology::resolve_secondary_monitor_index(
-                                        &sec_label_for_ev,
-                                        &descs,
-                                        cur_is_all,
-                                    ) else {
-                                        // Monitor vanished or switched to mirror/single mode: never relocate onto primary
-                                        backdrop_blur::set_window_acrylic_hidden(&sec_label_for_ev, true);
-                                        navbar_window::set_overlay_click_through(&sec_for_events, true);
-                                        let _ = sec_for_events.hide();
-                                        sync_all_displays_windows(&app_for_sec, cur_is_all);
-                                        return;
-                                    };
-
-                                    if sec_for_events.is_minimized().unwrap_or(false) {
-                                        let _ = sec_for_events.unminimize();
-                                    }
-                                    let live_mon = &mons[target_idx];
-                                    let sf = live_mon.scale_factor();
-                                    let eff_sf = if d > 0.0 { (d as f64).max(sf) } else { sf * get_system_text_scale() };
-                                    let p_off = if isl { (off as f64 * eff_sf).round() as i32 } else { 0 };
-                                    position_notch_window_on_monitor(&sec_for_events, live_mon, p, p_off);
-                                }
-                                _ => {}
-                            }
-                        });
-                    }
-                    Err(e) => {
-                        eprintln!("Failed to create secondary notch window {}: {:?}", label, e);
-                    }
-                }
-            }
-        }
+                s.target_monitor
+                    .clone()
+                    .filter(|t| !t.trim().eq_ignore_ascii_case("all"))
+            })
+    };
+    crate::native_notch::set_target_monitor_mode(target_mode);
+    crate::native_notch::on_display_topology_changed();
+    crate::native_navbar::on_display_topology_changed();
 }
 
 #[tauri::command]
@@ -2363,14 +2242,6 @@ fn set_target_monitor(
     window: tauri::WebviewWindow,
     state: tauri::State<'_, PillSize>,
 ) {
-    let main_win = if window.label() == "main" {
-        window
-    } else if let Some(w) = app.get_webview_window("main") {
-        w
-    } else {
-        return;
-    };
-
     let (pos, top_offset, is_island, dpr) = if let Ok(mut size) = state.0.lock() {
         size.target_monitor = target_monitor.clone();
         (size.pos, size.top_offset, size.is_island, size.dpr)
@@ -2378,11 +2249,19 @@ fn set_target_monitor(
         (NotchPos::Top, 0.0, false, 1.0)
     };
 
-    let sf = main_win.scale_factor().unwrap_or(1.0);
-    let effective_sf = if dpr > 0.0 { (dpr as f64).max(sf) } else { sf * get_system_text_scale() };
-    let phys_offset = if is_island { (top_offset as f64 * effective_sf).round() as i32 } else { 0 };
-    position_notch_window(&main_win, pos, phys_offset, target_monitor.as_deref());
+    let main_win = if window.label() == "main" {
+        Some(window)
+    } else {
+        app.get_webview_window("main")
+    };
+    if let Some(main_win) = main_win {
+        let sf = main_win.scale_factor().unwrap_or(1.0);
+        let effective_sf = if dpr > 0.0 { (dpr as f64).max(sf) } else { sf * get_system_text_scale() };
+        let phys_offset = if is_island { (top_offset as f64 * effective_sf).round() as i32 } else { 0 };
+        position_notch_window(&main_win, pos, phys_offset, target_monitor.as_deref());
+    }
 
+    crate::native_notch::set_target_monitor_mode(target_monitor.clone());
     let is_all = target_monitor.as_deref().map(|t| t.trim().eq_ignore_ascii_case("all")).unwrap_or(false);
     sync_all_displays_windows(&app, is_all);
 }
@@ -2398,14 +2277,6 @@ fn set_window_position(
     window: tauri::WebviewWindow,
     state: tauri::State<'_, PillSize>,
 ) {
-    let target_win = if window.label() == "main" {
-        window
-    } else if let Some(w) = app.get_webview_window("main") {
-        w
-    } else {
-        return;
-    };
-
     let pos = NotchPos::from_str_or_bottom(position.as_deref(), is_bottom);
     let top_offset = top_offset.unwrap_or(0.0);
     let is_island = is_island.unwrap_or(false);
@@ -2421,13 +2292,31 @@ fn set_window_position(
     } else {
         (1.0, target_monitor)
     };
-    let sf = target_win.scale_factor().unwrap_or(1.0);
-    let effective_sf = if dpr > 0.0 { (dpr as f64).max(sf) } else { sf * get_system_text_scale() };
-    let phys_offset = if is_island { (top_offset as f64 * effective_sf).round() as i32 } else { 0 };
-    position_notch_window(&target_win, pos, phys_offset, chosen_monitor.as_deref());
+
+    let target_win = if window.label() == "main" {
+        Some(window)
+    } else {
+        app.get_webview_window("main")
+    };
+    if let Some(target_win) = target_win {
+        let sf = target_win.scale_factor().unwrap_or(1.0);
+        let effective_sf = if dpr > 0.0 { (dpr as f64).max(sf) } else { sf * get_system_text_scale() };
+        let phys_offset = if is_island { (top_offset as f64 * effective_sf).round() as i32 } else { 0 };
+        position_notch_window(&target_win, pos, phys_offset, chosen_monitor.as_deref());
+    }
+
+    let mut appearance = crate::widget_state::get_widget_state_snapshot().appearance;
+    if let Some(p) = position {
+        appearance.position = p;
+    }
+    appearance.top_offset = top_offset;
+    appearance.shape = if is_island { "island".to_string() } else { "notch".to_string() };
+    crate::widget_state::service_updates::update_appearance(appearance);
+    crate::native_notch::set_target_monitor_mode(chosen_monitor.clone());
 
     let is_all = chosen_monitor.as_deref().map(|t| t.trim().eq_ignore_ascii_case("all")).unwrap_or(false);
     sync_all_displays_windows(&app, is_all);
+    crate::native_notch::notify_native_notch_state_changed();
 }
 
 #[tauri::command]
@@ -4476,111 +4365,6 @@ fn take_pending_settings_section() -> Option<String> {
     }
 }
 
-fn show_or_create_settings_window(app: &tauri::AppHandle, section: Option<String>) {
-    if let Ok(mut guard) = PENDING_SETTINGS_SECTION.lock() {
-        *guard = section.clone();
-    }
-    let app_handle = app.clone();
-    // Must spawn on a background thread on Windows to avoid WebView2 CreateCoreWebView2Controller UI-thread deadlock
-    std::thread::spawn(move || {
-        use tauri::Emitter;
-        if let Some(w) = app_handle.get_webview_window("settings") {
-            let _ = w.set_min_size(Some(tauri::LogicalSize::new(680.0, 480.0)));
-            let was_minimized = w.is_minimized().unwrap_or(false);
-            if was_minimized {
-                #[cfg(windows)]
-                if let Ok(hwnd) = w.hwnd() {
-                    navbar_window::restore_hwnd_with_dock_anchor(&app_handle, hwnd.0 as isize, None);
-                } else {
-                    let _ = w.unminimize();
-                }
-            } else {
-                let _ = w.unminimize();
-                let _ = w.show();
-                let _ = w.set_focus();
-                #[cfg(windows)]
-                if let Ok(hwnd) = w.hwnd() {
-                    use windows::Win32::Foundation::HWND;
-                    use windows::Win32::UI::WindowsAndMessaging::{SetForegroundWindow, ShowWindow, SW_RESTORE};
-                    unsafe {
-                        let h = HWND(hwnd.0);
-                        let _ = ShowWindow(h, SW_RESTORE);
-                        let _ = SetForegroundWindow(h);
-                    }
-                }
-            }
-            if let Some(sec) = section {
-                let _ = w.emit("settings-navigate", sec);
-            }
-            return;
-        }
-
-        match tauri::WebviewWindowBuilder::new(
-            &app_handle,
-            "settings",
-            tauri::WebviewUrl::App("index.html".into()),
-        )
-        .title("Gili Settings")
-        .inner_size(860.0, 600.0)
-        .min_inner_size(680.0, 480.0)
-        .maximizable(true)
-        .resizable(true)
-        .decorations(false)
-        .transparent(false)
-        .shadow(true)
-        .center()
-        .visible(true)
-        .focused(true)
-        .skip_taskbar(false)
-        .initialization_script("window.__IS_SETTINGS_WINDOW__ = true;")
-        .additional_browser_args(WEBVIEW_BROWSER_ARGS)
-        .build()
-        {
-            Ok(win) => {
-                if let Some(icon) = app_handle.default_window_icon() {
-                    let _ = win.set_icon(icon.clone());
-                }
-                win.on_window_event(|event| {
-                    if matches!(event, tauri::WindowEvent::Destroyed) {
-                        crate::memory_optimizer::schedule_working_set_trim(900);
-                    }
-                });
-
-                #[cfg(windows)]
-                {
-                    use windows::Win32::UI::WindowsAndMessaging::{
-                        GetWindowLongW, SetWindowLongW, GWL_EXSTYLE, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
-                        SetWindowPos, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_FRAMECHANGED,
-                    };
-                    use windows::Win32::Foundation::HWND;
-
-                    if let Ok(hwnd_val) = win.hwnd() {
-                        let hwnd = HWND(hwnd_val.0);
-                        unsafe {
-                            let mut ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
-                            ex_style &= !WS_EX_TOOLWINDOW.0;
-                            ex_style |= WS_EX_APPWINDOW.0;
-                            SetWindowLongW(hwnd, GWL_EXSTYLE, ex_style as i32);
-                            let _ = SetWindowPos(
-                                hwnd,
-                                None,
-                                0,
-                                0,
-                                0,
-                                0,
-                                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED,
-                            );
-                        }
-                    }
-                }
-            }
-            Err(e) => {
-                eprintln!("Failed to create settings window: {:?}", e);
-            }
-        }
-    });
-}
-
 #[tauri::command]
 async fn open_settings_window(
     app: tauri::AppHandle,
@@ -4590,7 +4374,8 @@ async fn open_settings_window(
     if let Some(anchor) = anchor_rect {
         window_dock_anim::record_last_dock_anchor(anchor);
     }
-    show_or_create_settings_window(&app, section);
+    crate::native_settings::set_app_handle(&app);
+    crate::native_settings::open_native_settings(section.as_deref());
 }
 
 #[tauri::command]
@@ -4599,12 +4384,54 @@ fn broadcast_settings_sync(app: tauri::AppHandle, payload: serde_json::Value) {
     let _ = app.emit("gili-settings-sync", payload);
 }
 
-#[tauri::command]
-fn trigger_notch_action(app: tauri::AppHandle, action: String) {
+fn handle_shortcut_action(app: &tauri::AppHandle, action: &str) {
+    match action {
+        "toggle_notch" => crate::native_notch::toggle_native_notch_expanded(),
+        "open_control_center" => crate::native_notch::expand_native_notch(Some("quick_control")),
+        "open_ai_chat" => crate::native_notch::expand_native_notch(Some("ai_chat")),
+        "quick_note" => crate::native_notch::expand_native_notch(Some("mini_note")),
+        "quick_task" => crate::native_notch::expand_native_notch(Some("todo")),
+        "toggle_miniplayer" => {
+            let _ = crate::native_miniplayer::toggle_native_miniplayer();
+        }
+        "close_preview_tab" => crate::native_notch::collapse_native_notch(),
+        "test_notification" => {
+            crate::native_notch::push_native_notch_notification(
+                "Gili Notification".to_string(),
+                "Test notification from Gili".to_string(),
+                Some("system".to_string()),
+                None,
+            );
+        }
+        other if other.starts_with("open_tab:") || other.starts_with("preview_tab:") => {
+            let raw_tab = other.split_once(':').map(|(_, t)| t).unwrap_or("");
+            let mapped = match raw_tab {
+                "preferred" | "" => None,
+                "shelf" => Some("drop_shelf"),
+                t => Some(t),
+            };
+            crate::native_notch::expand_native_notch(mapped);
+        }
+        _ => {}
+    }
     use tauri::Emitter;
     if let Some(w) = app.get_webview_window("main") {
-        let _ = w.emit_to("main", "settings-trigger-action", action);
+        let _ = w.emit_to("main", "settings-trigger-action", action.to_string());
     }
+}
+
+#[tauri::command]
+fn trigger_notch_action(app: tauri::AppHandle, action: String) {
+    handle_shortcut_action(&app, &action);
+}
+
+fn shutdown_native_surfaces() {
+    crate::native_notch::shutdown_native_notch();
+    crate::native_miniplayer::shutdown_native_miniplayer();
+    crate::native_settings::shutdown_native_settings();
+    crate::native_navbar::shutdown_native_navbar();
+    crate::native_flyout::shutdown_native_flyout();
+    crate::native_lyrics_share::shutdown_native_lyrics_share();
 }
 
 fn cleanup_shell_state_on_exit() {
@@ -4630,6 +4457,7 @@ unsafe extern "system" fn console_ctrl_exit_handler(ctrl_type: u32) -> windows::
 
 #[tauri::command]
 fn restart_app(app: tauri::AppHandle) {
+    shutdown_native_surfaces();
     cleanup_shell_state_on_exit();
     app.restart();
 }
@@ -4928,7 +4756,9 @@ pub fn run() {
             store_license::refresh_taskbar_pro_license,
             store_license::purchase_taskbar_pro,
             install_repair::get_autostart_state,
-            install_repair::sync_autostart_state
+            install_repair::sync_autostart_state,
+            widget_state::get_native_widget_state,
+            widget_state::sync_native_widget_state
         ])
         .setup(|app| {
             shared_sampler::SharedSampler::global().start_worker(app.handle().clone());
@@ -4963,6 +4793,7 @@ pub fn run() {
                                     let _ = w.emit_to(&label, "tray-toggle-visibility", serde_json::json!({ "target": label }));
                                 }
                             }
+                            crate::native_notch::toggle_native_notch_expanded();
                         }
                         "open_control_center" => {
                             if let Some(w) = app.get_webview_window("main") {
@@ -4970,14 +4801,17 @@ pub fn run() {
                                 let _ = w.show();
                                 let _ = w.emit_to("main", "tray-open-control-center", serde_json::json!({ "target": "main" }));
                             }
+                            crate::native_notch::expand_native_notch(Some("quick_control"));
                         }
                         "open_settings" => {
-                            show_or_create_settings_window(app, None);
+                            crate::native_settings::set_app_handle(app);
+                            crate::native_settings::open_native_settings(None);
                         }
                         "restore_taskbar" => {
                             taskbar_manager::set_taskbar_visible(true);
                         }
                         "quit" => {
+                            shutdown_native_surfaces();
                             cleanup_shell_state_on_exit();
                             app.exit(0);
                         }
@@ -5001,11 +4835,12 @@ pub fn run() {
                 let _ = compute_windows_screen_time();
             });
 
-            let window = match app.get_webview_window("main") {
-                Some(w) => w,
-                None => return Ok(()),
-            };
-            
+            let app_for_display = app.handle().clone();
+            display_topology::start_display_change_watcher(move || {
+                reconcile_displays_on_change(&app_for_display);
+            });
+
+            if let Some(window) = app.get_webview_window("main") {
             // 1. Awalnya buat window tembus klik & paksa matikan DWM shadow bawaan Windows
             navbar_window::set_overlay_click_through(&window, true);
             let _ = window.set_shadow(false);
@@ -5013,10 +4848,6 @@ pub fn run() {
 
             // 2. Posisikan di tengah atas layar & re-center otomatis saat resolusi / DPI / display berubah
             position_notch_window(&window, NotchPos::Top, 0, None);
-            let app_for_display = app.handle().clone();
-            display_topology::start_display_change_watcher(move || {
-                reconcile_displays_on_change(&app_for_display);
-            });
 
             let win_close = window.clone();
             let win_for_events = window.clone();
@@ -5454,6 +5285,21 @@ pub fn run() {
                     }
                 }
             });
+            } else {
+                let app_handle_poll = app.handle().clone();
+                std::thread::spawn(move || {
+                    let mut last_desktop_geom_sig = display_topology::quick_desktop_geometry_signature();
+                    loop {
+                        std::thread::sleep(std::time::Duration::from_millis(500));
+                        let cur_geom_sig = display_topology::quick_desktop_geometry_signature();
+                        if cur_geom_sig != last_desktop_geom_sig {
+                            last_desktop_geom_sig = cur_geom_sig;
+                            reconcile_displays_on_change(&app_handle_poll);
+                        }
+                        miniplayer_window::check_fullscreen_and_autohide(&app_handle_poll);
+                    }
+                });
+            }
 
             let app_handle_ping = app.handle().clone();
             std::thread::spawn(move || {
@@ -5694,6 +5540,15 @@ pub fn run() {
                                                         }
                                                     }
                                                     
+                                                    crate::widget_state::os_ingest::ingest_os_notification(
+                                                        &title,
+                                                        &body,
+                                                        "system",
+                                                        &app_name,
+                                                    );
+                                                    crate::native_notch::notify_native_notch_state_changed();
+                                                    crate::native_navbar::notify_navbar_state_changed();
+
                                                     #[derive(serde::Serialize, Clone)]
                                                     struct RealNotifPayload {
                                                         app_name: String,
@@ -5725,6 +5580,11 @@ pub fn run() {
                                 if is_charging != last_is_charging || percent != last_battery_percent {
                                     last_is_charging = is_charging;
                                     last_battery_percent = percent;
+
+                                    crate::native_notch::update_cached_battery(Some((is_charging, percent)));
+                                    crate::native_navbar::update_cached_battery(Some((is_charging, percent)));
+                                    crate::native_notch::notify_native_notch_state_changed();
+                                    crate::native_navbar::notify_navbar_state_changed();
                                     
                                     #[derive(serde::Serialize, Clone)]
                                     struct BatteryPayload {
@@ -6424,6 +6284,16 @@ pub fn run() {
 
             store_license::init_cached_license_from_disk();
             taskbar_flyout::init_flyout_manager(app.handle());
+            widget_state::init_widget_state();
+            native_settings::set_app_handle(app.handle());
+            native_flyout::set_app_handle(app.handle());
+            native_lyrics_share::set_app_handle(app.handle());
+            native_notch::init_native_notch(Some(app.handle()));
+            native_miniplayer::init_native_miniplayer(Some(app.handle()));
+            native_navbar::init_native_navbar(app.handle());
+            native_services::start_native_services(|| {
+                crate::native_notch::notify_native_notch_state_changed();
+            });
             taskbar_safety::init_taskbar_switches_from_disk();
             taskbar_hotkey::init_taskbar_hotkey_layer(app.handle().clone());
             taskbar_safety::ensure_taskbar_watchdog_spawned();
@@ -6853,9 +6723,16 @@ mod hit_test {
     fn test_webview_browser_args_matches_tauri_conf() {
         let conf: serde_json::Value =
             serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
-        let conf_args = conf["app"]["windows"][0]["additionalBrowserArgs"]
-            .as_str()
-            .expect("main window must specify additionalBrowserArgs");
-        assert_eq!(conf_args, WEBVIEW_BROWSER_ARGS);
+        let windows = conf["app"]["windows"]
+            .as_array()
+            .expect("app.windows must be an array");
+        if windows.is_empty() {
+            assert!(!WEBVIEW_BROWSER_ARGS.is_empty());
+        } else {
+            let conf_args = windows[0]["additionalBrowserArgs"]
+                .as_str()
+                .expect("main window must specify additionalBrowserArgs");
+            assert_eq!(conf_args, WEBVIEW_BROWSER_ARGS);
+        }
     }
 }

@@ -1,49 +1,45 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
-use std::sync::{Mutex, Once, OnceLock};
+use std::sync::{Mutex, OnceLock};
 use tauri::{Emitter, Manager};
 use windows::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, IntersectRect, MonitorFromPoint, MonitorFromWindow, HMONITOR, MONITORINFO,
-    MONITOR_DEFAULTTONEAREST,
+    IntersectRect, MonitorFromPoint, MonitorFromWindow, HMONITOR, MONITOR_DEFAULTTONEAREST,
 };
 use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     keybd_event, GetAsyncKeyState, KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP,
-    VK_CONTROL, VK_ESCAPE, VK_LBUTTON, VK_LWIN, VK_RBUTTON, VK_RWIN, VK_SHIFT,
-    VK_SNAPSHOT,
+    VK_CONTROL, VK_ESCAPE, VK_LWIN, VK_RWIN, VK_SHIFT, VK_SNAPSHOT,
 };
 use windows::Win32::UI::Shell::{SHAppBarMessage, ABM_REMOVE, APPBARDATA};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetClassNameW, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo,
-    GetLayeredWindowAttributes, GetTopWindow, GetWindow, GetWindowLongW, GetWindowPlacement,
-    GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible,
-    SetForegroundWindow, SetWindowLongW, SetWindowPos, ShowWindow, ShowWindowAsync, GUITHREADINFO,
-    GUI_INMENUMODE, GWL_EXSTYLE, GWL_STYLE, GW_HWNDNEXT, GW_HWNDPREV, GW_OWNER, HWND_TOPMOST,
-    LWA_ALPHA, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-    SWP_SHOWWINDOW, SW_MINIMIZE, SW_RESTORE, SW_SHOWNOACTIVATE, WINDOWPLACEMENT, WS_CAPTION,
-    WS_DISABLED, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_MAXIMIZE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
+    EnumWindows, GetClassNameW, GetCursorPos, GetForegroundWindow, GetLayeredWindowAttributes,
+    GetTopWindow, GetWindow, GetWindowLongW, GetWindowPlacement, GetWindowRect, GetWindowTextW,
+    GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, SetForegroundWindow,
+    SetWindowLongW, SetWindowPos, ShowWindowAsync, GWL_EXSTYLE, GWL_STYLE, GW_HWNDNEXT,
+    GW_HWNDPREV, GW_OWNER, HWND_TOPMOST, LWA_ALPHA, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_MINIMIZE, SW_RESTORE, SW_SHOWNOACTIVATE,
+    WINDOWPLACEMENT, WS_DISABLED, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
 };
 
 static NAVBAR_ENABLED: AtomicBool = AtomicBool::new(false);
 static NAVBAR_WINDOW_READY: AtomicBool = AtomicBool::new(false);
 static NAVBAR_LIFECYCLE_GEN: AtomicU64 = AtomicU64::new(0);
 static APPBAR_REGISTERED: AtomicBool = AtomicBool::new(false);
-static NAVBAR_WATCHER_STARTED: Once = Once::new();
-static NAVBAR_CREATING: AtomicBool = AtomicBool::new(false);
 static LAST_EXTERNAL_FG_HWND: AtomicIsize = AtomicIsize::new(0);
 static OVERLAP_RECHECK_NEEDED: AtomicBool = AtomicBool::new(false);
 static DESKTOP_ZORDER_CHECK_NEEDED: AtomicBool = AtomicBool::new(false);
 
 pub fn is_navbar_enabled() -> bool {
-    NAVBAR_ENABLED.load(Ordering::Relaxed)
+    NAVBAR_ENABLED.load(Ordering::Relaxed) || crate::native_navbar::is_native_navbar_enabled()
 }
 
 pub fn is_navbar_window_ready() -> bool {
-    NAVBAR_ENABLED.load(Ordering::SeqCst) && NAVBAR_WINDOW_READY.load(Ordering::SeqCst)
+    (NAVBAR_ENABLED.load(Ordering::SeqCst) || crate::native_navbar::is_native_navbar_enabled())
+        && NAVBAR_WINDOW_READY.load(Ordering::SeqCst)
 }
 
 pub fn request_overlap_recheck() {
@@ -128,7 +124,6 @@ static POPUP_REGIONS_BY_WIN: OnceLock<Mutex<HashMap<String, HashMap<String, Opti
 static LAST_SYNCED_NAV_RECTS: OnceLock<Mutex<HashMap<String, (i32, i32, i32, i32)>>> =
     OnceLock::new();
 static NAVBAR_MONITOR_MODE: OnceLock<Mutex<String>> = OnceLock::new();
-static SYNC_SEC_NAVBAR_QUEUE: Mutex<(bool, Option<bool>)> = Mutex::new((false, None));
 
 fn hit_geoms() -> &'static Mutex<HashMap<String, NavbarHitGeometry>> {
     NAVBAR_HIT_GEOMS.get_or_init(|| Mutex::new(HashMap::new()))
@@ -173,28 +168,6 @@ fn get_window_last_rect(label: &str) -> (i32, i32, i32, i32) {
         .get(label)
         .copied()
         .unwrap_or((0, 0, 0, 0))
-}
-
-fn set_window_last_rect(label: &str, rect: (i32, i32, i32, i32)) {
-    last_nav_rects()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(label.to_string(), rect);
-}
-
-fn clear_window_nav_state(label: &str) {
-    hit_geoms()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .remove(label);
-    popup_regions_map()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .remove(label);
-    last_nav_rects()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .remove(label);
 }
 
 pub fn get_primary_navbar_mon_rect() -> Option<(i32, i32, i32, i32)> {
@@ -637,93 +610,6 @@ pub(crate) fn is_topmost_visible_trackable_window(target: HWND) -> bool {
     false
 }
 
-fn is_popup_menu_active() -> bool {
-    unsafe {
-        let mut gui = GUITHREADINFO {
-            cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
-            ..Default::default()
-        };
-        if GetGUIThreadInfo(0, &mut gui).is_ok() && (gui.flags & GUI_INMENUMODE).0 != 0 {
-            return true;
-        }
-        if let Ok(menu_hwnd) = windows::Win32::UI::WindowsAndMessaging::FindWindowW(
-            windows::core::w!("#32768"),
-            None,
-        ) {
-            if !menu_hwnd.0.is_null() && IsWindowVisible(menu_hwnd).as_bool() {
-                return true;
-            }
-        }
-    }
-    false
-}
-
-/// Checks if the current foreground window is a true fullscreen application (game, video player, F11 browser)
-/// on the same monitor as the navbar window.
-fn is_fullscreen_app_covering_navbar(navbar_win: &tauri::WebviewWindow) -> bool {
-    let nav_hwnd = match navbar_win.hwnd() {
-        Ok(h) => HWND(h.0),
-        Err(_) => return false,
-    };
-
-    unsafe {
-        let mut fg = GetForegroundWindow();
-        if fg.0.is_null() || fg == nav_hwnd {
-            return false;
-        }
-        if !is_external_user_window(fg) {
-            // Preserve fullscreen state when Gili's own flyout opens over a fullscreen app.
-            if crate::taskbar_flyout::is_taskbar_flyout_open() {
-                let prev = LAST_EXTERNAL_FG_HWND.load(Ordering::Relaxed);
-                if prev != 0 {
-                    let prev_hwnd = HWND(prev as *mut _);
-                    if IsWindow(prev_hwnd).as_bool() && is_external_user_window(prev_hwnd) {
-                        fg = prev_hwnd;
-                    } else {
-                        return false;
-                    }
-                } else {
-                    return false;
-                }
-            } else {
-                return false;
-            }
-        }
-
-        let nav_mon = MonitorFromWindow(nav_hwnd, MONITOR_DEFAULTTONEAREST);
-        let fg_mon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
-        if nav_mon != fg_mon {
-            return false;
-        }
-
-        let mut win_rect = RECT::default();
-        if GetWindowRect(fg, &mut win_rect).is_err() {
-            return false;
-        }
-
-        let mut mon_info = MONITORINFO {
-            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
-        if !GetMonitorInfoW(fg_mon, &mut mon_info).as_bool() {
-            return false;
-        }
-
-        let mon = mon_info.rcMonitor;
-        let style = GetWindowLongW(fg, GWL_STYLE) as u32;
-        let has_caption = (style & WS_CAPTION.0) == WS_CAPTION.0;
-        let is_maximized = (style & WS_MAXIMIZE.0) != 0;
-        let is_fullscreen_style = !has_caption || !is_maximized;
-
-        let covers_full_monitor = win_rect.left <= mon.left + 2
-            && win_rect.top <= mon.top + 2
-            && win_rect.right >= mon.right - 2
-            && win_rect.bottom >= mon.bottom - 2;
-
-        covers_full_monitor && is_fullscreen_style
-    }
-}
-
 fn compute_dock_visual_phys_rect(
     win_left: i32,
     win_top: i32,
@@ -949,6 +835,7 @@ fn is_any_window_covering_dock_for_geom(
     ctx.is_covered
 }
 
+#[allow(dead_code)]
 fn is_dock_reveal_edge_hit(
     pt: POINT,
     win_pos: tauri::PhysicalPosition<i32>,
@@ -1002,6 +889,7 @@ fn is_dock_reveal_edge_hit(
     }
 }
 
+#[allow(dead_code)]
 fn calculate_navbar_hit(
     pt: POINT,
     win_pos: tauri::PhysicalPosition<i32>,
@@ -1073,32 +961,6 @@ fn calculate_navbar_hit(
                 } else {
                     pad
                 })
-}
-
-fn is_cursor_near_navbar_edge(pt: POINT, sf: f64, geom: &NavbarHitGeometry) -> bool {
-    let (mon_l, mon_t, mon_r, mon_b) = geom.mon_rect;
-    if mon_r <= mon_l || mon_b <= mon_t {
-        return true;
-    }
-    let margin = (48.0 * sf).round().max(32.0) as i32;
-    match geom.position.as_str() {
-        "top" => pt.x >= mon_l && pt.x <= mon_r && pt.y >= mon_t && pt.y <= mon_t + margin,
-        "left" => pt.y >= mon_t && pt.y <= mon_b && pt.x >= mon_l && pt.x <= mon_l + margin,
-        "right" => pt.y >= mon_t && pt.y <= mon_b && pt.x >= mon_r - margin && pt.x <= mon_r,
-        _ => pt.x >= mon_l && pt.x <= mon_r && pt.y >= mon_b - margin && pt.y <= mon_b,
-    }
-}
-
-#[derive(Default)]
-struct NavWinWatchState {
-    was_in_dock: bool,
-    was_fullscreen: bool,
-    was_window_covered: bool,
-    was_auto_hide_enabled: bool,
-    was_mouse_down: bool,
-    last_fs_fg_hwnd: isize,
-    last_overlap_fg_hwnd: isize,
-    desktop_reassert_ticks: u8,
 }
 
 pub(crate) fn is_desktop_shell_class(hwnd: HWND) -> bool {
@@ -1220,510 +1082,12 @@ pub(crate) fn reassert_overlay_above_desktop(
     (false, false)
 }
 
-fn start_navbar_cursor_watcher(app: tauri::AppHandle) {
-    crate::shell_surface_toggle::ensure_watcher();
-    NAVBAR_WATCHER_STARTED.call_once(|| {
-        std::thread::spawn(move || {
-            let mut watch_states: HashMap<String, NavWinWatchState> = HashMap::new();
-            let mut tick: u32 = 0;
-            let mut last_polled_fg_hwnd: isize = 0;
-
-            loop {
-                if !NAVBAR_ENABLED.load(Ordering::Relaxed) {
-                    last_polled_fg_hwnd = 0;
-                    watch_states.clear();
-                    std::thread::sleep(std::time::Duration::from_millis(250));
-                    continue;
-                }
-
-                let nav_windows: Vec<(String, tauri::WebviewWindow)> = app
-                    .webview_windows()
-                    .into_iter()
-                    .filter(|(label, _)| is_navbar_window_label(label))
-                    .collect();
-
-                if nav_windows.is_empty() {
-                    last_polled_fg_hwnd = 0;
-                    watch_states.clear();
-                    std::thread::sleep(std::time::Duration::from_millis(250));
-                    continue;
-                }
-
-                watch_states.retain(|label, _| {
-                    nav_windows.iter().any(|(wlabel, _)| wlabel == label)
-                });
-
-                std::thread::sleep(std::time::Duration::from_millis(25));
-                tick = tick.wrapping_add(1);
-
-                // Track the last active foreground window only when GetForegroundWindow() HWND changes.
-                let fg = unsafe { GetForegroundWindow() };
-                let fg_raw = fg.0 as isize;
-                let fg_changed = fg_raw != last_polled_fg_hwnd;
-                if fg_changed {
-                    last_polled_fg_hwnd = fg_raw;
-                    static LAST_PREVIEW_FG_HWND: std::sync::atomic::AtomicIsize =
-                        std::sync::atomic::AtomicIsize::new(0);
-                    let trackable = is_trackable_fg_window(fg);
-                    let fg_val = if trackable { fg_raw } else { 0 };
-                    if LAST_PREVIEW_FG_HWND.swap(fg_val, Ordering::Relaxed) != fg_val {
-                        crate::window_preview::on_foreground_window_observed(fg_val);
-                        request_overlap_recheck();
-                    }
-                    if trackable {
-                        LAST_EXTERNAL_FG_HWND.store(fg_val, Ordering::Relaxed);
-                    }
-                    crate::backdrop_blur::invalidate_all_backdrops();
-                }
-
-                let mut pt = POINT { x: 0, y: 0 };
-                if unsafe { GetCursorPos(&mut pt) }.is_err() {
-                    continue;
-                }
-
-                let overlap_recheck_due = OVERLAP_RECHECK_NEEDED.swap(false, Ordering::AcqRel);
-                let desktop_zcheck_due = DESKTOP_ZORDER_CHECK_NEEDED.swap(false, Ordering::AcqRel);
-                let fg_is_desktop = is_desktop_shell_class(fg);
-                let popup_menu_open = is_popup_menu_active();
-                let fg_switched_to_desktop =
-                    fg_is_desktop && !popup_menu_open && (fg_changed || desktop_zcheck_due);
-                let snipping_active = is_snipping_shortcut_or_overlay_active();
-
-                for (label, win) in nav_windows {
-                    if !win.is_visible().unwrap_or(false) {
-                        continue;
-                    }
-
-                    let state = watch_states.entry(label.clone()).or_default();
-                    if popup_menu_open {
-                        state.desktop_reassert_ticks = 0;
-                    } else if fg_switched_to_desktop {
-                        state.desktop_reassert_ticks = 16;
-                    }
-
-                    let near_edge = state.was_in_dock
-                        || !popup_regions_map()
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .get(&label)
-                            .is_none_or(|m| m.is_empty())
-                        || is_cursor_near_navbar_edge(pt, win.scale_factor().unwrap_or(1.0), &get_window_hit_geom(&label));
-
-                    let fs_due = fg_raw != state.last_fs_fg_hwnd
-                        || desktop_zcheck_due
-                        || overlap_recheck_due
-                        || (near_edge && tick.is_multiple_of(8))
-                        || tick.is_multiple_of(20);
-                    if fs_due {
-                        state.last_fs_fg_hwnd = fg_raw;
-                        let is_fs = is_fullscreen_app_covering_navbar(&win);
-                        if is_fs != state.was_fullscreen {
-                            state.was_fullscreen = is_fs;
-                            let _ = app.emit_to(&label, "navbar-fullscreen-state", is_fs);
-                            crate::backdrop_blur::set_window_acrylic_hidden(&label, is_fs);
-                            if !is_fs {
-                                if !popup_menu_open {
-                                    state.desktop_reassert_ticks = state.desktop_reassert_ticks.max(10);
-                                }
-                                crate::backdrop_blur::invalidate_all_backdrops();
-                                request_overlap_recheck();
-                            }
-                            if is_fs {
-                                set_overlay_click_through(&win, true);
-                                state.was_in_dock = false;
-                                continue;
-                            }
-                        }
-                    }
-
-                    if state.was_fullscreen {
-                        continue;
-                    }
-
-                    let mut burst_hit = false;
-                    if state.desktop_reassert_ticks > 0 {
-                        state.desktop_reassert_ticks -= 1;
-                        burst_hit = matches!(state.desktop_reassert_ticks, 15 | 10 | 5 | 0);
-                    }
-                    if !popup_menu_open
-                        && (fg_changed || desktop_zcheck_due || burst_hit || tick.is_multiple_of(4))
-                    {
-                        let force_burst = burst_hit && fg_is_desktop;
-                        let (was_iconic, _reasserted) =
-                            reassert_overlay_above_desktop(&win, Some(&label), force_burst);
-                        if was_iconic {
-                            let _ = app.emit_to(&label, "navbar-request-sync-bounds", ());
-                        }
-                    }
-
-                    let (Ok(win_pos), Ok(win_size), Ok(sf)) =
-                        (win.outer_position(), win.outer_size(), win.scale_factor())
-                    else {
-                        continue;
-                    };
-
-                    let geom = get_window_hit_geom(&label);
-                    let active_popups: Vec<Option<PopupHitRect>> = popup_regions_map()
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .get(&label)
-                        .map(|m| m.values().cloned().collect())
-                        .unwrap_or_default();
-
-                    if !geom.auto_hide_enabled {
-                        if state.was_auto_hide_enabled || state.was_window_covered {
-                            state.was_auto_hide_enabled = false;
-                            state.was_window_covered = false;
-                            let _ = app.emit_to(&label, "navbar-window-overlap-state", false);
-                        }
-                    } else {
-                        let just_enabled = !state.was_auto_hide_enabled;
-                        state.was_auto_hide_enabled = true;
-                        let overlap_fg_changed = fg_raw != state.last_overlap_fg_hwnd;
-                        let force_overlap =
-                            just_enabled || overlap_fg_changed || overlap_recheck_due;
-                        if force_overlap
-                            || (near_edge && tick.is_multiple_of(12))
-                            || tick.is_multiple_of(40)
-                        {
-                            state.last_overlap_fg_hwnd = fg_raw;
-                            #[cfg(windows)]
-                            if let Ok(raw_hwnd) = win.hwnd() {
-                                let nav_hwnd = HWND(raw_hwnd.0);
-                                let nav_mon =
-                                    unsafe { MonitorFromWindow(nav_hwnd, MONITOR_DEFAULTTONEAREST) };
-                                let is_covered =
-                                    is_any_window_covering_dock_for_geom(nav_hwnd, nav_mon, &geom);
-                                if is_covered != state.was_window_covered || just_enabled {
-                                    state.was_window_covered = is_covered;
-                                    let _ = app.emit_to(
-                                        &label,
-                                        "navbar-window-overlap-state",
-                                        is_covered,
-                                    );
-                                    crate::backdrop_blur::invalidate_all_backdrops();
-                                }
-                            }
-                        }
-                    }
-
-                    let in_dock = if snipping_active {
-                        false
-                    } else {
-                        calculate_navbar_hit(pt, win_pos, win_size, sf, &geom, &active_popups)
-                    };
-
-                    if !active_popups.is_empty() && !snipping_active {
-                        let mouse_down = unsafe {
-                            (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0
-                                || (GetAsyncKeyState(VK_RBUTTON.0 as i32) as u16 & 0x8000) != 0
-                        };
-                        let mouse_just_pressed = mouse_down && !state.was_mouse_down;
-                        state.was_mouse_down = mouse_down;
-                        if !in_dock && mouse_just_pressed {
-                            let _ = app.emit_to(&label, "navbar-dismiss-popovers", ());
-                        }
-                    } else {
-                        state.was_mouse_down = false;
-                    }
-
-                    if in_dock != state.was_in_dock {
-                        state.was_in_dock = in_dock;
-                        set_overlay_click_through(&win, !in_dock);
-                        let _ = app.emit_to(&label, "navbar-cursor-hit", in_dock);
-                    } else {
-                        sync_overlay_click_through(&win, !in_dock);
-                    }
-                }
-            }
-        });
-    });
+pub fn sync_secondary_navbar_windows(_app: &tauri::AppHandle, _is_all: bool) {
+    crate::native_navbar::notify_navbar_state_changed();
 }
 
-fn split_primary_and_secondary_monitors(
-    ref_win: &tauri::WebviewWindow,
-) -> (Option<tauri::Monitor>, Vec<tauri::Monitor>) {
-    let monitors = ref_win.available_monitors().unwrap_or_default();
-    let primary = ref_win
-        .primary_monitor()
-        .ok()
-        .flatten()
-        .or_else(|| {
-            monitors
-                .iter()
-                .find(|m| m.position().x == 0 && m.position().y == 0)
-                .cloned()
-        })
-        .or_else(|| monitors.first().cloned());
-
-    let secondary = monitors
-        .into_iter()
-        .filter(|m| {
-            if let Some(ref p) = primary {
-                if m.position() == p.position() && m.size() == p.size() {
-                    return false;
-                }
-                if let (Some(m_name), Some(p_name)) = (m.name(), p.name()) {
-                    if m_name == p_name {
-                        return false;
-                    }
-                }
-            }
-            true
-        })
-        .collect();
-
-    (primary, secondary)
-}
-
-fn build_navbar_webview_window(
-    app: &tauri::AppHandle,
-    label: &str,
-    url: &str,
-    title: &str,
-    init_script: &str,
-) -> Result<tauri::WebviewWindow, tauri::Error> {
-    let win = tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::App(url.into()))
-        .title(title)
-        .inner_size(1440.0, 260.0)
-        .position(-10000.0, -10000.0)
-        .decorations(false)
-        .transparent(true)
-        .shadow(false)
-        .always_on_top(true)
-        .skip_taskbar(true)
-        .resizable(false)
-        .minimizable(false)
-        .maximizable(false)
-        .focused(false)
-        .visible(false)
-        .initialization_script(init_script)
-        .additional_browser_args(crate::WEBVIEW_BROWSER_ARGS)
-        .build()?;
-
-    if !NAVBAR_ENABLED.load(Ordering::SeqCst) {
-        let _ = win.destroy();
-        return Err(tauri::Error::WindowNotFound);
-    }
-    if label == "navbar" && resolve_target_monitor_for_window(&win, None).is_none() {
-        let _ = win.destroy();
-        return Err(tauri::Error::WindowNotFound);
-    }
-    let _ = win.set_focusable(false);
-    set_overlay_click_through(&win, true);
-    #[cfg(windows)]
-    let raw_hwnd_key: isize = win.hwnd().map(|h| h.0 as isize).unwrap_or(0);
-    #[cfg(not(windows))]
-    let raw_hwnd_key: isize = 0;
-    #[cfg(windows)]
-    if let Ok(raw_hwnd) = win.hwnd() {
-        let hwnd = HWND(raw_hwnd.0);
-        remove_appbar_if_registered(hwnd);
-        apply_navbar_exstyle(hwnd, false);
-    }
-
-    let nw = win.clone();
-    let app_for_ev = app.clone();
-    let label_for_ev = label.to_string();
-    win.on_window_event(move |event| match event {
-        tauri::WindowEvent::CloseRequested { api, .. } => {
-            api.prevent_close();
-            #[cfg(windows)]
-            if let Ok(raw_hwnd) = nw.hwnd() {
-                remove_appbar_if_registered(HWND(raw_hwnd.0));
-            }
-            popup_regions_map()
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&label_for_ev);
-            crate::backdrop_blur::set_window_acrylic_hidden(&label_for_ev, true);
-            let _ = nw.hide();
-        }
-        tauri::WindowEvent::Destroyed => {
-            if label_for_ev == "navbar" {
-                NAVBAR_WINDOW_READY.store(false, Ordering::SeqCst);
-            }
-            if raw_hwnd_key != 0 {
-                if let Ok(mut map) = desired_click_through_map().lock() {
-                    map.remove(&raw_hwnd_key);
-                }
-                if let Ok(mut map) = desired_focusable_map().lock() {
-                    map.remove(&raw_hwnd_key);
-                }
-            }
-        }
-        tauri::WindowEvent::ScaleFactorChanged { .. } => {
-            if label_for_ev == "navbar" {
-                let is_all = monitor_mode_lock()
-                    .lock()
-                    .map(|m| m.eq_ignore_ascii_case("all"))
-                    .unwrap_or(true);
-                sync_secondary_navbar_windows(&app_for_ev, is_all);
-            }
-            let _ = app_for_ev.emit_to(&label_for_ev, "navbar-request-sync-bounds", ());
-        }
-        tauri::WindowEvent::Resized(_) => {
-            if NAVBAR_ENABLED.load(Ordering::Relaxed) && nw.is_visible().unwrap_or(false) {
-                let is_min = nw.is_minimized().unwrap_or(false)
-                    || nw
-                        .hwnd()
-                        .ok()
-                        .is_some_and(|h| unsafe { IsIconic(HWND(h.0)).as_bool() });
-                if is_min {
-                    let _ = app_for_ev.emit_to(&label_for_ev, "navbar-request-sync-bounds", ());
-                }
-            }
-        }
-        _ => {}
-    });
-
-    Ok(win)
-}
-
-fn destroy_secondary_navbar_windows(app: &tauri::AppHandle) {
-    for (label, win) in app.webview_windows() {
-        if label.starts_with("navbar_secondary_") {
-            #[cfg(windows)]
-            if let Ok(raw_hwnd) = win.hwnd() {
-                remove_appbar_if_registered(HWND(raw_hwnd.0));
-            }
-            crate::backdrop_blur::set_window_acrylic_hidden(&label, true);
-            clear_window_nav_state(&label);
-            let _ = win.hide();
-            let _ = win.destroy();
-        }
-    }
-}
-
-pub fn sync_secondary_navbar_windows(app: &tauri::AppHandle, is_all: bool) {
-    {
-        let mut state = match SYNC_SEC_NAVBAR_QUEUE.lock() {
-            Ok(g) => g,
-            Err(p) => p.into_inner(),
-        };
-        state.1 = Some(is_all);
-        if state.0 {
-            return;
-        }
-        state.0 = true;
-    }
-
-    let app_handle = app.clone();
-    std::thread::spawn(move || {
-        struct SyncGuard;
-        impl Drop for SyncGuard {
-            fn drop(&mut self) {
-                if let Ok(mut state) = SYNC_SEC_NAVBAR_QUEUE.lock() {
-                    state.0 = false;
-                }
-            }
-        }
-        let _guard = SyncGuard;
-
-        loop {
-            let next_is_all = {
-                let mut state = match SYNC_SEC_NAVBAR_QUEUE.lock() {
-                    Ok(g) => g,
-                    Err(p) => p.into_inner(),
-                };
-                match state.1.take() {
-                    Some(val) => val,
-                    None => {
-                        state.0 = false;
-                        return;
-                    }
-                }
-            };
-            sync_secondary_navbar_windows_inner(&app_handle, next_is_all);
-        }
-    });
-}
-
-pub fn on_display_topology_changed(app: &tauri::AppHandle) {
-    if !NAVBAR_ENABLED.load(Ordering::SeqCst) {
-        return;
-    }
-    let is_all = get_monitor_mode().eq_ignore_ascii_case("all");
-    sync_secondary_navbar_windows(app, is_all);
-    if app.get_webview_window("navbar").is_some() {
-        set_window_last_rect("navbar", (0, 0, 0, 0));
-        let _ = app.emit_to("navbar", "navbar-request-sync-bounds", ());
-    }
-}
-
-fn sync_secondary_navbar_windows_inner(app: &tauri::AppHandle, is_all: bool) {
-    if !is_all || !NAVBAR_ENABLED.load(Ordering::SeqCst) {
-        destroy_secondary_navbar_windows(app);
-        return;
-    }
-
-    let Some(main_nav) = app.get_webview_window("navbar") else {
-        return;
-    };
-
-    let (_, secondary_monitors) = split_primary_and_secondary_monitors(&main_nav);
-    if secondary_monitors.is_empty() {
-        destroy_secondary_navbar_windows(app);
-        return;
-    }
-
-    let sec_count = secondary_monitors.len();
-    for (label, win) in app.webview_windows() {
-        if label.starts_with("navbar_secondary_") {
-            let invalid_idx = label
-                .trim_start_matches("navbar_secondary_")
-                .parse::<usize>()
-                .map(|idx| idx == 0 || idx > sec_count)
-                .unwrap_or(true);
-            if invalid_idx {
-                #[cfg(windows)]
-                if let Ok(raw_hwnd) = win.hwnd() {
-                    remove_appbar_if_registered(HWND(raw_hwnd.0));
-                }
-                crate::backdrop_blur::set_window_acrylic_hidden(&label, true);
-                clear_window_nav_state(&label);
-                let _ = win.hide();
-                let _ = win.destroy();
-            }
-        }
-    }
-
-    for (i, _mon) in secondary_monitors.into_iter().enumerate() {
-        if !NAVBAR_ENABLED.load(Ordering::SeqCst) {
-            return;
-        }
-        let sec_idx = i + 1;
-        let label = format!("navbar_secondary_{}", sec_idx);
-
-        if let Some(sec_win) = app.get_webview_window(&label) {
-            let _ = sec_win.show();
-            let _ = sec_win.unminimize();
-            let _ = sec_win.set_always_on_top(true);
-            crate::backdrop_blur::set_window_acrylic_hidden(&label, false);
-            crate::window_preview::reassert_overlay_zorder();
-            set_window_last_rect(&label, (0, 0, 0, 0));
-            let _ = app.emit_to(&label, "navbar-request-sync-bounds", ());
-            #[cfg(windows)]
-            if let Ok(raw_hwnd) = sec_win.hwnd() {
-                let hwnd = HWND(raw_hwnd.0);
-                remove_appbar_if_registered(hwnd);
-                apply_navbar_exstyle(hwnd, false);
-                unsafe {
-                    let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-                }
-            }
-        } else {
-            let url = format!("index.html?window=navbar&monitor={}", sec_idx);
-            let title = format!("Gili Secondary Navbar {}", sec_idx);
-            let init_script = format!(
-                "window.__IS_NAVBAR_WINDOW__ = true; window.__IS_SECONDARY_NAVBAR_WINDOW__ = true; window.__NAVBAR_SECONDARY_INDEX__ = {};",
-                sec_idx
-            );
-            if let Err(e) = build_navbar_webview_window(app, &label, &url, &title, &init_script) {
-                eprintln!("Failed to create secondary navbar window {}: {:?}", label, e);
-            }
-        }
-    }
+pub fn on_display_topology_changed(_app: &tauri::AppHandle) {
+    crate::native_navbar::on_display_topology_changed();
 }
 
 pub fn show_or_create_navbar_window(app: &tauri::AppHandle) {
@@ -1735,111 +1099,24 @@ pub fn show_or_create_navbar_window(app: &tauri::AppHandle) {
 
     NAVBAR_LIFECYCLE_GEN.fetch_add(1, Ordering::SeqCst);
     NAVBAR_ENABLED.store(true, Ordering::SeqCst);
-    start_navbar_cursor_watcher(app.clone());
+    NAVBAR_WINDOW_READY.store(true, Ordering::SeqCst);
+    crate::shell_surface_toggle::ensure_watcher();
     crate::window_preview::start_preview_prewarmer();
-
-    let is_all = get_monitor_mode().eq_ignore_ascii_case("all");
-
-    if let Some(w) = app.get_webview_window("navbar") {
-        if resolve_target_monitor_for_window(&w, None).is_none() {
-            hide_navbar_window(app);
-            crate::taskbar_manager::set_taskbar_visible(true);
-            return;
-        }
-        let _ = w.show();
-        let _ = w.unminimize();
-        let _ = w.set_always_on_top(true);
-        crate::backdrop_blur::set_window_acrylic_hidden("navbar", false);
-        crate::window_preview::reassert_overlay_zorder();
-        set_window_last_rect("navbar", (0, 0, 0, 0));
-        let _ = app.emit_to("navbar", "navbar-request-sync-bounds", ());
-        #[cfg(windows)]
-        if let Ok(raw_hwnd) = w.hwnd() {
-            let hwnd = HWND(raw_hwnd.0);
-            remove_appbar_if_registered(hwnd);
-            apply_navbar_exstyle(hwnd, false);
-            unsafe {
-                let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-            }
-        }
-        NAVBAR_WINDOW_READY.store(true, Ordering::SeqCst);
-        if crate::taskbar_safety::get_desired_hide_windows_taskbar() {
-            crate::taskbar_manager::set_taskbar_visible(false);
-        }
-        sync_secondary_navbar_windows(app, is_all);
-        return;
+    crate::native_navbar::show_native_navbar(Some(app));
+    let is_all = crate::native_navbar::get_navbar_config().multi_monitor;
+    *monitor_mode_lock().lock().unwrap_or_else(|e| e.into_inner()) =
+        if is_all { "all" } else { "primary" }.to_string();
+    if crate::taskbar_safety::get_desired_hide_windows_taskbar() {
+        crate::taskbar_manager::set_taskbar_visible(false);
     }
-
-    // Prevent concurrent creation of duplicate navbar windows
-    if NAVBAR_CREATING.swap(true, Ordering::SeqCst) {
-        return;
-    }
-
-    let app_clone = app.clone();
-    std::thread::spawn(move || {
-        match build_navbar_webview_window(
-            &app_clone,
-            "navbar",
-            "index.html?window=navbar",
-            "Gili Navbar",
-            "window.__IS_NAVBAR_WINDOW__ = true;",
-        ) {
-            Ok(_win) => {
-                NAVBAR_WINDOW_READY.store(true, Ordering::SeqCst);
-                if crate::taskbar_safety::get_desired_hide_windows_taskbar() {
-                    crate::taskbar_manager::set_taskbar_visible(false);
-                }
-                if get_monitor_mode().eq_ignore_ascii_case("all") {
-                    sync_secondary_navbar_windows(&app_clone, true);
-                }
-            }
-            Err(e) => {
-                NAVBAR_WINDOW_READY.store(false, Ordering::SeqCst);
-                NAVBAR_ENABLED.store(false, Ordering::SeqCst);
-                crate::taskbar_manager::set_taskbar_visible(true);
-                if !matches!(e, tauri::Error::WindowNotFound) {
-                    eprintln!("Failed to create navbar window: {:?}", e);
-                }
-            }
-        }
-        NAVBAR_CREATING.store(false, Ordering::SeqCst);
-    });
 }
 
-pub fn hide_navbar_window(app: &tauri::AppHandle) {
-    let gen = NAVBAR_LIFECYCLE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+pub fn hide_navbar_window(_app: &tauri::AppHandle) {
+    NAVBAR_LIFECYCLE_GEN.fetch_add(1, Ordering::SeqCst);
     NAVBAR_ENABLED.store(false, Ordering::SeqCst);
     NAVBAR_WINDOW_READY.store(false, Ordering::SeqCst);
     crate::window_preview::clear_window_previews();
-
-    for (label, w) in app.webview_windows() {
-        if !is_navbar_window_label(&label) {
-            continue;
-        }
-        crate::backdrop_blur::set_window_acrylic_hidden(&label, true);
-        clear_window_nav_state(&label);
-        #[cfg(windows)]
-        if let Ok(raw_hwnd) = w.hwnd() {
-            remove_appbar_if_registered(HWND(raw_hwnd.0));
-        }
-        let _ = w.hide();
-    }
-
-    // Destroy on a brief background delay so an in-flight IPC call from NavbarApp finishes cleanly.
-    let app_clone = app.clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(40));
-        if NAVBAR_LIFECYCLE_GEN.load(Ordering::SeqCst) != gen
-            || NAVBAR_ENABLED.load(Ordering::SeqCst)
-        {
-            return;
-        }
-        for (label, win) in app_clone.webview_windows() {
-            if is_navbar_window_label(&label) {
-                let _ = win.destroy();
-            }
-        }
-    });
+    crate::native_navbar::hide_native_navbar();
 }
 
 #[tauri::command]
@@ -1975,6 +1252,7 @@ pub fn set_navbar_focusable(window: tauri::WebviewWindow, focusable: bool) {
 #[tauri::command]
 pub fn broadcast_navbar_config_update(app: tauri::AppHandle, config: serde_json::Value) {
     crate::taskbar_safety::sync_switches_from_navbar_config_value(&config);
+    crate::native_navbar::apply_navbar_config_json(&config);
     if let Some(mon_id) = config.get("monitorId").and_then(|v| v.as_str()) {
         let trimmed = mon_id.trim();
         if !trimmed.is_empty() {
@@ -1984,300 +1262,55 @@ pub fn broadcast_navbar_config_update(app: tauri::AppHandle, config: serde_json:
                 *m = trimmed.to_string();
                 old
             };
-            let is_all = trimmed.eq_ignore_ascii_case("all");
-            if NAVBAR_ENABLED.load(Ordering::SeqCst) {
-                sync_secondary_navbar_windows(&app, is_all);
-                if !prev.eq_ignore_ascii_case(trimmed)
-                    && crate::taskbar_manager::get_windows_taskbar_hidden()
-                {
-                    crate::taskbar_manager::refresh_taskbar_visibility();
-                }
+            if is_navbar_enabled()
+                && !prev.eq_ignore_ascii_case(trimmed)
+                && crate::taskbar_manager::get_windows_taskbar_hidden()
+            {
+                crate::taskbar_manager::refresh_taskbar_visibility();
             }
         }
     }
     let _ = app.emit("navbar_config_updated", &config);
     let _ = app.emit("gili-navbar-config-sync", &config);
-    for (label, _) in app.webview_windows() {
-        if is_navbar_window_label(&label) {
-            let _ = app.emit_to(&label, "navbar_config_updated", &config);
-            let _ = app.emit_to(&label, "gili-navbar-config-sync", &config);
-        }
-    }
-}
-
-fn resolve_target_monitor_for_window(
-    win: &tauri::WebviewWindow,
-    monitor_id: Option<&str>,
-) -> Option<tauri::Monitor> {
-    let label = win.label();
-    if label.starts_with("navbar_secondary_") {
-        let sec_idx = label
-            .trim_start_matches("navbar_secondary_")
-            .parse::<usize>()
-            .ok()
-            .filter(|&n| n >= 1)?;
-        let (_, secondary) = split_primary_and_secondary_monitors(win);
-        return secondary.into_iter().nth(sec_idx - 1);
-    }
-
-    if let Some(target_id) = monitor_id {
-        let trimmed = target_id.trim();
-        if !trimmed.is_empty()
-            && !trimmed.eq_ignore_ascii_case("primary")
-            && !trimmed.eq_ignore_ascii_case("all")
-        {
-            if let Ok(monitors) = win.available_monitors() {
-                for (idx, m) in monitors.iter().enumerate() {
-                    let name = m.name().map(|s| s.as_str()).unwrap_or("");
-                    let clean_m = name.trim_start_matches(r"\\.\");
-                    let clean_t = trimmed.trim_start_matches(r"\\.\");
-                    if name == trimmed
-                        || clean_m.eq_ignore_ascii_case(clean_t)
-                        || format!("monitor-{}", idx) == trimmed
-                        || format!("DISPLAY{}", idx + 1) == trimmed
-                        || name.ends_with(trimmed)
-                    {
-                        return Some(m.clone());
-                    }
-                }
-            }
-        }
-    }
-
-    win.primary_monitor()
-        .ok()
-        .flatten()
-        .or_else(|| {
-            win.available_monitors().ok().and_then(|mons| {
-                mons.iter()
-                    .find(|m| m.position().x == 0 && m.position().y == 0)
-                    .cloned()
-                    .or_else(|| mons.into_iter().next())
-            })
-        })
-        .or_else(|| win.current_monitor().ok().flatten())
 }
 
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub fn sync_navbar_bounds(
-    app: tauri::AppHandle,
+    _app: tauri::AppHandle,
     window: tauri::WebviewWindow,
     width: f64,
     height: f64,
     position: String,
     distance_from_edge: f64,
     is_anchored: Option<bool>,
-    overhead: Option<f64>,
-    extra_width: Option<f64>,
+    _overhead: Option<f64>,
+    _extra_width: Option<f64>,
     monitor_id: Option<String>,
-    style: Option<String>,
-    opacity: Option<f64>,
-    corner_radius: Option<f64>,
-    is_light_surface: Option<bool>,
+    _style: Option<String>,
+    _opacity: Option<f64>,
+    _corner_radius: Option<f64>,
+    _is_light_surface: Option<bool>,
 ) {
-    if !NAVBAR_ENABLED.load(Ordering::SeqCst) {
-        return;
-    }
-
     let label = window.label().to_string();
-    let mut mode_changed = false;
     if label == "navbar" {
         let mode = monitor_id
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .unwrap_or("all");
-        let prev_mode = {
-            let mut m = monitor_mode_lock().lock().unwrap_or_else(|e| e.into_inner());
-            let prev = m.clone();
-            *m = mode.to_string();
-            prev
-        };
-        let is_all = mode.eq_ignore_ascii_case("all");
-        let expected_sec_count = if is_all {
-            split_primary_and_secondary_monitors(&window).1.len()
-        } else {
-            0
-        };
-        let actual_sec_count = app
-            .webview_windows()
-            .keys()
-            .filter(|k| k.starts_with("navbar_secondary_"))
-            .count();
-        mode_changed = !prev_mode.eq_ignore_ascii_case(mode);
-        if mode_changed || actual_sec_count != expected_sec_count {
-            sync_secondary_navbar_windows(&app, is_all);
-        }
+        *monitor_mode_lock().lock().unwrap_or_else(|e| e.into_inner()) = mode.to_string();
     }
-
-    if let Some(monitor) = resolve_target_monitor_for_window(&window, monitor_id.as_deref()) {
-        let scale_factor = monitor.scale_factor();
-        let mon_pos = monitor.position();
-        let mon_size = monitor.size();
-
-        let mon_x = mon_pos.x as f64 / scale_factor;
-        let mon_y = mon_pos.y as f64 / scale_factor;
-        let mon_width = mon_size.width as f64 / scale_factor;
-        let mon_height = mon_size.height as f64 / scale_factor;
-
-        let overhead_space = overhead.unwrap_or(380.0);
-        let _ = extra_width;
-        let is_anchored_bool = is_anchored.unwrap_or(distance_from_edge == 0.0);
-        let is_vertical = position == "left" || position == "right";
-        let edge_reserve = 32.0f64;
-
-        let (clamped_dock_w, clamped_dock_h, window_w, window_h, target_x, target_y) =
-            if is_vertical {
-                let dock_w = width.clamp(24.0, 120.0);
-                let safe_h = height.clamp(80.0, mon_height);
-                let total_w = (dock_w + edge_reserve + overhead_space).clamp(dock_w, mon_width);
-                let total_h = mon_height;
-
-                let x = if position == "left" {
-                    mon_x
-                } else {
-                    mon_x + mon_width - total_w
-                };
-                let y = mon_y;
-                (dock_w, safe_h, total_w, total_h, x, y)
-            } else {
-                let safe_w = width.clamp(80.0, mon_width);
-                let dock_h = height.clamp(24.0, 110.0);
-                let total_w = mon_width;
-                let total_h =
-                    (dock_h + edge_reserve + overhead_space).clamp(dock_h, mon_height);
-
-                let x = mon_x;
-                let y = if position == "top" {
-                    mon_y
-                } else {
-                    mon_y + (mon_height - total_h).max(0.0)
-                };
-                (safe_w, dock_h, total_w, total_h, x, y)
-            };
-
-        let new_mon_rect = (
-            mon_pos.x,
-            mon_pos.y,
-            mon_pos.x + mon_size.width as i32,
-            mon_pos.y + mon_size.height as i32,
-        );
-        let (prev_mon_rect, geom_snapshot) = {
-            let mut map = hit_geoms().lock().unwrap_or_else(|e| e.into_inner());
-            let g = map.entry(label.clone()).or_default();
-            let old_mon = g.mon_rect;
-            g.dock_width = clamped_dock_w;
-            g.dock_height = clamped_dock_h;
-            g.position = position.clone();
-            g.distance_from_edge = distance_from_edge;
-            g.is_anchored = is_anchored_bool;
-            g.scale_factor = scale_factor;
-            g.mon_rect = new_mon_rect;
-            (old_mon, g.clone())
-        };
-
-        let phys_w = if is_vertical {
-            (window_w * scale_factor).round() as i32
-        } else {
-            mon_size.width as i32
-        };
-        let phys_h = if is_vertical {
-            mon_size.height as i32
-        } else {
-            (window_h * scale_factor).round() as i32
-        };
-        let mon_right_phys = mon_pos.x + mon_size.width as i32;
-        let mon_bottom_phys = mon_pos.y + mon_size.height as i32;
-        let phys_x = match position.as_str() {
-            "left" => mon_pos.x,
-            "right" => mon_right_phys - phys_w,
-            _ => mon_pos.x,
-        };
-        let phys_y = match position.as_str() {
-            "top" => mon_pos.y,
-            "bottom" => mon_bottom_phys - phys_h,
-            _ => {
-                let _ = (target_x, target_y);
-                mon_pos.y
-            }
-        };
-
-        #[cfg(windows)]
-        if let Ok(raw_hwnd) = window.hwnd() {
-            let hwnd = HWND(raw_hwnd.0);
-            let mut need_move = true;
-            if get_window_last_rect(&label) == (phys_x, phys_y, phys_w, phys_h)
-                && window.is_visible().unwrap_or(false)
-            {
-                need_move = false;
-            }
-            if need_move {
-                unsafe {
-                    let _ = SetWindowPos(
-                        hwnd,
-                        HWND_TOPMOST,
-                        phys_x,
-                        phys_y,
-                        phys_w,
-                        phys_h,
-                        SWP_NOACTIVATE | SWP_SHOWWINDOW,
-                    );
-                }
-                crate::window_preview::reassert_overlay_zorder();
-                set_window_last_rect(&label, (phys_x, phys_y, phys_w, phys_h));
-                request_overlap_recheck();
-            }
-            remove_appbar_if_registered(hwnd);
-
-            let dock_rect = compute_dock_visual_phys_rect(
-                phys_x,
-                phys_y,
-                phys_x + phys_w,
-                phys_y + phys_h,
-                scale_factor,
-                &geom_snapshot,
-                false,
-            );
-            let is_liquid = style.as_deref() == Some("liquid");
-            let _ = opacity;
-            let is_light = is_light_surface.unwrap_or(false);
-            let raw_radius = corner_radius.unwrap_or(15.0);
-            let effective_radius_css = if is_anchored_bool {
-                if raw_radius <= 1.0 {
-                    0.0
-                } else {
-                    raw_radius.min(8.0)
-                }
-            } else {
-                raw_radius
-            };
-            let radius_phys = (effective_radius_css * scale_factor).round() as i32;
-            let backdrop_enabled = NAVBAR_ENABLED.load(Ordering::SeqCst)
-                && !(geom_snapshot.auto_hide && geom_snapshot.is_dock_hidden);
-            crate::window_backdrop::sync_navbar_backdrop(
-                backdrop_enabled,
-                is_liquid,
-                is_light,
-                raw_hwnd.0 as isize,
-                dock_rect.left,
-                dock_rect.top,
-                (dock_rect.right - dock_rect.left).max(1),
-                (dock_rect.bottom - dock_rect.top).max(1),
-                radius_phys,
-            );
-            crate::backdrop_blur::keep_acrylic_below_window(&label, raw_hwnd.0 as isize);
-        }
-
-        if label == "navbar"
-            && (mode_changed || prev_mon_rect != new_mon_rect)
-            && crate::taskbar_manager::get_windows_taskbar_hidden()
-        {
-            crate::taskbar_manager::refresh_taskbar_visibility();
-        }
-    } else if label == "navbar" {
-        crate::taskbar_manager::set_taskbar_visible(true);
+    {
+        let mut map = hit_geoms().lock().unwrap_or_else(|e| e.into_inner());
+        let g = map.entry(label).or_default();
+        g.dock_width = width;
+        g.dock_height = height;
+        g.position = position;
+        g.distance_from_edge = distance_from_edge;
+        g.is_anchored = is_anchored.unwrap_or(distance_from_edge == 0.0);
     }
+    crate::native_navbar::notify_navbar_state_changed();
 }
 
 #[tauri::command]
@@ -2889,6 +1922,7 @@ pub(crate) fn activate_window_from_tray_fallback(app: &tauri::AppHandle, hwnd: i
     toggle_hwnd_with_optional_dock_anchor(app, hwnd, None)
 }
 
+#[allow(dead_code)]
 pub(crate) fn restore_hwnd_with_dock_anchor(
     app: &tauri::AppHandle,
     hwnd: isize,
