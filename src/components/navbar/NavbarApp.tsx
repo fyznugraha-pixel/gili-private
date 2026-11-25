@@ -11,8 +11,10 @@ import { NavbarConfig } from "../../types/navbar";
 import {
   getCachedNavbarConfigSync,
   loadNavbarConfig,
+  saveNavbarConfig,
   subscribeToNavbarConfig,
 } from "../../services/navbarConfigService";
+import { isSameCatalogModuleId } from "../../modules/moduleAliases";
 import {
   getTaskbarProStatus,
   subscribeTaskbarProStatus,
@@ -221,6 +223,32 @@ export const NavbarApp: React.FC = () => {
       { target: windowLabel }
     );
 
+    const unlistenModuleView = listen<{ moduleId?: string; view?: string }>(
+      "gili:module-view-changed",
+      (event) => {
+        const modId = String(event.payload?.moduleId || "").trim().toLowerCase();
+        const nextView = event.payload?.view === "full" ? "full" : "compact";
+        if (!modId || !latestConfigRef.current) return;
+        const cur = latestConfigRef.current;
+        let changed = false;
+        const nextModules = (cur.modules || []).map((m) => {
+          const id = String(m.id || "").trim().toLowerCase();
+          if (isSameCatalogModuleId(id, modId) && m.view !== nextView) {
+            changed = true;
+            return { ...m, view: nextView as "compact" | "full" };
+          }
+          return m;
+        });
+        if (changed) {
+          const updated = { ...cur, modules: nextModules };
+          handleConfigUpdate(updated);
+          if (!isSecondaryNavbar) {
+            saveNavbarConfig(updated).catch(() => {});
+          }
+        }
+      }
+    );
+
     return () => {
       cancelled = true;
       unsubscribePro();
@@ -228,6 +256,7 @@ export const NavbarApp: React.FC = () => {
       unlistenPromise1.then((fn) => fn());
       unlistenPromise2.then((fn) => fn());
       unlistenSyncBounds.then((fn) => fn());
+      unlistenModuleView.then((fn) => fn());
     };
   }, [isSecondaryNavbar, windowLabel]);
 

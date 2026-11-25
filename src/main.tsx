@@ -41,6 +41,36 @@ const StandbyApp = lazy(() =>
     default: m.StandbyApp,
   }))
 );
+const StandbyParityHarness = lazy(() =>
+  import("./parity/StandbyParityHarness").then((m) => ({
+    default: m.StandbyParityHarness,
+  }))
+);
+const MiniPlayerParityHarness = lazy(() =>
+  import("./parity/MiniPlayerParityHarness").then((m) => ({
+    default: m.MiniPlayerParityHarness,
+  }))
+);
+const TaskbarParityHarness = lazy(() =>
+  import("./parity/TaskbarParityHarness").then((m) => ({
+    default: m.TaskbarParityHarness,
+  }))
+);
+const NotchParityHarness = lazy(() =>
+  import("./parity/NotchParityHarness").then((m) => ({
+    default: m.NotchParityHarness,
+  }))
+);
+const SettingsParityHarness = lazy(() =>
+  import("./parity/SettingsParityHarness").then((m) => ({
+    default: m.SettingsParityHarness,
+  }))
+);
+
+const parityTarget =
+  typeof window !== "undefined"
+    ? new URLSearchParams(window.location.search).get("parity")
+    : null;
 
 const isNavbarWindow = (() => {
   if (typeof window === "undefined") return false;
@@ -316,7 +346,19 @@ class RootErrorBoundary extends Component<Props, State> {
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <RootErrorBoundary>
     <Suspense fallback={null}>
-      {isNavbarWindow ? (
+      {parityTarget ? (
+        parityTarget.startsWith("miniplayer-") ? (
+          <MiniPlayerParityHarness target={parityTarget} />
+        ) : parityTarget.startsWith("taskbar-") ? (
+          <TaskbarParityHarness target={parityTarget} />
+        ) : parityTarget.startsWith("notch-") ? (
+          <NotchParityHarness target={parityTarget} />
+        ) : parityTarget.startsWith("settings-") ? (
+          <SettingsParityHarness target={parityTarget} />
+        ) : (
+          <StandbyParityHarness target={parityTarget} />
+        )
+      ) : isNavbarWindow ? (
         <NavbarApp />
       ) : isSettingsWindow ? (
         <SettingsWindowApp />

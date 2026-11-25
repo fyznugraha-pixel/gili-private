@@ -59,6 +59,13 @@ import { initMediaLyricsStore, subscribeLyrics, requestLyricsRefresh } from "./s
 import { getInitialShelfFiles, loadPersistedShelfFiles, persistShelfFiles, queueFilePreviews, clearShelfPreviewCache } from "./services/shelfService";
 import { onShelfFileReceived } from "./services/shelfTransferService";
 import { startWeatherAutoSync, getCachedWeather } from "./services/weatherService";
+import {
+  buildSoundscapeGraph,
+  setGraphVolume,
+  stopSoundGraph,
+  type ActiveSoundGraph,
+  type AmbientPresetId,
+} from "./utils/ambientSoundEngine";
 import { checkForAppUpdate } from "./services/updateService";
 import { initCredentials } from "./services/aiCredentialService";
 import type { ClipboardItem } from "./components/ui/ClipboardPanel";
@@ -3663,6 +3670,99 @@ export default function App({ isSecondaryWindow = false }: { isSecondaryWindow?:
     const unlistenMaximized = listen<boolean>("foreground-app-maximized", (event) => {
       setIsMaximizedActive(Boolean(event.payload));
     });
+    const unlistenOpenNotchTab = listen<string>("gili:open-notch-tab", (event) => {
+      if (isSecondaryWindow) return;
+      const raw = String(event.payload || "").trim().toLowerCase();
+      const map: Record<string, ExpandedTab> = {
+        media_expanded: "media_expanded",
+        media: "media_expanded",
+        quick_control: "quick_control",
+        control: "quick_control",
+        ai_chat: "ai_chat",
+        ai: "ai_chat",
+        todo: "todo",
+        mini_note: "mini_note",
+        note: "mini_note",
+        drop_shelf: "drop_shelf",
+        shelf: "drop_shelf",
+        pomodoro: "pomodoro",
+        water_reminder: "water_reminder",
+        water: "water_reminder",
+        prayer_reminder: "prayer_reminder",
+        prayer: "prayer_reminder",
+        sys_monitor: "sys_monitor",
+        system: "sys_monitor",
+        clipboard: "clipboard",
+        volume_mixer: "volume_mixer",
+        mixer: "volume_mixer",
+        notif_center: "notif_center",
+        notifications: "notif_center",
+        settings: "settings",
+      };
+      const target = map[raw];
+      if (target) {
+        setIsHidden(false);
+        setTabSwitchGrace(1200);
+        goToTabRef.current(target, 0);
+      }
+    });
+    const unlistenDropzoneAdd = listen<string[]>("gili:dropzone-add-files", (event) => {
+      if (isSecondaryWindow) return;
+      const paths = Array.isArray(event.payload) ? event.payload.filter(Boolean) : [];
+      if (paths.length > 0) {
+        addStashedFilesRef.current(paths);
+      }
+    });
+    const unlistenDropzoneRemove = listen<string>("gili:dropzone-remove-file", (event) => {
+      if (isSecondaryWindow) return;
+      const targetPath = String(event.payload || "").trim().toLowerCase();
+      if (!targetPath) return;
+      setStashedFiles((prev) => {
+        const updated = prev.filter((f) => String(f.path || "").trim().toLowerCase() !== targetPath);
+        if (updated.length !== prev.length) {
+          persistShelfFiles(updated, true);
+        }
+        return updated;
+      });
+    });
+    const unlistenDropzoneClear = listen("gili:dropzone-clear", () => {
+      if (isSecondaryWindow) return;
+      clearShelfPreviewCache();
+      setStashedFiles([]);
+      persistShelfFiles([], true);
+    });
+    let nativeAmbientGraph: ActiveSoundGraph | null = null;
+    let nativeAmbientMode: AmbientPresetId | null = null;
+    const unlistenAmbientControl = listen<{ preset?: string; playing?: boolean; volume?: number }>(
+      "gili:ambient-control",
+      (event) => {
+        if (isSecondaryWindow) return;
+        const payload = event.payload || {};
+        const presetRaw = String(payload.preset || "rain");
+        const mode: AmbientPresetId =
+          presetRaw === "cafe" || presetRaw === "waves" || presetRaw === "fire"
+            ? presetRaw
+            : "rain";
+        const playing = Boolean(payload.playing);
+        const vol = typeof payload.volume === "number" && Number.isFinite(payload.volume)
+          ? Math.max(0, Math.min(1, payload.volume))
+          : 0.55;
+        if (!playing) {
+          stopSoundGraph(nativeAmbientGraph);
+          nativeAmbientGraph = null;
+          nativeAmbientMode = null;
+          return;
+        }
+        if (!nativeAmbientGraph || nativeAmbientMode !== mode) {
+          stopSoundGraph(nativeAmbientGraph);
+          nativeAmbientGraph = buildSoundscapeGraph(mode, vol);
+          nativeAmbientMode = mode;
+          nativeAmbientGraph.ctx.resume().catch(() => { });
+        } else {
+          setGraphVolume(nativeAmbientGraph, vol);
+        }
+      },
+    );
     invoke<boolean>("check_foreground_maximized").then(setIsMaximizedActive).catch(console.error);
     invoke<boolean>("request_notification_access").catch(() => { });
 
@@ -3699,6 +3799,13 @@ export default function App({ isSecondaryWindow = false }: { isSecondaryWindow?:
       unlistenMouseEnter.then(unlisten => unlisten());
       unlistenBrowser.then(unlisten => unlisten());
       unlistenMaximized.then(unlisten => unlisten());
+      unlistenOpenNotchTab.then(unlisten => unlisten());
+      unlistenDropzoneAdd.then(unlisten => unlisten());
+      unlistenDropzoneRemove.then(unlisten => unlisten());
+      unlistenDropzoneClear.then(unlisten => unlisten());
+      unlistenAmbientControl.then(unlisten => unlisten());
+      stopSoundGraph(nativeAmbientGraph);
+      nativeAmbientGraph = null;
       if (unlistenDragDrop) unlistenDragDrop();
       if (updateCheckTimeout !== undefined) clearTimeout(updateCheckTimeout);
       if (!isSecondaryWindow) {

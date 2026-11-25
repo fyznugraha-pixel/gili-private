@@ -39,6 +39,12 @@ static AUDIO_LOOP_STOP: AtomicBool = AtomicBool::new(false);
 static WEATHER_FORCE_REFRESH: AtomicBool = AtomicBool::new(false);
 static UPTIME_FORCE_REFRESH: AtomicBool = AtomicBool::new(false);
 static GITHUB_FORCE_REFRESH: AtomicBool = AtomicBool::new(false);
+static WIDGET_ITEM_ID_SEQ: AtomicU64 = AtomicU64::new(1);
+
+fn next_unique_widget_item_id(prefix: &str) -> String {
+    let seq = WIDGET_ITEM_ID_SEQ.fetch_add(1, Ordering::Relaxed);
+    format!("{prefix}_{}_{}", now_epoch_ms(), seq)
+}
 // Taskbar visualizer keeps a short lease alive instead of a mount/unmount flag, so a
 // navbar webview that reloads or crashes can never leave WASAPI capture running.
 static TASKBAR_SPECTRUM_LEASE_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
@@ -454,7 +460,9 @@ pub fn start_desktop_widgets_bridge(app: AppHandle) {
                     crate::show_or_create_settings_window(&app_ev, Some("navbar".to_string()));
                     return;
                 } else if act == "open_ai_settings" {
-                    if let Some(w) = app_ev.get_webview_window("main") {
+                    if crate::native_flags::is_native_notch_enabled() {
+                        let _ = crate::notch_native_bridge::open_tab_by_id(&app_ev, "ai_chat");
+                    } else if let Some(w) = app_ev.get_webview_window("main") {
                         let _ = w.unminimize();
                         let _ = w.show();
                         let _ = w.emit(
@@ -557,7 +565,19 @@ pub fn start_desktop_widgets_bridge(app: AppHandle) {
                 return;
             }
             if is_notch_integrated_widget(&widget_type, action_id.as_deref()) {
-                if let Some(w) = app_ev.get_webview_window("main") {
+                if crate::native_flags::is_native_notch_enabled() {
+                    let tab = match widget_type.as_str() {
+                        "now_playing" => "media_expanded",
+                        "todo_groups" => "todo",
+                        "drop_zone" => "drop_shelf",
+                        "prayer_times" => "prayer_reminder",
+                        "ai_quick_ask" => "ai_chat",
+                        "sticky_notes" => "mini_note",
+                        "system_performance" | "top_processes" => "sys_monitor",
+                        _ => "quick_control",
+                    };
+                    let _ = crate::notch_native_bridge::open_tab_by_id(&app_ev, tab);
+                } else if let Some(w) = app_ev.get_webview_window("main") {
                     let _ = w.unminimize();
                     let _ = w.show();
                     let _ = w.emit(
@@ -585,18 +605,19 @@ pub fn start_desktop_widgets_bridge(app: AppHandle) {
             "mini_kanban" => {
                 engine().with_hub_mut(|hub| {
                     hub.kanban.todo.push(KanbanCard {
-                        id: format!("k_{}", now_epoch_secs()),
+                        id: next_unique_widget_item_id("k"),
                         title: text.trim().to_string(),
                         tag: None,
                     });
                 });
                 let _ = engine().persist_kanban();
+                emit_widgets_data_updated("kanban");
             }
             "quick_expense" => {
                 if let Some((label, amount_idr)) = parse_quick_expense_input(&text) {
                     engine().with_hub_mut(|hub| {
                         hub.expenses.entries.push(ExpenseItem {
-                            id: format!("e_{}", now_epoch_secs()),
+                            id: next_unique_widget_item_id("e"),
                             label,
                             amount_idr,
                             category: "Harian".into(),
@@ -604,6 +625,7 @@ pub fn start_desktop_widgets_bridge(app: AppHandle) {
                         });
                     });
                     let _ = engine().persist_expenses();
+                    emit_widgets_data_updated("expenses");
                 }
             }
             "ai_quick_ask" => {
@@ -894,8 +916,10 @@ pub fn start_desktop_widgets_bridge(app: AppHandle) {
                     && last_prayer_refresh.elapsed() >= Duration::from_secs(30)
                 {
                     last_prayer_refresh = Instant::now();
-                    let (city, lat, lon) = engine()
+                    let (city, lat, lon, has_custom_loc) = engine()
                         .with_hub_read(|h| {
+                            let custom = h.frontend.custom_city_name.is_some()
+                                || h.frontend.custom_lon.is_some();
                             (
                                 h.frontend
                                     .custom_city_name
@@ -903,12 +927,22 @@ pub fn start_desktop_widgets_bridge(app: AppHandle) {
                                     .unwrap_or_else(|| "Jakarta".into()),
                                 h.frontend.custom_lat.unwrap_or(-6.2088),
                                 h.frontend.custom_lon.unwrap_or(106.8456),
+                                custom,
                             )
                         })
-                        .unwrap_or_else(|| ("Jakarta".into(), -6.2088, 106.8456));
-                    let (year, month, day, hour, min, _, _) =
-                        gili_widgets::widgets::local_datetime_parts();
-                    let tz_offset_hours = gili_widgets::widgets::local_utc_offset_hours();
+                        .unwrap_or_else(|| ("Jakarta".into(), -6.2088, 106.8456, false));
+                    let tz_offset_hours = if has_custom_loc {
+                        crate::flyouts_native_bridge::resolve_city_tz_hours(&city, lon)
+                            .unwrap_or_else(gili_widgets::widgets::local_utc_offset_hours)
+                    } else {
+                        gili_widgets::widgets::local_utc_offset_hours()
+                    };
+                    let (year, month, day, hour, min) = if has_custom_loc {
+                        crate::flyouts_native_bridge::compute_datetime_for_tz_hours(tz_offset_hours)
+                    } else {
+                        let (y, m, d, h, mn, _, _) = gili_widgets::widgets::local_datetime_parts();
+                        (y, m, d, h, mn)
+                    };
                     let holidays_path = gili_data_dir().join("skb3menteri_holidays.json");
                     let hijri = gili_widgets::providers::prayer_calc::build_hijri_holiday_snapshot(
                         year,

@@ -41,6 +41,8 @@ interface SystemTrayGroupProps {
   position?: DockPosition;
   isHidden?: boolean;
   isPreview?: boolean;
+  parityNow?: Date;
+  parityBattery?: BatteryState | null;
   onControlCenterClick?: () => void;
   onNotificationsClick?: () => void;
   onClockClick?: () => void;
@@ -108,6 +110,8 @@ export const SystemTrayGroup: React.FC<SystemTrayGroupProps> = ({
   position = "bottom",
   isHidden = false,
   isPreview = false,
+  parityNow,
+  parityBattery,
   onControlCenterClick,
   onNotificationsClick,
   onClockClick,
@@ -134,7 +138,7 @@ export const SystemTrayGroup: React.FC<SystemTrayGroupProps> = ({
     if (!renderClock || isHidden) return;
 
     const updateDateTime = () => {
-      const now = new Date();
+      const now = parityNow ?? new Date();
       const hours = now.getHours();
       const minutes = now.getMinutes().toString().padStart(2, "0");
       const seconds = now.getSeconds().toString().padStart(2, "0");
@@ -179,6 +183,11 @@ export const SystemTrayGroup: React.FC<SystemTrayGroupProps> = ({
     if (!renderSys || isHidden) return;
     let isMounted = true;
 
+    if (parityBattery !== undefined) {
+      setBattery(parityBattery);
+      setIsBatteryLoaded(true);
+      return;
+    }
     const fetchBattery = () => {
       invoke<unknown>("get_battery_status")
         .then((res) => {

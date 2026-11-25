@@ -256,6 +256,7 @@ export const WindowPreviewCard: React.FC<WindowPreviewCardProps> = ({
     idPrefix: "window-preview",
     open: windows.length > 0 && isPresent,
     elementRef: trayRef,
+    onDismiss: onMouseLeave,
   });
 
   const handleSlotElement = useCallback((hwnd: number | undefined, el: HTMLDivElement | null) => {

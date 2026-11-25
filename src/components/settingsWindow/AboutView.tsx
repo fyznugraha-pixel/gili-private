@@ -30,6 +30,14 @@ const CHANGELOG: ChangelogEntry[] = [
         badge: "fix",
       },
       {
+        icon: <MousePointerClick size={14} />,
+        titleId: "Klik Kanan Desktop Native & Tutup Otomatis Klik Luar (Taskbar & Mode Edit Widget)",
+        titleEn: "Native Desktop Right-Click Pass-Through & Outside-Click Dismiss (Taskbar & Widget Edit Mode)",
+        descId: "Memulihkan menu klik kanan native desktop Windows (Refresh, View, Sort by, dll.) dengan membatasi region HWND Direct2D widget secara ketat ke area widget, serta membuat klik di luar otomatis menutup Start Menu, Search, Notifikasi, Quick Settings, popover Taskbar, dan Mode Edit (Jiggle) Widget.",
+        descEn: "Restores the native Windows desktop right-click menu (Refresh, View, Sort by, etc.) by scoping the Direct2D widget HWND region strictly to active widget bounds, and makes clicking outside reliably dismiss Start Menu, Search, Notifications, Quick Settings, Taskbar popovers, and Widget Edit (Jiggle) Mode.",
+        badge: "fix",
+      },
+      {
         icon: <BarChart2 size={14} />,
         titleId: "Audio Visualizer Taskbar Realtime via WASAPI Loopback",
         titleEn: "Realtime Taskbar Audio Visualizer via WASAPI Loopback",

@@ -469,7 +469,7 @@ fn switches_from_navbar_config_value(
     (switches, genie_enabled)
 }
 
-fn parse_navbar_config_from_settings_json(raw: &str) -> Option<serde_json::Value> {
+pub fn parse_navbar_config_from_settings_json(raw: &str) -> Option<serde_json::Value> {
     let parsed = serde_json::from_str::<serde_json::Value>(raw).ok()?;
     let default_off_migrated = parsed
         .get("opt_navbar_default_off_v5")

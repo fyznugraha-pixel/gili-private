@@ -115,7 +115,12 @@ pub fn resolve_wallpaper_file_path() -> Option<PathBuf> {
 pub fn load_wallpaper_sample(path: &Path) -> Option<CachedWallpaperSample> {
     let meta = std::fs::metadata(path).ok();
     let modified = meta.and_then(|m| m.modified().ok());
-    let img = image::open(path).ok()?;
+    let img = image::ImageReader::open(path)
+        .ok()?
+        .with_guessed_format()
+        .ok()?
+        .decode()
+        .ok()?;
     let small = img.thumbnail(320, 320).to_rgb8();
     let (w, h) = small.dimensions();
     let rgb = small.into_raw();

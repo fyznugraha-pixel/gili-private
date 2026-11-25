@@ -12,7 +12,7 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     keybd_event, GetAsyncKeyState, KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP,
-    VK_CONTROL, VK_ESCAPE, VK_LBUTTON, VK_LWIN, VK_RBUTTON, VK_RWIN, VK_SHIFT,
+    VK_CONTROL, VK_ESCAPE, VK_LBUTTON, VK_LWIN, VK_MBUTTON, VK_RBUTTON, VK_RWIN, VK_SHIFT,
     VK_SNAPSHOT,
 };
 use windows::Win32::UI::Shell::{SHAppBarMessage, ABM_REMOVE, APPBARDATA};
@@ -637,7 +637,7 @@ pub(crate) fn is_topmost_visible_trackable_window(target: HWND) -> bool {
     false
 }
 
-fn is_popup_menu_active() -> bool {
+pub(crate) fn is_popup_menu_active() -> bool {
     unsafe {
         let mut gui = GUITHREADINFO {
             cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
@@ -1422,6 +1422,7 @@ fn start_navbar_cursor_watcher(app: tauri::AppHandle) {
                         let mouse_down = unsafe {
                             (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0
                                 || (GetAsyncKeyState(VK_RBUTTON.0 as i32) as u16 & 0x8000) != 0
+                                || (GetAsyncKeyState(VK_MBUTTON.0 as i32) as u16 & 0x8000) != 0
                         };
                         let mouse_just_pressed = mouse_down && !state.was_mouse_down;
                         state.was_mouse_down = mouse_down;
@@ -1648,6 +1649,10 @@ pub fn on_display_topology_changed(app: &tauri::AppHandle) {
     if !NAVBAR_ENABLED.load(Ordering::SeqCst) {
         return;
     }
+    if crate::native_flags::is_native_taskbar_enabled() {
+        crate::taskbar_native_bridge::on_display_topology_changed();
+        return;
+    }
     let is_all = get_monitor_mode().eq_ignore_ascii_case("all");
     sync_secondary_navbar_windows(app, is_all);
     if app.get_webview_window("navbar").is_some() {
@@ -1738,6 +1743,30 @@ pub fn show_or_create_navbar_window(app: &tauri::AppHandle) {
         return;
     }
 
+    if crate::native_flags::is_native_taskbar_enabled() {
+        NAVBAR_LIFECYCLE_GEN.fetch_add(1, Ordering::SeqCst);
+        NAVBAR_ENABLED.store(true, Ordering::SeqCst);
+        NAVBAR_WINDOW_READY.store(true, Ordering::SeqCst);
+        for (label, w) in app.webview_windows() {
+            if is_navbar_window_label(&label) {
+                crate::backdrop_blur::set_window_acrylic_hidden(&label, true);
+                #[cfg(windows)]
+                if let Ok(raw_hwnd) = w.hwnd() {
+                    remove_appbar_if_registered(HWND(raw_hwnd.0));
+                }
+                let _ = w.hide();
+            }
+        }
+        crate::taskbar_native_bridge::show_native_dock(app);
+        if crate::taskbar_safety::get_desired_hide_windows_taskbar() {
+            crate::taskbar_manager::set_taskbar_visible(false);
+        }
+        return;
+    }
+    if crate::taskbar_native_bridge::is_native_dock_visible() {
+        crate::taskbar_native_bridge::hide_native_dock();
+    }
+
     NAVBAR_LIFECYCLE_GEN.fetch_add(1, Ordering::SeqCst);
     NAVBAR_ENABLED.store(true, Ordering::SeqCst);
     start_navbar_cursor_watcher(app.clone());
@@ -1812,6 +1841,7 @@ pub fn show_or_create_navbar_window(app: &tauri::AppHandle) {
 }
 
 pub fn hide_navbar_window(app: &tauri::AppHandle) {
+    crate::taskbar_native_bridge::hide_native_dock();
     let gen = NAVBAR_LIFECYCLE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
     NAVBAR_ENABLED.store(false, Ordering::SeqCst);
     NAVBAR_WINDOW_READY.store(false, Ordering::SeqCst);
@@ -1980,6 +2010,7 @@ pub fn set_navbar_focusable(window: tauri::WebviewWindow, focusable: bool) {
 #[tauri::command]
 pub fn broadcast_navbar_config_update(app: tauri::AppHandle, config: serde_json::Value) {
     crate::taskbar_safety::sync_switches_from_navbar_config_value(&config);
+    crate::taskbar_native_bridge::apply_config_json(&config);
     if let Some(mon_id) = config.get("monitorId").and_then(|v| v.as_str()) {
         let trimmed = mon_id.trim();
         if !trimmed.is_empty() {

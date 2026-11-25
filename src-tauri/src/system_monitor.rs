@@ -127,6 +127,70 @@ fn sample_network_bytes() -> (u64, u64) {
     (total_in, total_out)
 }
 
+pub fn sample_quick_cpu_mem() -> (f32, f32, f32, f32, f32) {
+    let mut mem_used_gb = 0.0f32;
+    let mut mem_total_gb = 16.0f32;
+    let mut mem_usage = 0.0f32;
+    unsafe {
+        let mut mem_status = MemoryStatusEx {
+            dw_length: std::mem::size_of::<MemoryStatusEx>() as u32,
+            dw_memory_load: 0,
+            ull_total_phys: 0,
+            ull_avail_phys: 0,
+            ull_total_page_file: 0,
+            ull_avail_page_file: 0,
+            ull_total_virtual: 0,
+            ull_avail_virtual: 0,
+            ull_avail_extended_virtual: 0,
+        };
+        if GlobalMemoryStatusEx(&mut mem_status) != 0 {
+            let total = mem_status.ull_total_phys as f64 / (1024.0 * 1024.0 * 1024.0);
+            let avail = mem_status.ull_avail_phys as f64 / (1024.0 * 1024.0 * 1024.0);
+            let used = (total - avail).max(0.0);
+            mem_total_gb = (total as f32 * 10.0).round() / 10.0;
+            mem_used_gb = (used as f32 * 10.0).round() / 10.0;
+            if total > 0.0 {
+                mem_usage = ((used / total) * 100.0).clamp(0.0, 100.0) as f32;
+            }
+        }
+    }
+
+    let mut idle_ft = FILETIME::default();
+    let mut kernel_ft = FILETIME::default();
+    let mut user_ft = FILETIME::default();
+    unsafe {
+        let _ = GetSystemTimes(Some(&mut idle_ft), Some(&mut kernel_ft), Some(&mut user_ft));
+    }
+    let idle = ft_to_u64(idle_ft);
+    let kernel = ft_to_u64(kernel_ft);
+    let user = ft_to_u64(user_ft);
+
+    let mut cpu_usage = 8.0f32;
+    let mut base_ghz = 3.2f32;
+    if let Ok(mut st) = METRICS_STATE.lock() {
+        if st.base_ghz <= 0.1 {
+            st.base_ghz = read_cpu_base_ghz();
+        }
+        base_ghz = st.base_ghz;
+        if st.last_kernel > 0 {
+            let idle_d = idle.saturating_sub(st.last_idle);
+            let kernel_d = kernel.saturating_sub(st.last_kernel);
+            let user_d = user.saturating_sub(st.last_user);
+            let sys_d = kernel_d.saturating_add(user_d);
+            if sys_d > 0 {
+                let active = sys_d.saturating_sub(idle_d);
+                cpu_usage = ((active as f64 / sys_d as f64) * 100.0).clamp(1.0, 100.0) as f32;
+            }
+        }
+        st.last_idle = idle;
+        st.last_kernel = kernel;
+        st.last_user = user;
+    }
+    let boost_ghz = base_ghz * (0.88 + (cpu_usage / 100.0) * 0.32);
+    let cpu_speed_ghz = (boost_ghz * 10.0).round() / 10.0;
+    (cpu_usage, cpu_speed_ghz, mem_usage, mem_used_gb, mem_total_gb)
+}
+
 pub fn get_system_metrics_internal() -> SystemMetrics {
         // 1. Memory
         let mut mem_used_gb = 8.0f32;

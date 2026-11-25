@@ -65,6 +65,92 @@ pub fn validate_ical_url(raw: &str) -> Result<String, String> {
     Ok(normalized)
 }
 
+pub(crate) fn is_disallowed_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            let oct = v4.octets();
+            let is_cgnat = oct[0] == 100 && (64..=127).contains(&oct[1]);
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_multicast()
+                || v4.is_broadcast()
+                || is_cgnat
+        }
+        std::net::IpAddr::V6(v6) => {
+            let seg0 = v6.segments()[0];
+            let mapped_disallowed = v6
+                .to_ipv4_mapped()
+                .map(|v4| is_disallowed_ip(std::net::IpAddr::V4(v4)))
+                .unwrap_or(false);
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (seg0 & 0xfe00) == 0xfc00
+                || (seg0 & 0xffc0) == 0xfe80
+                || mapped_disallowed
+        }
+    }
+}
+
+pub(crate) fn extract_https_host_port(url: &str) -> Option<(String, u16)> {
+    let rest = url
+        .get(..8)
+        .filter(|p| p.eq_ignore_ascii_case("https://"))
+        .and_then(|_| url.get(8..))?;
+    let authority = rest.split(&['/', '?', '#'][..]).next().unwrap_or("");
+    let host_port = authority.rsplit('@').next().unwrap_or(authority);
+    if host_port.starts_with('[') {
+        let end = host_port.find(']')?;
+        let host = host_port[1..end].to_ascii_lowercase();
+        let port = host_port
+            .get(end + 1..)
+            .and_then(|s| s.strip_prefix(':'))
+            .and_then(|p| p.parse::<u16>().ok())
+            .unwrap_or(443);
+        Some((host, port))
+    } else {
+        let mut parts = host_port.splitn(2, ':');
+        let host = parts.next()?.to_ascii_lowercase();
+        let port = parts
+            .next()
+            .and_then(|p| p.parse::<u16>().ok())
+            .unwrap_or(443);
+        Some((host, port))
+    }
+}
+
+pub(crate) fn validate_resolved_host_ips(url: &str) -> Result<(), String> {
+    use std::net::ToSocketAddrs;
+
+    let (host, port) = extract_https_host_port(url)
+        .ok_or_else(|| "URL tidak valid.".to_string())?;
+    if is_disallowed_ical_host(&host) {
+        return Err("Host lokal atau privat tidak diizinkan.".to_string());
+    }
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        if is_disallowed_ip(ip) {
+            return Err("Alamat IP lokal atau privat tidak diizinkan.".to_string());
+        }
+        return Ok(());
+    }
+    let addrs = (host.as_str(), port)
+        .to_socket_addrs()
+        .map_err(|_| "Gagal menyelesaikan DNS host tujuan.".to_string())?;
+    let mut saw_any = false;
+    for addr in addrs {
+        saw_any = true;
+        if is_disallowed_ip(addr.ip()) {
+            return Err("Host mengarah ke alamat IP lokal atau privat.".to_string());
+        }
+    }
+    if !saw_any {
+        return Err("Host tujuan tidak memiliki alamat IP valid.".to_string());
+    }
+    Ok(())
+}
+
 pub(crate) fn is_disallowed_ical_host(host: &str) -> bool {
     let h = host.trim().trim_end_matches('.').to_ascii_lowercase();
     if h.is_empty()
@@ -78,32 +164,13 @@ pub(crate) fn is_disallowed_ical_host(host: &str) -> bool {
         || h.starts_with("10.")
         || h.starts_with("192.168.")
         || h.starts_with("169.254.")
-        || h.starts_with("fc")
-        || h.starts_with("fd")
         || h.starts_with("fe80:")
         || h.starts_with("::ffff:")
     {
         return true;
     }
     if let Ok(ip) = h.parse::<std::net::IpAddr>() {
-        return match ip {
-            std::net::IpAddr::V4(v4) => {
-                v4.is_loopback()
-                    || v4.is_private()
-                    || v4.is_link_local()
-                    || v4.is_unspecified()
-                    || v4.is_multicast()
-            }
-            std::net::IpAddr::V6(v6) => {
-                let seg0 = v6.segments()[0];
-                v6.is_loopback()
-                    || v6.is_unspecified()
-                    || v6.is_multicast()
-                    || (seg0 & 0xfe00) == 0xfc00
-                    || (seg0 & 0xffc0) == 0xfe80
-                    || v6.to_ipv4_mapped().is_some()
-            }
-        };
+        return is_disallowed_ip(ip);
     }
     if let Some(rest) = h.strip_prefix("172.") {
         if let Some(second_octet) = rest.split('.').next().and_then(|s| s.parse::<u8>().ok()) {
@@ -391,7 +458,11 @@ fn expand_rrule_days(
             }
             "UNTIL" => {
                 if let Some(u) = parse_ics_datetime("", v.trim(), tz_offset_mins) {
-                    until_day = Some(u.day_serial);
+                    let effective_day = match (start.hhmm, u.hhmm) {
+                        (Some((sh, sm)), Some((uh, um))) if (sh, sm) > (uh, um) => u.day_serial - 1,
+                        _ => u.day_serial,
+                    };
+                    until_day = Some(effective_day);
                 }
             }
             "WKST" => {
@@ -711,24 +782,40 @@ pub fn fetch_ical_feed(
     today_ymd: (i32, u32, u32),
     tz_offset_mins: i32,
 ) -> Result<IcalFeedSnapshot, String> {
-    let url = validate_ical_url(raw_url)?;
+    let mut current_url = validate_ical_url(raw_url)?;
     let agent = ureq::AgentBuilder::new()
         .timeout(Duration::from_secs(10))
+        .redirects(0)
         .build();
 
-    let resp = agent
-        .get(&url)
-        .set("User-Agent", "Gili-Desktop-Widgets/1.0")
-        .set("Accept", "text/calendar, text/plain, */*")
-        .call()
-        .map_err(|err| match err {
-            ureq::Error::Status(code, _) => {
-                format!("Server kalender mengembalikan status HTTP {code}.")
-            }
-            ureq::Error::Transport(_) => {
-                "Gagal terhubung ke server kalender (periksa koneksi atau URL).".to_string()
-            }
-        })?;
+    let mut resp = None;
+    for _ in 0..=3 {
+        validate_resolved_host_ips(&current_url)?;
+        let r = agent
+            .get(&current_url)
+            .set("User-Agent", "Gili-Desktop-Widgets/1.0")
+            .set("Accept", "text/calendar, text/plain, */*")
+            .call()
+            .map_err(|err| match err {
+                ureq::Error::Status(code, _) => {
+                    format!("Server kalender mengembalikan status HTTP {code}.")
+                }
+                ureq::Error::Transport(_) => {
+                    "Gagal terhubung ke server kalender (periksa koneksi atau URL).".to_string()
+                }
+            })?;
+
+        if matches!(r.status(), 301 | 302 | 303 | 307 | 308) {
+            let loc = r
+                .header("Location")
+                .ok_or_else(|| "Redirect kalender tidak memiliki tujuan.".to_string())?;
+            current_url = validate_ical_url(loc)?;
+            continue;
+        }
+        resp = Some(r);
+        break;
+    }
+    let resp = resp.ok_or_else(|| "Terlalu banyak redirect pada feed kalender.".to_string())?;
 
     let mut buf = Vec::with_capacity(16 * 1024);
     resp.into_reader()
@@ -767,6 +854,11 @@ mod tests {
         assert!(validate_ical_url("https://127.0.0.1:8080/cal.ics").is_err());
         assert!(validate_ical_url("https://192.168.1.5/cal.ics").is_err());
         assert!(validate_ical_url("https://172.20.0.1/cal.ics").is_err());
+        assert!(validate_ical_url("https://[fc00::1]/cal.ics").is_err());
+        assert!(validate_ical_url("https://[fd12:3456::1]/cal.ics").is_err());
+        assert!(validate_ical_url("https://100.64.0.1/cal.ics").is_err());
+        assert!(validate_ical_url("https://fcm.googleapis.com/feed.ics").is_ok());
+        assert!(validate_ical_url("https://fdroid.org/events.ics").is_ok());
     }
 
     #[test]
@@ -826,5 +918,27 @@ mod tests {
         assert_eq!(standups.len(), 1);
         assert_eq!(standups[0].date_key.as_deref(), Some("2026-11-21"));
         assert_eq!(standups[0].time, "09:30");
+    }
+
+    #[test]
+    fn rrule_until_enforces_exact_time_of_day_boundary() {
+        let ics = "\
+BEGIN:VCALENDAR
+BEGIN:VEVENT
+SUMMARY:Morning Check
+DTSTART:20260501T090000Z
+RRULE:FREQ=DAILY;UNTIL=20260502T120000Z
+END:VEVENT
+BEGIN:VEVENT
+SUMMARY:Evening Check
+DTSTART:20260501T150000Z
+RRULE:FREQ=DAILY;UNTIL=20260502T120000Z
+END:VEVENT
+END:VCALENDAR";
+        let events = parse_ics_events(ics, (2026, 5, 1), 0);
+        let mornings: Vec<_> = events.iter().filter(|e| e.title == "Morning Check").collect();
+        let evenings: Vec<_> = events.iter().filter(|e| e.title == "Evening Check").collect();
+        assert_eq!(mornings.len(), 2, "09:00 <= 12:00 UNTIL includes May 2");
+        assert_eq!(evenings.len(), 1, "15:00 > 12:00 UNTIL excludes May 2");
     }
 }

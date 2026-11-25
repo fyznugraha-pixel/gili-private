@@ -1,14 +1,17 @@
-use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicU8, Ordering};
 use std::sync::OnceLock;
-use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Graphics::Gdi::{MonitorFromPoint, MONITOR_DEFAULTTONEAREST};
+use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     keybd_event, GetAsyncKeyState, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, VK_BACK, VK_CONTROL,
     VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, DispatchMessageW, GetMessageW, SetWindowsHookExW, TranslateMessage,
-    UnhookWindowsHookEx, HHOOK, KBDLLHOOKSTRUCT, MSG, WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP,
-    WM_SYSKEYDOWN, WM_SYSKEYUP,
+    CallNextHookEx, DispatchMessageW, GetCursorPos, GetMessageW, PostThreadMessageW,
+    SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx, HHOOK, KBDLLHOOKSTRUCT, MSG,
+    WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_QUIT, WM_SYSKEYDOWN, WM_SYSKEYUP,
 };
 
 use crate::taskbar_logger::log_taskbar_event;
@@ -18,6 +21,7 @@ use crate::taskbar_safety::{
 };
 
 static HOOK_HANDLE: AtomicIsize = AtomicIsize::new(0);
+static HOOK_THREAD_ID: AtomicU32 = AtomicU32::new(0);
 static WIN_KEY_MASK: AtomicU8 = AtomicU8::new(0);
 static WIN_KEY_INTERRUPTED: AtomicBool = AtomicBool::new(false);
 static HOTKEY_THREAD_STARTED: AtomicBool = AtomicBool::new(false);
@@ -348,10 +352,36 @@ unsafe extern "system" fn low_level_keyboard_proc(
             inject_neutral_key();
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_millis(10));
+                let scale = unsafe {
+                    let mut pt = POINT::default();
+                    let _ = GetCursorPos(&mut pt);
+                    let hmon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+                    let mut dpi_x: u32 = 96;
+                    let mut dpi_y: u32 = 96;
+                    if GetDpiForMonitor(hmon, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y).is_ok()
+                        && dpi_x >= 96
+                    {
+                        (dpi_x as f64 / 96.0).max(1.0)
+                    } else {
+                        1.0
+                    }
+                };
+                let edge = if crate::native_flags::is_native_taskbar_enabled() {
+                    crate::taskbar_native_bridge::current_dock_position_and_style()
+                        .0
+                        .to_string()
+                } else {
+                    let pos = crate::navbar_window::get_navbar_dock_geometry().position;
+                    if pos.is_empty() {
+                        "bottom".to_string()
+                    } else {
+                        pos
+                    }
+                };
                 crate::windows_tray_overflow::toggle_native_system_tray_overflow(
                     None,
-                    1.0,
-                    Some("bottom".to_string()),
+                    scale,
+                    Some(edge),
                 );
                 log_taskbar_event("tray_tersembunyi", "hotkey_trigger", "ok", None);
             });
@@ -370,10 +400,11 @@ pub fn init_taskbar_hotkey_layer(app_handle: tauri::AppHandle) {
         return;
     }
 
-    std::thread::Builder::new()
+    let spawn_res = std::thread::Builder::new()
         .name("gili_taskbar_hotkey_hook".into())
         .spawn(|| {
             unsafe {
+                HOOK_THREAD_ID.store(GetCurrentThreadId(), Ordering::SeqCst);
                 let hook = match SetWindowsHookExW(
                     WH_KEYBOARD_LL,
                     Some(low_level_keyboard_proc),
@@ -383,6 +414,8 @@ pub fn init_taskbar_hotkey_layer(app_handle: tauri::AppHandle) {
                     Ok(h) => h,
                     Err(e) => {
                         eprintln!("[Gili Taskbar Hotkey] Failed to set hook: {:?}", e);
+                        HOOK_THREAD_ID.store(0, Ordering::SeqCst);
+                        HOTKEY_THREAD_STARTED.store(false, Ordering::SeqCst);
                         return;
                     }
                 };
@@ -395,11 +428,18 @@ pub fn init_taskbar_hotkey_layer(app_handle: tauri::AppHandle) {
                     DispatchMessageW(&msg);
                 }
 
-                let _ = UnhookWindowsHookEx(hook);
-                HOOK_HANDLE.store(0, Ordering::SeqCst);
+                let prev = HOOK_HANDLE.swap(0, Ordering::SeqCst);
+                if prev != 0 {
+                    let _ = UnhookWindowsHookEx(HHOOK(prev as *mut _));
+                }
+                HOOK_THREAD_ID.store(0, Ordering::SeqCst);
+                HOTKEY_THREAD_STARTED.store(false, Ordering::SeqCst);
             }
-        })
-        .expect("Failed to spawn taskbar hotkey thread");
+        });
+    if let Err(e) = spawn_res {
+        eprintln!("[Gili Taskbar Hotkey] Failed to spawn hotkey thread: {:?}", e);
+        HOTKEY_THREAD_STARTED.store(false, Ordering::SeqCst);
+    }
 }
 
 pub fn cleanup_taskbar_hotkey_layer() {
@@ -409,6 +449,13 @@ pub fn cleanup_taskbar_hotkey_layer() {
             let _ = UnhookWindowsHookEx(HHOOK(handle as *mut _));
         }
     }
+    let tid = HOOK_THREAD_ID.swap(0, Ordering::SeqCst);
+    if tid != 0 {
+        unsafe {
+            let _ = PostThreadMessageW(tid, WM_QUIT, WPARAM(0), LPARAM(0));
+        }
+    }
+    HOTKEY_THREAD_STARTED.store(false, Ordering::SeqCst);
 }
 
 #[cfg(test)]

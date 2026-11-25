@@ -10,24 +10,7 @@
     "frontendDist": "../dist"
   },
   "app": {
-    "windows": [
-      {
-        "label": "main",
-        "title": "Gili",
-        "width": 820,
-        "height": 460,
-        "transparent": true,
-        "decorations": false,
-        "shadow": false,
-        "alwaysOnTop": true,
-        "skipTaskbar": true,
-        "visible": true,
-        "resizable": false,
-        "minimizable": false,
-        "maximizable": false,
-        "additionalBrowserArgs": "--autoplay-policy=no-user-gesture-required"
-      }
-    ],
+    "windows": [],
     "security": {
       "assetProtocol": {
         "enable": true,

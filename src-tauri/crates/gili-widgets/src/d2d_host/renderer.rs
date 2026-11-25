@@ -1141,6 +1141,29 @@ pub mod render {
             let dpi_q = (swap.dpi * 10.0).round() as u32;
             let mut transient_bitmaps: Vec<Option<ID2D1Bitmap1>> = vec![None; items.len()];
 
+            // Pre-bake offscreen text shadow/halo bitmaps before any BeginDraw() is active
+            // so SetTarget() is never called mid-frame (D2DERR_INVALID_CALL).
+            for item in items {
+                let effective_bg = if policy.high_contrast {
+                    BackgroundMode::Solid
+                } else if item.background_mode == BackgroundMode::Glass
+                    && (!policy.transparency_enabled || policy.power_saver)
+                {
+                    BackgroundMode::Solid
+                } else {
+                    item.background_mode
+                };
+                if (item.shadow_enabled || item.halo_enabled) && effective_bg == BackgroundMode::None {
+                    self.ensure_cached_text_shadow(
+                        res,
+                        item,
+                        policy.text_scale_factor * item.text_scale,
+                        dpi_scale,
+                        swap.dpi,
+                    );
+                }
+            }
+
             // Populate/update offscreen GPU bitmaps for static slots before main swap-chain pass
             for (idx, item) in items.iter().enumerate() {
                 let live_animated = item.widget_type == "audio_visualizer"
@@ -1354,7 +1377,7 @@ pub mod render {
             item: &WidgetRenderItem,
             edit_mode: bool,
             policy: &SystemVisualPolicy,
-            dpi_scale: f32,
+            _dpi_scale: f32,
             dt_sec: f32,
             cache_offset: Option<(f32, f32)>,
         ) {
@@ -1565,14 +1588,9 @@ pub mod render {
                 }
             }
 
-            // Cached shadow / halo bitmap pass for frameless legibility
+            // Cached shadow / halo bitmap pass for frameless legibility (pre-baked before BeginDraw)
             if (item.shadow_enabled || item.halo_enabled) && effective_bg == BackgroundMode::None {
-                self.draw_cached_text_shadow(
-                    res,
-                    item,
-                    policy.text_scale_factor * item.text_scale,
-                    dpi_scale,
-                );
+                self.draw_cached_text_shadow(res, item);
             }
 
             for (idx, node) in item.nodes.iter().enumerate() {
@@ -1674,13 +1692,14 @@ pub mod render {
             }
         }
 
-        /// Caches text shadow & optional halo in an offscreen D2D bitmap per slot so static frames never re-rasterize shadows.
-        fn draw_cached_text_shadow(
+        /// Pre-bakes text shadow & optional halo into an offscreen D2D bitmap outside any active BeginDraw().
+        fn ensure_cached_text_shadow(
             &mut self,
             res: &D2DDeviceResources,
             item: &WidgetRenderItem,
             text_scale: f32,
             dpi_scale: f32,
+            swap_dpi: f32,
         ) {
             let mut h = std::collections::hash_map::DefaultHasher::new();
             item.slot_id.hash(&mut h);
@@ -1695,6 +1714,7 @@ pub mod render {
             item.shadow_color.a.to_bits().hash(&mut h);
             text_scale.to_bits().hash(&mut h);
             dpi_scale.to_bits().hash(&mut h);
+            swap_dpi.to_bits().hash(&mut h);
             for node in &item.nodes {
                 if let SceneNode::Text {
                     content,
@@ -1726,169 +1746,175 @@ pub mod render {
                 .get(&item.slot_id)
                 .map(|c| c.key_hash != key_hash)
                 .unwrap_or(true);
+            if !needs_rebuild {
+                return;
+            }
 
             let pad = 6.0f32;
             let bmp_w = ((item.frame.w + pad * 2.0) * dpi_scale).ceil().max(1.0) as u32;
             let bmp_h = ((item.frame.h + pad * 2.0) * dpi_scale).ceil().max(1.0) as u32;
 
-            if needs_rebuild {
-                let props = D2D1_BITMAP_PROPERTIES1 {
-                    pixelFormat: D2D1_PIXEL_FORMAT {
-                        format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                        alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+            let props = D2D1_BITMAP_PROPERTIES1 {
+                pixelFormat: D2D1_PIXEL_FORMAT {
+                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                },
+                dpiX: swap_dpi,
+                dpiY: swap_dpi,
+                bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET,
+                ..Default::default()
+            };
+            let Ok(offscreen) = (unsafe {
+                res.d2d_context.CreateBitmap(
+                    D2D_SIZE_U {
+                        width: bmp_w,
+                        height: bmp_h,
                     },
-                    dpiX: 96.0 * dpi_scale,
-                    dpiY: 96.0 * dpi_scale,
-                    bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET,
-                    ..Default::default()
-                };
-                if let Ok(offscreen) = unsafe {
-                    res.d2d_context.CreateBitmap(
-                        D2D_SIZE_U {
-                            width: bmp_w,
-                            height: bmp_h,
-                        },
-                        None,
-                        0,
-                        &props,
-                    )
-                } {
-                    let prev_target = unsafe { res.d2d_context.GetTarget().ok() };
-                    let mut prev_transform = Matrix3x2::identity();
-                    unsafe {
-                        res.d2d_context.GetTransform(&mut prev_transform);
-                        res.d2d_context.SetTarget(&offscreen);
-                        res.d2d_context.SetTransform(&Matrix3x2::identity());
-                        res.d2d_context.Clear(Some(&D2D1_COLOR_F {
-                            r: 0.0,
-                            g: 0.0,
-                            b: 0.0,
-                            a: 0.0,
-                        }));
-                    }
+                    None,
+                    0,
+                    &props,
+                )
+            }) else {
+                return;
+            };
 
-                    let ox = item.frame.x - pad;
-                    let oy = item.frame.y - pad;
-                    for node in &item.nodes {
-                        if let SceneNode::Text {
-                            rect,
-                            content,
-                            font_size,
-                            font_weight,
-                            align,
-                            tabular_nums,
-                            max_lines,
-                            ..
-                        } = node
-                        {
-                            let scaled_size = font_size * text_scale;
-                            let Some((fmt, trim_sign)) = self.get_text_format_with_trim(
-                                res,
-                                &item.font_family,
-                                *font_weight,
-                                scaled_size,
-                                *align,
-                            ) else {
-                                continue;
-                            };
-                            let text_w: Vec<u16> = content.encode_utf16().collect();
-                            let Ok(layout) = (unsafe {
-                                res.dwrite_factory.CreateTextLayout(
-                                    &text_w,
-                                    &fmt,
-                                    rect.w.max(1.0),
-                                    rect.h.max(1.0),
-                                )
-                            }) else {
-                                continue;
-                            };
-                            if *max_lines == 1 {
-                                Self::apply_single_line_trimming(trim_sign.as_ref(), &layout);
+            unsafe {
+                res.d2d_context.SetTarget(&offscreen);
+                res.d2d_context.SetDpi(swap_dpi, swap_dpi);
+                res.d2d_context
+                    .SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+                res.d2d_context.BeginDraw();
+                res.d2d_context.SetTransform(&Matrix3x2::identity());
+                res.d2d_context.Clear(Some(&D2D1_COLOR_F {
+                    r: 0.0,
+                    g: 0.0,
+                    b: 0.0,
+                    a: 0.0,
+                }));
+            }
+
+            let ox = item.frame.x - pad;
+            let oy = item.frame.y - pad;
+            for node in &item.nodes {
+                if let SceneNode::Text {
+                    rect,
+                    content,
+                    font_size,
+                    font_weight,
+                    align,
+                    tabular_nums,
+                    max_lines,
+                    ..
+                } = node
+                {
+                    let scaled_size = font_size * text_scale;
+                    let Some((fmt, trim_sign)) = self.get_text_format_with_trim(
+                        res,
+                        &item.font_family,
+                        *font_weight,
+                        scaled_size,
+                        *align,
+                    ) else {
+                        continue;
+                    };
+                    let text_w: Vec<u16> = content.encode_utf16().collect();
+                    let Ok(layout) = (unsafe {
+                        res.dwrite_factory.CreateTextLayout(
+                            &text_w,
+                            &fmt,
+                            rect.w.max(1.0),
+                            rect.h.max(1.0),
+                        )
+                    }) else {
+                        continue;
+                    };
+                    if *max_lines == 1 {
+                        Self::apply_single_line_trimming(trim_sign.as_ref(), &layout);
+                    }
+                    if *tabular_nums {
+                        let _ = unsafe {
+                            layout.SetTypography(
+                                &res.tabular_typography,
+                                DWRITE_TEXT_RANGE {
+                                    startPosition: 0,
+                                    length: text_w.len() as u32,
+                                },
+                            )
+                        };
+                    }
+                    let local_x = rect.x - ox;
+                    let local_y = rect.y - oy;
+                    if item.shadow_enabled {
+                        let sc_near = item
+                            .shadow_color
+                            .with_alpha((item.shadow_color.a * 0.65).clamp(0.0, 0.72));
+                        let sc_soft = item
+                            .shadow_color
+                            .with_alpha((item.shadow_color.a * 0.30).clamp(0.0, 0.38));
+                        unsafe {
+                            self.brush.SetColor(&d2d_color(sc_soft));
+                            for (dx, dy) in [(-1.0, 2.2), (1.0, 2.2), (0.0, 3.0)] {
+                                res.d2d_context.DrawTextLayout(
+                                    D2D_POINT_2F {
+                                        x: local_x + dx,
+                                        y: local_y + dy,
+                                    },
+                                    &layout,
+                                    &self.brush,
+                                    D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                                );
                             }
-                            if *tabular_nums {
-                                let _ = unsafe {
-                                    layout.SetTypography(
-                                        &res.tabular_typography,
-                                        DWRITE_TEXT_RANGE {
-                                            startPosition: 0,
-                                            length: text_w.len() as u32,
-                                        },
-                                    )
-                                };
-                            }
-                            let local_x = rect.x - ox;
-                            let local_y = rect.y - oy;
-                            if item.shadow_enabled {
-                                let sc_near = item
-                                    .shadow_color
-                                    .with_alpha((item.shadow_color.a * 0.65).clamp(0.0, 0.72));
-                                let sc_soft = item
-                                    .shadow_color
-                                    .with_alpha((item.shadow_color.a * 0.30).clamp(0.0, 0.38));
-                                unsafe {
-                                    self.brush.SetColor(&d2d_color(sc_soft));
-                                    for (dx, dy) in [(-1.0, 2.2), (1.0, 2.2), (0.0, 3.0)] {
-                                        res.d2d_context.DrawTextLayout(
-                                            D2D_POINT_2F {
-                                                x: local_x + dx,
-                                                y: local_y + dy,
-                                            },
-                                            &layout,
-                                            &self.brush,
-                                            D2D1_DRAW_TEXT_OPTIONS_CLIP,
-                                        );
-                                    }
-                                    self.brush.SetColor(&d2d_color(sc_near));
-                                    res.d2d_context.DrawTextLayout(
-                                        D2D_POINT_2F {
-                                            x: local_x + 0.5,
-                                            y: local_y + 1.4,
-                                        },
-                                        &layout,
-                                        &self.brush,
-                                        D2D1_DRAW_TEXT_OPTIONS_CLIP,
-                                    );
-                                }
-                            }
-                            if item.halo_enabled {
-                                let mut hc = item.shadow_color;
-                                hc.a = (hc.a * 0.45).clamp(0.0, 0.65);
-                                unsafe {
-                                    self.brush.SetColor(&d2d_color(hc));
-                                    for (dx, dy) in
-                                        [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)]
-                                    {
-                                        res.d2d_context.DrawTextLayout(
-                                            D2D_POINT_2F {
-                                                x: local_x + dx,
-                                                y: local_y + dy,
-                                            },
-                                            &layout,
-                                            &self.brush,
-                                            D2D1_DRAW_TEXT_OPTIONS_CLIP,
-                                        );
-                                    }
-                                }
+                            self.brush.SetColor(&d2d_color(sc_near));
+                            res.d2d_context.DrawTextLayout(
+                                D2D_POINT_2F {
+                                    x: local_x + 0.5,
+                                    y: local_y + 1.4,
+                                },
+                                &layout,
+                                &self.brush,
+                                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                            );
+                        }
+                    }
+                    if item.halo_enabled {
+                        let mut hc = item.shadow_color;
+                        hc.a = (hc.a * 0.45).clamp(0.0, 0.65);
+                        unsafe {
+                            self.brush.SetColor(&d2d_color(hc));
+                            for (dx, dy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
+                                res.d2d_context.DrawTextLayout(
+                                    D2D_POINT_2F {
+                                        x: local_x + dx,
+                                        y: local_y + dy,
+                                    },
+                                    &layout,
+                                    &self.brush,
+                                    D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                                );
                             }
                         }
                     }
-
-                    unsafe {
-                        if let Some(t) = prev_target {
-                            res.d2d_context.SetTarget(&t);
-                        }
-                        res.d2d_context.SetTransform(&prev_transform);
-                    }
-                    self.shadow_cache.insert(
-                        item.slot_id.clone(),
-                        CachedBitmapEntry {
-                            key_hash,
-                            bitmap: offscreen,
-                        },
-                    );
                 }
             }
 
+            let end_ok = unsafe {
+                res.d2d_context.SetTransform(&Matrix3x2::identity());
+                res.d2d_context.EndDraw(None, None).is_ok()
+            };
+            if end_ok {
+                self.shadow_cache.insert(
+                    item.slot_id.clone(),
+                    CachedBitmapEntry {
+                        key_hash,
+                        bitmap: offscreen,
+                    },
+                );
+            }
+        }
+
+        /// Draws the pre-baked text shadow/halo bitmap during an active BeginDraw().
+        fn draw_cached_text_shadow(&self, res: &D2DDeviceResources, item: &WidgetRenderItem) {
+            let pad = 6.0f32;
             if let Some(entry) = self.shadow_cache.get(&item.slot_id) {
                 let dest = D2D_RECT_F {
                     left: item.frame.x - pad,

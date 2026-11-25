@@ -46,6 +46,7 @@ pub fn reconcile_deep_eco(app: &AppHandle, should_be_active: bool, cfg: &Standby
     }
 
     DEEP_ECO_ACTIVE.store(should_be_active, Ordering::SeqCst);
+    super::native_bridge::push_deep_eco_to_native(should_be_active);
     crate::desktop_widgets_bridge::engine().set_standby_paused(should_be_active);
     crate::shared_sampler::SharedSampler::global().set_standby_suspended(suspend_sampler);
     let _ = app.emit("standby:deep-eco-changed", should_be_active);
@@ -59,6 +60,7 @@ pub fn exit_deep_eco(app: &AppHandle) {
     if !DEEP_ECO_ACTIVE.swap(false, Ordering::SeqCst) {
         return;
     }
+    super::native_bridge::push_deep_eco_to_native(false);
     crate::desktop_widgets_bridge::engine().set_standby_paused(false);
     crate::shared_sampler::SharedSampler::global().set_standby_suspended(false);
     let _ = app.emit("standby:deep-eco-changed", false);

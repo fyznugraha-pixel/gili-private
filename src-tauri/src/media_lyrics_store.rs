@@ -2,8 +2,9 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 use tauri::{AppHandle, Emitter, Manager};
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default)]
@@ -72,6 +73,221 @@ static CURRENT_MEDIA: OnceLock<Arc<Mutex<MediaPayload>>> = OnceLock::new();
 static CURRENT_LYRICS: OnceLock<Arc<Mutex<Option<LyricsPayload>>>> = OnceLock::new();
 static OFFSETS_CACHE: OnceLock<Arc<Mutex<HashMap<String, f64>>>> = OnceLock::new();
 static OFFSETS_LOADED: OnceLock<Arc<Mutex<bool>>> = OnceLock::new();
+static LYRICS_FETCH_SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn encode_query_param(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len() * 2);
+    for &b in raw.as_bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else if b == b' ' {
+            out.push_str("%20");
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+pub fn parse_lrc_lines(raw: &str) -> Vec<LyricLinePayload> {
+    let mut out = Vec::new();
+    for line in raw.lines() {
+        let mut rest = line.trim();
+        let mut timestamps = Vec::new();
+        while rest.starts_with('[') {
+            let Some(end) = rest.find(']') else { break };
+            let tag = &rest[1..end];
+            if let Some((mm_s, ss_s)) = tag.split_once(':') {
+                if let (Ok(mm), Ok(ss)) = (mm_s.trim().parse::<f64>(), ss_s.trim().parse::<f64>()) {
+                    if mm.is_finite() && ss.is_finite() && mm >= 0.0 && ss >= 0.0 {
+                        timestamps.push(mm * 60.0 + ss);
+                    }
+                }
+            }
+            rest = rest[end + 1..].trim_start();
+        }
+        if timestamps.is_empty() {
+            continue;
+        }
+        let text = rest.trim().to_string();
+        for time in timestamps {
+            out.push(LyricLinePayload {
+                time,
+                text: text.clone(),
+                words: None,
+            });
+        }
+    }
+    out.sort_by(|a, b| a.time.partial_cmp(&b.time).unwrap_or(std::cmp::Ordering::Equal));
+    out
+}
+
+fn fetch_lrclib_lyrics_blocking(
+    artist: &str,
+    title: &str,
+    provider: &str,
+    offset: f64,
+) -> LyricsPayload {
+    let agent = ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(7))
+        .build();
+    let get_url = format!(
+        "https://lrclib.net/api/get?artist_name={}&track_name={}",
+        encode_query_param(artist),
+        encode_query_param(title)
+    );
+    let candidate = agent
+        .get(&get_url)
+        .set("User-Agent", "Gili-Native/5.2 (https://github.com/fyznugraha-pixel/notch-island)")
+        .call()
+        .ok()
+        .and_then(|r| r.into_string().ok())
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .or_else(|| {
+            let q = if artist.trim().is_empty() {
+                title.to_string()
+            } else {
+                format!("{artist} {title}")
+            };
+            let search_url = format!("https://lrclib.net/api/search?q={}", encode_query_param(&q));
+            agent
+                .get(&search_url)
+                .set("User-Agent", "Gili-Native/5.2")
+                .call()
+                .ok()
+                .and_then(|r| r.into_string().ok())
+                .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+                .and_then(|v| {
+                    let arr = v.as_array()?;
+                    arr.iter()
+                        .find(|item| item["syncedLyrics"].as_str().is_some_and(|s| !s.trim().is_empty()))
+                        .or_else(|| arr.first())
+                        .cloned()
+                })
+        });
+
+    let prov_id = if provider.trim().is_empty() {
+        "lrclib".to_string()
+    } else {
+        provider.to_string()
+    };
+
+    if let Some(v) = candidate {
+        if v["instrumental"].as_bool() == Some(true) {
+            return LyricsPayload {
+                artist: artist.to_string(),
+                title: title.to_string(),
+                state: "instrumental".to_string(),
+                synced: false,
+                lines: Vec::new(),
+                plain_lyrics: None,
+                provider: prov_id,
+                provider_name: "LRCLIB".to_string(),
+                offset,
+            };
+        }
+        if let Some(synced_raw) = v["syncedLyrics"].as_str().filter(|s| !s.trim().is_empty()) {
+            let lines = parse_lrc_lines(synced_raw);
+            if !lines.is_empty() {
+                return LyricsPayload {
+                    artist: artist.to_string(),
+                    title: title.to_string(),
+                    state: "synced".to_string(),
+                    synced: true,
+                    lines,
+                    plain_lyrics: v["plainLyrics"].as_str().map(|s| s.to_string()),
+                    provider: prov_id,
+                    provider_name: "LRCLIB".to_string(),
+                    offset,
+                };
+            }
+        }
+        if let Some(plain) = v["plainLyrics"].as_str().filter(|s| !s.trim().is_empty()) {
+            return LyricsPayload {
+                artist: artist.to_string(),
+                title: title.to_string(),
+                state: "plain".to_string(),
+                synced: false,
+                lines: Vec::new(),
+                plain_lyrics: Some(plain.to_string()),
+                provider: prov_id,
+                provider_name: "LRCLIB".to_string(),
+                offset,
+            };
+        }
+    }
+
+    LyricsPayload {
+        artist: artist.to_string(),
+        title: title.to_string(),
+        state: "not_found".to_string(),
+        synced: false,
+        lines: Vec::new(),
+        plain_lyrics: None,
+        provider: prov_id,
+        provider_name: "LRCLIB".to_string(),
+        offset,
+    }
+}
+
+pub fn spawn_native_lyrics_fetch(
+    app: AppHandle,
+    artist: String,
+    title: String,
+    provider: String,
+    force_refresh: bool,
+) {
+    if title.trim().is_empty() {
+        return;
+    }
+    let seq = LYRICS_FETCH_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
+    let offset = get_song_offset(&app, &artist, &title);
+    if force_refresh {
+        remove_disk_cached_lyrics(&app, &artist, &title);
+    }
+    let loading = LyricsPayload {
+        artist: artist.clone(),
+        title: title.clone(),
+        state: "loading".to_string(),
+        synced: false,
+        lines: Vec::new(),
+        plain_lyrics: None,
+        provider: provider.clone(),
+        provider_name: String::new(),
+        offset,
+    };
+    if let Ok(mut guard) = get_lyrics_store().lock() {
+        *guard = Some(loading.clone());
+    }
+    let _ = app.emit("lyrics:update", loading);
+    crate::miniplayer_native_bridge::notify_media_or_lyrics_changed();
+    crate::notch_native_bridge::notify_media_changed();
+    crate::standby_window::native_bridge::notify_media_changed();
+
+    std::thread::Builder::new()
+        .name("gili-native-lyrics-fetch".into())
+        .spawn(move || {
+            let result = fetch_lrclib_lyrics_blocking(&artist, &title, &provider, offset);
+            if LYRICS_FETCH_SEQ.load(Ordering::Acquire) != seq {
+                return;
+            }
+            let cur_media = get_current_media();
+            if normalize_track_key(&cur_media.artist, &cur_media.title)
+                != normalize_track_key(&artist, &title)
+            {
+                return;
+            }
+            let _ = save_disk_cached_lyrics(&app, &result);
+            if let Ok(mut guard) = get_lyrics_store().lock() {
+                *guard = Some(result.clone());
+            }
+            let _ = app.emit("lyrics:update", result);
+            crate::miniplayer_native_bridge::notify_media_or_lyrics_changed();
+            crate::notch_native_bridge::notify_media_changed();
+            crate::standby_window::native_bridge::notify_media_changed();
+        })
+        .ok();
+}
 
 fn get_media_store() -> &'static Arc<Mutex<MediaPayload>> {
     CURRENT_MEDIA.get_or_init(|| Arc::new(Mutex::new(MediaPayload::default())))
@@ -422,10 +638,25 @@ pub fn on_media_state_changed(
                 let lyrics_arc = get_lyrics_store();
                 let mut guard = lyrics_arc.lock().unwrap();
                 *guard = Some(loading_payload.clone());
+                drop(guard);
                 let _ = app.emit("lyrics:update", loading_payload);
+                if crate::native_flags::is_native_notch_enabled()
+                    || crate::native_flags::is_native_miniplayer_enabled()
+                {
+                    spawn_native_lyrics_fetch(
+                        app.clone(),
+                        artist.to_string(),
+                        title.to_string(),
+                        "auto".to_string(),
+                        false,
+                    );
+                }
             }
         }
     }
+    crate::miniplayer_native_bridge::notify_media_or_lyrics_changed();
+    crate::notch_native_bridge::notify_media_changed();
+    crate::standby_window::native_bridge::notify_media_changed();
 }
 
 pub fn on_media_progress(app: &AppHandle, position: f64, duration: f64) {
@@ -445,6 +676,9 @@ pub fn on_media_progress(app: &AppHandle, position: f64, duration: f64) {
     let payload = ProgressPayload { position, duration };
     let _ = app.emit("media:progress", payload.clone());
     let _ = app.emit("media-progress", payload);
+    crate::miniplayer_native_bridge::notify_progress(position, duration);
+    crate::notch_native_bridge::notify_progress(position, duration);
+    crate::standby_window::native_bridge::notify_media_changed();
 }
 
 // --- Tauri Commands ---
@@ -484,6 +718,8 @@ pub fn set_lyrics_offset(app: AppHandle, artist: String, title: String, offset: 
         }
     }
     let _ = app.emit("lyrics:offset-changed", offset);
+    crate::miniplayer_native_bridge::notify_media_or_lyrics_changed();
+    crate::notch_native_bridge::notify_media_changed();
     Ok(())
 }
 
@@ -515,6 +751,8 @@ pub fn store_lyrics_result(app: AppHandle, mut payload: LyricsPayload) -> Result
 
     // Broadcast lyrics:update to all windows
     let _ = app.emit("lyrics:update", payload);
+    crate::miniplayer_native_bridge::notify_media_or_lyrics_changed();
+    crate::notch_native_bridge::notify_media_changed();
     Ok(())
 }
 
@@ -545,6 +783,7 @@ pub fn broadcast_lyrics_loading(
         *guard = Some(payload.clone());
     }
     let _ = app.emit("lyrics:update", payload);
+    crate::miniplayer_native_bridge::notify_media_or_lyrics_changed();
     Ok(())
 }
 
@@ -612,5 +851,18 @@ mod tests {
         }"#;
         let entry: CachedLyricsEntry = serde_json::from_str(legacy).expect("legacy cache entry");
         assert_eq!(entry.cache_version, 0);
+    }
+
+    #[test]
+    fn parse_lrc_lines_handles_multi_timestamps_and_sorting() {
+        let raw = "[01:02.50][00:12.34]Chorus line\n[00:05.00]Intro\n[ar:Artist]\n";
+        let lines = parse_lrc_lines(raw);
+        assert_eq!(lines.len(), 3);
+        assert!((lines[0].time - 5.0).abs() < 0.01);
+        assert_eq!(lines[0].text, "Intro");
+        assert!((lines[1].time - 12.34).abs() < 0.01);
+        assert_eq!(lines[1].text, "Chorus line");
+        assert!((lines[2].time - 62.50).abs() < 0.01);
+        assert_eq!(lines[2].text, "Chorus line");
     }
 }

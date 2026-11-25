@@ -1,0 +1,24 @@
+[package]
+name = "gili-native-gfx"
+version = "0.1.0"
+edition = "2021"
+description = "Shared Direct2D 1.1, DirectWrite, DirectComposition, and offscreen PNG snapshot engine for native Gili"
+
+[dependencies]
+gili-core = { path = "../gili-core" }
+image = "0.25.10"
+windows-core = "0.58.0"
+windows = { version = "0.58.0", features = [
+    "Foundation_Numerics",
+    "Win32_Foundation",
+    "Win32_Graphics_Direct2D",
+    "Win32_Graphics_Direct2D_Common",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_DirectComposition",
+    "Win32_Graphics_DirectWrite",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Com",
+] }

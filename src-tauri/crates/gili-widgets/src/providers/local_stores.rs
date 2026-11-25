@@ -417,17 +417,18 @@ pub fn is_supported_photo_path(path: &Path) -> bool {
 }
 
 fn rebuild_photo_playlist(state: &mut PhotoSlideshowState, folder_items: Vec<String>) {
+    if state.folder_path.is_some() {
+        state
+            .manual_photos
+            .retain(|item| Path::new(item.trim()).is_file());
+    }
     let mut merged = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    if state.folder_path.is_none() {
-        for item in &state.manual_photos {
-            let key = item.trim().to_ascii_lowercase();
-            if !key.is_empty() && seen.insert(key) {
-                merged.push(item.trim().to_string());
-            }
+    for item in &state.manual_photos {
+        let key = item.trim().to_ascii_lowercase();
+        if !key.is_empty() && seen.insert(key) {
+            merged.push(item.trim().to_string());
         }
-    } else {
-        state.manual_photos.clear();
     }
     for item in folder_items {
         let key = item.trim().to_ascii_lowercase();
@@ -730,5 +731,27 @@ mod tests {
         tracker.toggle_project("p1", 1000);
         let csv = tracker.export_csv(1060);
         assert!(csv.contains("\"p1\",\"Riset Gili\",3725,\"01:02:05\""));
+    }
+
+    #[test]
+    fn add_manual_photos_preserves_picks_alongside_linked_folder() {
+        let dir = std::env::temp_dir().join("gili_widgets_photo_test");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let folder_img = dir.join("folder_a.png");
+        let manual_img = dir.join("picked_b.jpg");
+        fs::write(&folder_img, b"fake").unwrap();
+        fs::write(&manual_img, b"fake").unwrap();
+
+        let mut state = PhotoSlideshowState {
+            folder_path: Some(dir.to_string_lossy().to_string()),
+            ..Default::default()
+        };
+        let added = add_manual_photos(&mut state, vec![manual_img.to_string_lossy().to_string()]);
+        assert_eq!(added, 1);
+        assert_eq!(state.manual_photos.len(), 1);
+        assert_eq!(state.photos.len(), 2);
+        assert!(state.photos[0].ends_with("picked_b.jpg"));
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -11,7 +11,7 @@ import {
   getNotchSurfaceMetrics,
 } from "../../utils/notchGeometry";
 import { StartSearchGroup } from "./groups/StartSearchGroup";
-import { PinnedAppsGroup } from "./groups/PinnedAppsGroup";
+import { PinnedAppsGroup, type NavbarAppItem } from "./groups/PinnedAppsGroup";
 import { SystemTrayGroup } from "./groups/SystemTrayGroup";
 import { getNavbarModuleComponent } from "../../modules/moduleComponents";
 import {
@@ -41,6 +41,9 @@ interface NavbarDockProps {
   extraModules?: React.ReactNode;
   isPreview?: boolean;
   isHidden?: boolean;
+  parityApps?: NavbarAppItem[];
+  parityNow?: Date;
+  parityBattery?: { is_charging: boolean; percent: number } | null;
   onStartClick?: () => void;
   onSearchClick?: () => void;
   onControlCenterClick?: () => void;
@@ -75,6 +78,9 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
       extraModules,
       isPreview,
       isHidden = false,
+      parityApps,
+      parityNow,
+      parityBattery,
       onStartClick,
       onSearchClick,
       onControlCenterClick,
@@ -896,6 +902,7 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
             isLightSurface={isLightSurface}
             showPinnedApps={hasModule("pinnedApps")}
             showRunningApps={hasModule("runningApps")}
+            parityApps={parityApps}
             onPreviewStateChange={onPreviewStateChange}
             onAppClick={handleAppClick}
           />
@@ -919,6 +926,8 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
             position={pos}
             isHidden={effectiveHidden}
             isPreview={isPreview}
+            parityNow={parityNow}
+            parityBattery={parityBattery}
             onControlCenterClick={onControlCenterClick}
             onNotificationsClick={onNotificationsClick}
             onClockClick={onClockClick}

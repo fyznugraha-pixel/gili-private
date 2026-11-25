@@ -302,6 +302,70 @@ pub fn compute_adaptive_target_fps_with_standby(
     (0, None)
 }
 
+/// Computes the physical-pixel window region rectangles for a monitor surface.
+/// Returning `None` requests a full-surface (NULL) region during drag, inline edit, or board mode.
+/// Returning `Some(rects)` restricts the HWND strictly to widget bounds so empty desktop areas
+/// pass clicks and right-clicks natively to `explorer.exe` across process boundaries.
+pub(crate) fn compute_surface_window_region_rects(
+    items: &[WidgetRenderItem],
+    add_btn_rect: Option<RectF>,
+    edit_mode: bool,
+    board_visible: bool,
+    interactive_full_surface: bool,
+    dpi: f32,
+    width_px: u32,
+    height_px: u32,
+) -> Option<Vec<(i32, i32, i32, i32)>> {
+    if board_visible || interactive_full_surface {
+        return None;
+    }
+
+    let scale = dpi.max(96.0) / 96.0;
+    let max_w = width_px.max(1) as i32;
+    let max_h = height_px.max(1) as i32;
+    // Leave enough margin for drop shadows, frameless halos, edit remove badges, and jiggle tilt.
+    let pad_dip = if edit_mode { 22.0 } else { 18.0 };
+
+    let mut rects = Vec::with_capacity(items.len() + usize::from(add_btn_rect.is_some()));
+    for item in items {
+        let base = if item.background_mode == crate::config::BackgroundMode::None {
+            item.visual_content_bounds()
+        } else {
+            item.frame
+        };
+        let l = ((base.x - pad_dip) * scale).floor().clamp(0.0, max_w as f32) as i32;
+        let t = ((base.y - pad_dip) * scale).floor().clamp(0.0, max_h as f32) as i32;
+        let r = ((base.x + base.w + pad_dip) * scale)
+            .ceil()
+            .clamp(0.0, max_w as f32) as i32;
+        let b = ((base.y + base.h + pad_dip) * scale)
+            .ceil()
+            .clamp(0.0, max_h as f32) as i32;
+        if r > l && b > t {
+            rects.push((l, t, r, b));
+        }
+    }
+
+    if edit_mode {
+        if let Some(btn) = add_btn_rect {
+            let btn_pad = 8.0;
+            let l = ((btn.x - btn_pad) * scale).floor().clamp(0.0, max_w as f32) as i32;
+            let t = ((btn.y - btn_pad) * scale).floor().clamp(0.0, max_h as f32) as i32;
+            let r = ((btn.x + btn.w + btn_pad) * scale)
+                .ceil()
+                .clamp(0.0, max_w as f32) as i32;
+            let b = ((btn.y + btn.h + btn_pad) * scale)
+                .ceil()
+                .clamp(0.0, max_h as f32) as i32;
+            if r > l && b > t {
+                rects.push((l, t, r, b));
+            }
+        }
+    }
+
+    Some(rects)
+}
+
 #[cfg(windows)]
 pub fn spawn_native_host_thread(
     shared: Arc<Mutex<HostSharedState>>,
@@ -336,7 +400,8 @@ mod win_host {
     use windows::core::{w, HSTRING, PCWSTR};
     use windows::Win32::Foundation::{BOOL, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
     use windows::Win32::Graphics::Gdi::{
-        EnumDisplayMonitors, GetMonitorInfoW, ScreenToClient, HDC, HMONITOR, MONITORINFOEXW,
+        CombineRgn, CreateRectRgn, DeleteObject, EnumDisplayMonitors, GetMonitorInfoW,
+        ScreenToClient, SetWindowRgn, HDC, HGDIOBJ, HMONITOR, HRGN, MONITORINFOEXW, RGN_OR,
     };
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::System::Threading::GetCurrentThreadId;
@@ -344,19 +409,20 @@ mod win_host {
         GetDpiForWindow, SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        GetAsyncKeyState, ReleaseCapture, SetCapture, SetFocus, VK_ESCAPE, VK_LBUTTON, VK_RETURN,
+        GetAsyncKeyState, ReleaseCapture, SetCapture, SetFocus, VK_ESCAPE, VK_LBUTTON, VK_MBUTTON,
+        VK_RBUTTON, VK_RETURN,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-        DispatchMessageW, EnumWindows, FindWindowExW, FindWindowW, GetCursorPos, GetWindow,
-        GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW, IsIconic, IsWindowVisible,
-        MsgWaitForMultipleObjects, PeekMessageW, PostMessageW, RegisterClassExW,
+        DispatchMessageW, EnumWindows, FindWindowExW, FindWindowW, GetClassNameW, GetCursorPos,
+        GetWindow, GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW, IsIconic,
+        IsWindowVisible, MsgWaitForMultipleObjects, PeekMessageW, PostMessageW, RegisterClassExW,
         SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow, TrackPopupMenu,
-        TranslateMessage, CS_DBLCLKS, ES_AUTOHSCROLL, GWLP_HWNDPARENT, GWL_EXSTYLE, GW_HWNDPREV,
-        HTCLIENT, HTTRANSPARENT, HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, MF_SEPARATOR,
-        MF_STRING, MSG, PM_REMOVE, QS_ALLINPUT, SET_WINDOW_POS_FLAGS, SWP_HIDEWINDOW,
-        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE,
-        SW_SHOWNOACTIVATE, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, WINDOWPOS,
+        TranslateMessage, WindowFromPoint, CS_DBLCLKS, ES_AUTOHSCROLL, GWLP_HWNDPARENT,
+        GWL_EXSTYLE, GW_HWNDPREV, HTCLIENT, HTTRANSPARENT, HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOP,
+        HWND_TOPMOST, MF_SEPARATOR, MF_STRING, MSG, PM_REMOVE, QS_ALLINPUT, SET_WINDOW_POS_FLAGS,
+        SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
+        SW_HIDE, SW_SHOWNOACTIVATE, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, WINDOWPOS,
         WM_CAPTURECHANGED, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_GETOBJECT, WM_KEYDOWN,
         WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_NULL,
         WM_POWERBROADCAST, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_SHOWWINDOW, WM_WINDOWPOSCHANGING,
@@ -384,6 +450,7 @@ mod win_host {
     static DESKTOP_OWNER_RAW: AtomicIsize = AtomicIsize::new(0);
     static FORCE_REDRAW_FLAG: AtomicBool = AtomicBool::new(true);
     static SHOULD_EXIT_FLAG: AtomicBool = AtomicBool::new(false);
+    static SUPPRESS_DESTROY_EXIT: AtomicBool = AtomicBool::new(false);
     static REFRESH_ENV_FLAG: AtomicBool = AtomicBool::new(false);
     static SCREEN_OFF_FLAG: AtomicBool = AtomicBool::new(false);
 
@@ -396,6 +463,8 @@ mod win_host {
         cur_y: f32,
         item_w: f32,
         item_h: f32,
+        work_min_x_dip: f32,
+        work_min_y_dip: f32,
         work_w_dip: f32,
         work_h_dip: f32,
     }
@@ -411,6 +480,8 @@ mod win_host {
         item_y: f32,
         item_w: f32,
         item_h: f32,
+        work_min_x_dip: f32,
+        work_min_y_dip: f32,
         work_w_dip: f32,
         work_h_dip: f32,
         can_drag: bool,
@@ -431,6 +502,7 @@ mod win_host {
         last_visible: bool,
         last_board_mode: bool,
         last_owner_hwnd: isize,
+        last_region: Option<Option<Vec<(i32, i32, i32, i32)>>>,
     }
 
     struct HostThreadState {
@@ -510,6 +582,78 @@ mod win_host {
 
     fn is_lbutton_down() -> bool {
         unsafe { (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0 }
+    }
+
+    fn is_any_mouse_button_down() -> bool {
+        unsafe {
+            ((GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0)
+                || ((GetAsyncKeyState(VK_RBUTTON.0 as i32) as u16 & 0x8000) != 0)
+                || ((GetAsyncKeyState(VK_MBUTTON.0 as i32) as u16 & 0x8000) != 0)
+        }
+    }
+
+    fn is_popup_menu_window_at(pt: POINT) -> bool {
+        unsafe {
+            let hit_hwnd = WindowFromPoint(pt);
+            if hit_hwnd.0.is_null() {
+                return false;
+            }
+            let mut cls = [0u16; 32];
+            let len = GetClassNameW(hit_hwnd, &mut cls);
+            len > 0 && String::from_utf16_lossy(&cls[..len as usize]) == "#32768"
+        }
+    }
+
+    fn is_point_hitting_widget_surface(
+        surfaces: &[MonitorSurface],
+        pt: POINT,
+        edit_mode: bool,
+    ) -> bool {
+        let top_hwnd = unsafe { WindowFromPoint(pt) };
+        for surf in surfaces {
+            if top_hwnd != surf.hwnd {
+                continue;
+            }
+            let mut client_pt = pt;
+            let _ = unsafe { ScreenToClient(surf.hwnd, &mut client_pt) };
+            let dpi = unsafe { (GetDpiForWindow(surf.hwnd) as f32).max(96.0) };
+            let px = client_pt.x as f32 * 96.0 / dpi;
+            let py = client_pt.y as f32 * 96.0 / dpi;
+            if hit_test_scene(&surf.items, edit_mode, surf.add_btn_rect, px, py)
+                != HitTestResult::Transparent
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Applies an HRGN hit/clip mask strictly outside `HOST_STATE` borrows.
+    /// Windows takes ownership of `HRGN` when `SetWindowRgn` succeeds (non-zero return).
+    fn apply_surface_window_region(hwnd: HWND, region: &Option<Vec<(i32, i32, i32, i32)>>) {
+        unsafe {
+            match region {
+                None => {
+                    let _ = SetWindowRgn(hwnd, HRGN::default(), false);
+                }
+                Some(rects) => {
+                    let combined = CreateRectRgn(0, 0, 0, 0);
+                    if combined.0.is_null() {
+                        return;
+                    }
+                    for &(l, t, r, b) in rects {
+                        let part = CreateRectRgn(l, t, r, b);
+                        if !part.0.is_null() {
+                            let _ = CombineRgn(combined, combined, part, RGN_OR);
+                            let _ = DeleteObject(HGDIOBJ(part.0));
+                        }
+                    }
+                    if SetWindowRgn(hwnd, combined, false) == 0 {
+                        let _ = DeleteObject(HGDIOBJ(combined.0));
+                    }
+                }
+            }
+        }
     }
 
     fn cursor_pos_dip(hwnd: HWND) -> Option<(f32, f32)> {
@@ -610,10 +754,12 @@ mod win_host {
         fallback_hwnd: HWND,
     ) -> Option<(Arc<Mutex<HostSharedState>>, WidgetHostEvent)> {
         if let Some(drag) = st.dragging.take() {
-            let max_x = (drag.work_w_dip - drag.item_w - 8.0).max(8.0);
-            let max_y = (drag.work_h_dip - drag.item_h - 8.0).max(8.0);
-            let final_x = ((drag.cur_x / 2.0).round() * 2.0).clamp(8.0, max_x);
-            let final_y = ((drag.cur_y / 2.0).round() * 2.0).clamp(8.0, max_y);
+            let min_x = drag.work_min_x_dip + 8.0;
+            let min_y = drag.work_min_y_dip + 8.0;
+            let max_x = (drag.work_min_x_dip + drag.work_w_dip - drag.item_w - 8.0).max(min_x);
+            let max_y = (drag.work_min_y_dip + drag.work_h_dip - drag.item_h - 8.0).max(min_y);
+            let final_x = ((drag.cur_x / 2.0).round() * 2.0).clamp(min_x, max_x);
+            let final_y = ((drag.cur_y / 2.0).round() * 2.0).clamp(min_y, max_y);
 
             let mutated_cfg = if let Ok(mut sh) = st.shared.lock() {
                 let scale = sh.config.grid_scale;
@@ -663,11 +809,19 @@ mod win_host {
                     RectF::new(final_x, final_y, drag.item_w, drag.item_h),
                     moved_offset,
                     &others,
-                    drag.work_w_dip,
-                    drag.work_h_dip,
+                    drag.work_min_x_dip + drag.work_w_dip,
+                    drag.work_min_y_dip + drag.work_h_dip,
                     scale,
                 );
-                let (col, row) = snap_position_to_grid(safe_x, safe_y, scale, 32.0, 48.0);
+                let safe_x = safe_x.clamp(min_x, max_x);
+                let safe_y = safe_y.clamp(min_y, max_y);
+                let (col, row) = snap_position_to_grid(
+                    safe_x,
+                    safe_y,
+                    scale,
+                    drag.work_min_x_dip + 32.0,
+                    drag.work_min_y_dip + 48.0,
+                );
                 if let Some(slot) = sh
                     .config
                     .slots
@@ -801,8 +955,16 @@ mod win_host {
                 let r = info.monitorInfo.rcMonitor;
                 let w = info.monitorInfo.rcWork;
                 let is_primary = (info.monitorInfo.dwFlags & 1) != 0;
+                let dev_len = info
+                    .szDevice
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(info.szDevice.len());
+                let dev_name = String::from_utf16_lossy(&info.szDevice[..dev_len]);
                 let id = if is_primary {
                     "primary".to_string()
+                } else if !dev_name.trim().is_empty() {
+                    dev_name.trim().to_string()
                 } else {
                     format!("monitor_{}", list.len())
                 };
@@ -941,7 +1103,9 @@ mod win_host {
                 return DefWindowProcW(hwnd, msg, wparam, lparam);
             }
             WM_DESTROY => {
-                SHOULD_EXIT_FLAG.store(true, Ordering::Relaxed);
+                if !SUPPRESS_DESTROY_EXIT.load(Ordering::Acquire) {
+                    SHOULD_EXIT_FLAG.store(true, Ordering::Relaxed);
+                }
                 return LRESULT(0);
             }
             WM_CAPTURECHANGED => {
@@ -1039,9 +1203,14 @@ mod win_host {
                     }
                     match hit_res {
                         HitTestResult::Transparent => {
-                            if board_visible {
+                            if board_visible || edit_mode {
                                 if let Ok(mut sh) = st.shared.lock() {
-                                    sh.board_visible = false;
+                                    if board_visible {
+                                        sh.board_visible = false;
+                                    }
+                                    if edit_mode {
+                                        sh.edit_mode = false;
+                                    }
                                 }
                                 FORCE_REDRAW_FLAG.store(true, Ordering::Relaxed);
                             }
@@ -1091,6 +1260,10 @@ mod win_host {
                             }
 
                             if let Some(surf) = st.surfaces.iter().find(|s| s.hwnd == hwnd) {
+                                let work_min_x_dip =
+                                    ((surf.info.work_x - surf.info.x) as f32 * 96.0 / dpi).max(0.0);
+                                let work_min_y_dip =
+                                    ((surf.info.work_y - surf.info.y) as f32 * 96.0 / dpi).max(0.0);
                                 let work_w_dip = surf.info.work_w as f32 * 96.0 / dpi;
                                 let work_h_dip = surf.info.work_h as f32 * 96.0 / dpi;
                                 if let Some(item) = surf.items.iter().find(|i| i.slot_id == slot_id)
@@ -1105,6 +1278,8 @@ mod win_host {
                                             cur_y: item.frame.y,
                                             item_w: item.frame.w,
                                             item_h: item.frame.h,
+                                            work_min_x_dip,
+                                            work_min_y_dip,
                                             work_w_dip,
                                             work_h_dip,
                                         });
@@ -1122,6 +1297,8 @@ mod win_host {
                                             item_y: item.frame.y,
                                             item_w: item.frame.w,
                                             item_h: item.frame.h,
+                                            work_min_x_dip,
+                                            work_min_y_dip,
                                             work_w_dip,
                                             work_h_dip,
                                             can_drag: !locked,
@@ -1138,6 +1315,19 @@ mod win_host {
                 // Execute Win32 calls & host events strictly OUTSIDE HOST_STATE borrow and shared lock
                 if let Some(prev) = close_prev_editor {
                     let _ = read_and_close_inline_editor(prev);
+                }
+                if should_capture || spawn_editor_req.is_some() {
+                    // Unlock full monitor region immediately so dragging or inline editing never clips.
+                    HOST_STATE.with(|cell| {
+                        if let Ok(mut b) = cell.try_borrow_mut() {
+                            if let Some(st) = b.as_mut() {
+                                if let Some(surf) = st.surfaces.iter_mut().find(|s| s.hwnd == hwnd) {
+                                    surf.last_region = Some(None);
+                                }
+                            }
+                        }
+                    });
+                    apply_surface_window_region(hwnd, &None);
                 }
                 if should_capture {
                     unsafe {
@@ -1185,17 +1375,21 @@ mod win_host {
                             if let Some(p) = st.pending_press.take() {
                                 let off_x = p.start_x - p.item_x;
                                 let off_y = p.start_y - p.item_y;
-                                let max_x = (p.work_w_dip - p.item_w - 8.0).max(8.0);
-                                let max_y = (p.work_h_dip - p.item_h - 8.0).max(8.0);
+                                let min_x = p.work_min_x_dip + 8.0;
+                                let min_y = p.work_min_y_dip + 8.0;
+                                let max_x = (p.work_min_x_dip + p.work_w_dip - p.item_w - 8.0).max(min_x);
+                                let max_y = (p.work_min_y_dip + p.work_h_dip - p.item_h - 8.0).max(min_y);
                                 st.dragging = Some(ActiveDrag {
                                     hwnd: p.hwnd,
                                     slot_id: p.slot_id,
                                     offset_x: off_x,
                                     offset_y: off_y,
-                                    cur_x: (px - off_x).clamp(8.0, max_x),
-                                    cur_y: (py - off_y).clamp(8.0, max_y),
+                                    cur_x: (px - off_x).clamp(min_x, max_x),
+                                    cur_y: (py - off_y).clamp(min_y, max_y),
                                     item_w: p.item_w,
                                     item_h: p.item_h,
+                                    work_min_x_dip: p.work_min_x_dip,
+                                    work_min_y_dip: p.work_min_y_dip,
                                     work_w_dip: p.work_w_dip,
                                     work_h_dip: p.work_h_dip,
                                 });
@@ -1206,10 +1400,12 @@ mod win_host {
 
                     if let Some(drag) = st.dragging.as_mut() {
                         if drag.hwnd == hwnd {
-                            let max_x = (drag.work_w_dip - drag.item_w - 8.0).max(8.0);
-                            let max_y = (drag.work_h_dip - drag.item_h - 8.0).max(8.0);
-                            drag.cur_x = (px - drag.offset_x).clamp(8.0, max_x);
-                            drag.cur_y = (py - drag.offset_y).clamp(8.0, max_y);
+                            let min_x = drag.work_min_x_dip + 8.0;
+                            let min_y = drag.work_min_y_dip + 8.0;
+                            let max_x = (drag.work_min_x_dip + drag.work_w_dip - drag.item_w - 8.0).max(min_x);
+                            let max_y = (drag.work_min_y_dip + drag.work_h_dip - drag.item_h - 8.0).max(min_y);
+                            drag.cur_x = (px - drag.offset_x).clamp(min_x, max_x);
+                            drag.cur_y = (py - drag.offset_y).clamp(min_y, max_y);
                             FORCE_REDRAW_FLAG.store(true, Ordering::Relaxed);
                         }
                     }
@@ -1726,6 +1922,8 @@ mod win_host {
         };
         let dpi = unsafe { (GetDpiForWindow(hwnd) as f32).max(96.0) };
         let swap = MonitorSwapChain::create(res, hwnd, info.width_px, info.height_px, dpi)?;
+        // Start with an empty HRGN so the empty desktop stays 100% pass-through before first render.
+        apply_surface_window_region(hwnd, &Some(Vec::new()));
         Ok(MonitorSurface {
             info,
             hwnd,
@@ -1735,6 +1933,7 @@ mod win_host {
             last_visible: false,
             last_board_mode: false,
             last_owner_hwnd: desktop_owner.map(|h| h.0 as isize).unwrap_or(0),
+            last_region: Some(Some(Vec::new())),
         })
     }
 
@@ -1813,6 +2012,9 @@ mod win_host {
         let mut minute_tick_dirty = false;
         let mut has_rendered_initial = false;
         let mut prev_spring_active = false;
+        let mut prev_edit_mode = false;
+        let mut edit_click_armed = false;
+        let mut prev_edit_mouse_down = false;
         let mut last_target_fps: u32 = 0;
         let mut config_needs_collision_check = true;
         let mut local_data_rev: u64 = 0;
@@ -1900,17 +2102,21 @@ mod win_host {
                                 if let Some(p) = st.pending_press.take() {
                                     let off_x = p.start_x - p.item_x;
                                     let off_y = p.start_y - p.item_y;
-                                    let max_x = (p.work_w_dip - p.item_w - 8.0).max(8.0);
-                                    let max_y = (p.work_h_dip - p.item_h - 8.0).max(8.0);
+                                    let min_x = p.work_min_x_dip + 8.0;
+                                    let min_y = p.work_min_y_dip + 8.0;
+                                    let max_x = (p.work_min_x_dip + p.work_w_dip - p.item_w - 8.0).max(min_x);
+                                    let max_y = (p.work_min_y_dip + p.work_h_dip - p.item_h - 8.0).max(min_y);
                                     st.dragging = Some(ActiveDrag {
                                         hwnd: p.hwnd,
                                         slot_id: p.slot_id,
                                         offset_x: off_x,
                                         offset_y: off_y,
-                                        cur_x: (px - off_x).clamp(8.0, max_x),
-                                        cur_y: (py - off_y).clamp(8.0, max_y),
+                                        cur_x: (px - off_x).clamp(min_x, max_x),
+                                        cur_y: (py - off_y).clamp(min_y, max_y),
                                         item_w: p.item_w,
                                         item_h: p.item_h,
+                                        work_min_x_dip: p.work_min_x_dip,
+                                        work_min_y_dip: p.work_min_y_dip,
                                         work_w_dip: p.work_w_dip,
                                         work_h_dip: p.work_h_dip,
                                     });
@@ -1921,10 +2127,12 @@ mod win_host {
                     }
                     if let Some(drag) = st.dragging.as_mut() {
                         if let Some((px, py)) = cursor_pos_dip(drag.hwnd) {
-                            let max_x = (drag.work_w_dip - drag.item_w - 8.0).max(8.0);
-                            let max_y = (drag.work_h_dip - drag.item_h - 8.0).max(8.0);
-                            let nx = (px - drag.offset_x).clamp(8.0, max_x);
-                            let ny = (py - drag.offset_y).clamp(8.0, max_y);
+                            let min_x = drag.work_min_x_dip + 8.0;
+                            let min_y = drag.work_min_y_dip + 8.0;
+                            let max_x = (drag.work_min_x_dip + drag.work_w_dip - drag.item_w - 8.0).max(min_x);
+                            let max_y = (drag.work_min_y_dip + drag.work_h_dip - drag.item_h - 8.0).max(min_y);
+                            let nx = (px - drag.offset_x).clamp(min_x, max_x);
+                            let ny = (py - drag.offset_y).clamp(min_y, max_y);
                             if (nx - drag.cur_x).abs() > 0.25 || (ny - drag.cur_y).abs() > 0.25 {
                                 drag.cur_x = nx;
                                 drag.cur_y = ny;
@@ -2105,10 +2313,14 @@ mod win_host {
                         );
                     }
                 }
-                for h in hwnds_to_destroy {
-                    unsafe {
-                        let _ = DestroyWindow(h);
+                if !hwnds_to_destroy.is_empty() {
+                    SUPPRESS_DESTROY_EXIT.store(true, Ordering::SeqCst);
+                    for h in hwnds_to_destroy {
+                        unsafe {
+                            let _ = DestroyWindow(h);
+                        }
                     }
+                    SUPPRESS_DESTROY_EXIT.store(false, Ordering::SeqCst);
                 }
                 renderer.prune_monitors(&active_mon_ids);
 
@@ -2177,10 +2389,14 @@ mod win_host {
                         .unwrap_or_default()
                 });
                 // DestroyWindow sends WM_DESTROY synchronously; HOST_STATE is already dropped here!
-                for h in hwnds_to_destroy {
-                    unsafe {
-                        let _ = DestroyWindow(h);
+                if !hwnds_to_destroy.is_empty() {
+                    SUPPRESS_DESTROY_EXIT.store(true, Ordering::SeqCst);
+                    for h in hwnds_to_destroy {
+                        unsafe {
+                            let _ = DestroyWindow(h);
+                        }
                     }
+                    SUPPRESS_DESTROY_EXIT.store(false, Ordering::SeqCst);
                 }
                 if let Ok(mut sh) = shared.lock() {
                     sh.metrics.running = false;
@@ -2225,6 +2441,70 @@ mod win_host {
                 && fullscreen_or_game_active
                 && !board_visible)
                 || (standby_paused && !board_visible);
+
+            // Exit jiggle/edit mode immediately when the user clicks anywhere outside a widget.
+            let mut edit_mode = edit_mode;
+            if edit_mode && visible_now && !render_paused {
+                let mouse_down = is_any_mouse_button_down();
+                if !prev_edit_mode {
+                    edit_click_armed = !mouse_down;
+                    prev_edit_mouse_down = mouse_down;
+                } else if !edit_click_armed {
+                    if !mouse_down {
+                        edit_click_armed = true;
+                    }
+                    prev_edit_mouse_down = mouse_down;
+                } else {
+                    if mouse_down && !prev_edit_mouse_down {
+                        let can_check = HOST_STATE.with(|cell| {
+                            cell.try_borrow()
+                                .ok()
+                                .and_then(|b| {
+                                    b.as_ref().map(|st| {
+                                        st.dragging.is_none()
+                                            && st.pending_press.is_none()
+                                            && st.inline_editor.is_none()
+                                    })
+                                })
+                                .unwrap_or(false)
+                        });
+                        if can_check {
+                            let mut pt = POINT::default();
+                            if unsafe { GetCursorPos(&mut pt).is_ok() }
+                                && !is_popup_menu_window_at(pt)
+                            {
+                                let hit_inside = HOST_STATE.with(|cell| {
+                                    cell.try_borrow()
+                                        .ok()
+                                        .and_then(|b| {
+                                            b.as_ref().map(|st| {
+                                                is_point_hitting_widget_surface(
+                                                    &st.surfaces,
+                                                    pt,
+                                                    true,
+                                                )
+                                            })
+                                        })
+                                        .unwrap_or(false)
+                                });
+                                if !hit_inside {
+                                    if let Ok(mut sh) = shared.lock() {
+                                        sh.edit_mode = false;
+                                    }
+                                    edit_mode = false;
+                                    edit_click_armed = false;
+                                    FORCE_REDRAW_FLAG.store(true, Ordering::Relaxed);
+                                }
+                            }
+                        }
+                    }
+                    prev_edit_mouse_down = mouse_down;
+                }
+            } else {
+                edit_click_armed = false;
+                prev_edit_mouse_down = false;
+            }
+            prev_edit_mode = edit_mode;
 
             STAY_BOTTOM_MODE.store(!board_visible, Ordering::Relaxed);
             WANT_VISIBLE_MODE.store(visible_now, Ordering::Relaxed);
@@ -2489,6 +2769,10 @@ mod win_host {
                         }
                         let mon_w_dip = surf.info.width_px as f32 * 96.0 / dpi;
                         let mon_h_dip = surf.info.height_px as f32 * 96.0 / dpi;
+                        let work_min_x_dip =
+                            ((surf.info.work_x - surf.info.x) as f32 * 96.0 / dpi).max(0.0);
+                        let work_min_y_dip =
+                            ((surf.info.work_y - surf.info.y) as f32 * 96.0 / dpi).max(0.0);
                         let work_w_dip = surf.info.work_w as f32 * 96.0 / dpi;
                         let work_h_dip = surf.info.work_h as f32 * 96.0 / dpi;
                         let cell_step =
@@ -2580,24 +2864,31 @@ mod win_host {
                         } else {
                             let mut built = Vec::with_capacity(matching_slots.len());
                             for slot in matching_slots {
-                                let mut target_rect =
-                                    slot_rect_dp(slot, cfg.grid_scale, 32.0, 48.0);
+                                let mut target_rect = slot_rect_dp(
+                                    slot,
+                                    cfg.grid_scale,
+                                    work_min_x_dip + 32.0,
+                                    work_min_y_dip + 48.0,
+                                );
                                 // Keep legacy auto-grid slots from ever clipping behind the taskbar
                                 if slot.pos_x.is_none()
                                     && slot.pos_y.is_none()
-                                    && target_rect.y + target_rect.h > work_h_dip - 12.0
+                                    && target_rect.y + target_rect.h > work_min_y_dip + work_h_dip - 12.0
                                 {
                                     let max_rows =
                                         (((work_h_dip - 60.0) / cell_step).floor() as i32).max(1);
                                     let overflow_col = slot.grid_row / max_rows;
                                     let wrapped_row = slot.grid_row % max_rows;
                                     target_rect.x += (overflow_col as f32) * 2.0 * cell_step;
-                                    target_rect.y = 48.0 + (wrapped_row as f32) * cell_step;
+                                    target_rect.y =
+                                        work_min_y_dip + 48.0 + (wrapped_row as f32) * cell_step;
                                 }
-                                let max_x = (work_w_dip - target_rect.w - 8.0).max(8.0);
-                                let max_y = (work_h_dip - target_rect.h - 8.0).max(8.0);
-                                target_rect.x = target_rect.x.clamp(8.0, max_x);
-                                target_rect.y = target_rect.y.clamp(8.0, max_y);
+                                let min_x = work_min_x_dip + 8.0;
+                                let min_y = work_min_y_dip + 8.0;
+                                let max_x = (work_min_x_dip + work_w_dip - target_rect.w - 8.0).max(min_x);
+                                let max_y = (work_min_y_dip + work_h_dip - target_rect.h - 8.0).max(min_y);
+                                target_rect.x = target_rect.x.clamp(min_x, max_x);
+                                target_rect.y = target_rect.y.clamp(min_y, max_y);
 
                                 let is_dragging = st
                                     .dragging
@@ -2869,7 +3160,44 @@ mod win_host {
                 }
             }
 
-            let wait_ms: u32 =
+            // Keep HWND HRGN synchronized with active widget rectangles so empty desktop areas
+            // always pass left-clicks and right-clicks natively to explorer.exe.
+            let mut region_updates: Vec<(HWND, Option<Vec<(i32, i32, i32, i32)>>)> = Vec::new();
+            HOST_STATE.with(|cell| {
+                if let Ok(mut b) = cell.try_borrow_mut() {
+                    if let Some(st) = b.as_mut() {
+                        let interactive_full = st.dragging.is_some()
+                            || st.pending_press.is_some()
+                            || st.inline_editor.is_some();
+                        for surf in &mut st.surfaces {
+                            let desired = if !visible_now {
+                                Some(Vec::new())
+                            } else {
+                                let dpi = unsafe { (GetDpiForWindow(surf.hwnd) as f32).max(96.0) };
+                                compute_surface_window_region_rects(
+                                    &surf.items,
+                                    surf.add_btn_rect,
+                                    edit_mode,
+                                    board_visible,
+                                    interactive_full,
+                                    dpi,
+                                    surf.info.width_px,
+                                    surf.info.height_px,
+                                )
+                            };
+                            if surf.last_region.as_ref() != Some(&desired) {
+                                surf.last_region = Some(desired.clone());
+                                region_updates.push((surf.hwnd, desired));
+                            }
+                        }
+                    }
+                }
+            });
+            for (h, rgn) in region_updates {
+                apply_surface_window_region(h, &rgn);
+            }
+
+            let mut wait_ms: u32 =
                 if !should_render && visible_now && !render_paused && has_continuous_work {
                     min_frame_interval
                         .saturating_sub(last_render_at.elapsed())
@@ -2884,6 +3212,9 @@ mod win_host {
                         _ => 16,
                     }
                 };
+            if edit_mode && visible_now && !render_paused {
+                wait_ms = wait_ms.min(25);
+            }
             // Kernel wait: 0% CPU while idle, wakes up in <0.1ms on any mouse hover/click/drag message
             unsafe {
                 let _ = MsgWaitForMultipleObjects(None, false, wait_ms, QS_ALLINPUT);
@@ -2891,5 +3222,138 @@ mod win_host {
         }
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{BackgroundMode, RgbaColor};
+    use crate::layout::{SceneNode, TextAlign};
+
+    fn sample_item(
+        slot_id: &str,
+        frame: RectF,
+        bg_mode: BackgroundMode,
+        content_rect: RectF,
+    ) -> WidgetRenderItem {
+        let mut item = WidgetRenderItem {
+            slot_id: slot_id.to_string(),
+            widget_type: "styled_clock".to_string(),
+            frame,
+            background_mode: bg_mode,
+            card_fill: None,
+            card_gradient: None,
+            inner_border: None,
+            shadow_enabled: true,
+            halo_enabled: false,
+            shadow_color: RgbaColor::new(0, 0, 0, 0.5),
+            font_family: "Segoe UI Variable".to_string(),
+            text_scale: 1.0,
+            nodes: vec![SceneNode::Text {
+                rect: content_rect,
+                content: "21:30".to_string(),
+                font_size: 40.0,
+                font_weight: 700,
+                color: RgbaColor::new(255, 255, 255, 1.0),
+                align: TextAlign::Left,
+                tabular_nums: true,
+                tight_kerning: true,
+                max_lines: 1,
+                interactive_action: None,
+            }],
+            content_hit_rects: Vec::new(),
+            stack_count: 1,
+            stack_index: 0,
+            edit_jiggle_deg: 0.0,
+            scale: 1.0,
+            opacity: 1.0,
+        };
+        item.compute_hit_regions(false);
+        item
+    }
+
+    #[test]
+    fn surface_window_region_leaves_empty_desktop_pass_through() {
+        assert_eq!(
+            compute_surface_window_region_rects(&[], None, false, false, false, 96.0, 1920, 1080),
+            Some(Vec::new())
+        );
+
+        let card = sample_item(
+            "s1",
+            RectF::new(100.0, 200.0, 170.0, 170.0),
+            BackgroundMode::Glass,
+            RectF::new(112.0, 212.0, 146.0, 146.0),
+        );
+        let rects = compute_surface_window_region_rects(
+            &[card.clone()],
+            None,
+            false,
+            false,
+            false,
+            96.0,
+            1920,
+            1080,
+        )
+        .unwrap();
+        assert_eq!(rects, vec![(82, 182, 288, 388)]);
+
+        // Frameless widget bounds use tighter visual content bounds instead of full card frame.
+        let frameless = sample_item(
+            "s2",
+            RectF::new(400.0, 100.0, 360.0, 360.0),
+            BackgroundMode::None,
+            RectF::new(440.0, 140.0, 180.0, 80.0),
+        );
+        let vis = frameless.visual_content_bounds();
+        let frameless_rects = compute_surface_window_region_rects(
+            &[frameless],
+            None,
+            false,
+            false,
+            false,
+            96.0,
+            1920,
+            1080,
+        )
+        .unwrap();
+        assert_eq!(
+            frameless_rects,
+            vec![(
+                (vis.x - 18.0).floor() as i32,
+                (vis.y - 18.0).floor() as i32,
+                (vis.x + vis.w + 18.0).ceil() as i32,
+                (vis.y + vis.h + 18.0).ceil() as i32,
+            )]
+        );
+        assert!(frameless_rects[0].2 < 760 && frameless_rects[0].3 < 460);
+
+        // Edit mode expands widget pad for remove badge/jiggle and includes the Add button.
+        let add_btn = RectF::new(1744.0, 24.0, 148.0, 36.0);
+        let edit_rects = compute_surface_window_region_rects(
+            &[card.clone()],
+            Some(add_btn),
+            true,
+            false,
+            false,
+            96.0,
+            1920,
+            1080,
+        )
+        .unwrap();
+        assert_eq!(edit_rects.len(), 2);
+        assert_eq!(edit_rects[0], (78, 178, 292, 392));
+        assert_eq!(edit_rects[1], (1736, 16, 1900, 68));
+
+        // Board mode or active drag unlocks full-surface region (None).
+        assert_eq!(
+            compute_surface_window_region_rects(&[card.clone()], None, false, true, false, 96.0, 1920, 1080),
+            None
+        );
+        assert_eq!(
+            compute_surface_window_region_rects(&[card], None, true, false, true, 96.0, 1920, 1080),
+            None
+        );
     }
 }

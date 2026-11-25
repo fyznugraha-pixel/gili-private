@@ -1,0 +1,9 @@
+[package]
+name = "gili-core"
+version = "0.1.0"
+edition = "2021"
+description = "Shared config schemas, color tokens, i18n, and migration feature flags for native Gili"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

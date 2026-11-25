@@ -9,21 +9,25 @@ interface StandbyHydrationMetricsWidgetProps {
   mode: "hydration" | "system";
   palette: StandbyPalette;
   language: Language;
+  metricsOverride?: SystemMetrics | null;
 }
 
 export const StandbyHydrationMetricsWidget: React.FC<StandbyHydrationMetricsWidgetProps> = ({
   mode,
   palette,
   language,
+  metricsOverride,
 }) => {
   const isId = language === "id";
   const [waterTick, setWaterTick] = useState(0);
   const [metrics, setMetrics] = useState<SystemMetrics | null>(null);
 
   useEffect(() => {
-    if (mode !== "system") return;
+    if (mode !== "system" || metricsOverride !== undefined) return;
     return subscribeToSystemMetrics(setMetrics);
-  }, [mode]);
+  }, [mode, metricsOverride]);
+
+  const activeMetrics = metricsOverride !== undefined ? metricsOverride : metrics;
 
   useEffect(() => {
     if (mode !== "hydration") return;
@@ -113,14 +117,14 @@ export const StandbyHydrationMetricsWidget: React.FC<StandbyHydrationMetricsWidg
           <Cpu size={15} />
           <span>{isId ? "Performa Sistem" : "System Telemetry"}</span>
         </div>
-        {metrics && (
+        {activeMetrics && (
           <span className="text-[13px] font-medium tabular-nums" style={{ color: palette.textSecondary }}>
-            {metrics.cpu_speed_ghz.toFixed(1)} GHz
+            {activeMetrics.cpu_speed_ghz.toFixed(1)} GHz
           </span>
         )}
       </div>
 
-      {!metrics ? (
+      {!activeMetrics ? (
         <div className="my-auto text-[15px] font-medium" style={{ color: palette.textSecondary }}>
           {isId ? "Membaca sensor sistem..." : "Reading live system metrics..."}
         </div>
@@ -137,7 +141,7 @@ export const StandbyHydrationMetricsWidget: React.FC<StandbyHydrationMetricsWidg
                 fontSize: "clamp(38px, min(4.6vw, 8vh), 68px)",
               }}
             >
-              {Math.round(metrics.cpu_usage)}%
+              {Math.round(activeMetrics.cpu_usage)}%
             </div>
           </div>
           <div className="min-w-0">
@@ -151,10 +155,10 @@ export const StandbyHydrationMetricsWidget: React.FC<StandbyHydrationMetricsWidg
                 fontSize: "clamp(38px, min(4.6vw, 8vh), 68px)",
               }}
             >
-              {Math.round(metrics.mem_usage)}%
+              {Math.round(activeMetrics.mem_usage)}%
             </div>
             <div className="text-[13.5px] tabular-nums mt-1 truncate" style={{ color: palette.textSecondary }}>
-              {metrics.mem_used_gb.toFixed(1)} / {metrics.mem_total_gb.toFixed(0)} GB
+              {activeMetrics.mem_used_gb.toFixed(1)} / {activeMetrics.mem_total_gb.toFixed(0)} GB
             </div>
           </div>
         </div>

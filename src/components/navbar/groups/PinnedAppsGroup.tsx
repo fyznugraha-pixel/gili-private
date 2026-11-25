@@ -99,6 +99,7 @@ interface PinnedAppsGroupProps {
   isHidden?: boolean;
   showPinnedApps?: boolean;
   showRunningApps?: boolean;
+  parityApps?: NavbarAppItem[];
   onAppClick?: (
     app: NavbarAppItem,
     forceNewInstance?: boolean,
@@ -183,6 +184,7 @@ export const PinnedAppsGroup: React.FC<PinnedAppsGroupProps> = ({
   isHidden = false,
   showPinnedApps = true,
   showRunningApps = true,
+  parityApps,
   onAppClick,
   onPreviewStateChange,
 }) => {
@@ -543,14 +545,16 @@ export const PinnedAppsGroup: React.FC<PinnedAppsGroupProps> = ({
   const combinedApps = [...visiblePinnedApps, ...unpinnedRunningApps];
 
   // Apply custom user drag order if any
-  const liveApps = [...combinedApps].sort((a, b) => {
-    const idxA = customOrder.indexOf(a.id);
-    const idxB = customOrder.indexOf(b.id);
-    if (idxA !== -1 && idxB !== -1) return idxA - idxB;
-    if (idxA !== -1) return -1;
-    if (idxB !== -1) return 1;
-    return 0;
-  });
+  const liveApps = parityApps
+    ? parityApps
+    : [...combinedApps].sort((a, b) => {
+        const idxA = customOrder.indexOf(a.id);
+        const idxB = customOrder.indexOf(b.id);
+        if (idxA !== -1 && idxB !== -1) return idxA - idxB;
+        if (idxA !== -1) return -1;
+        if (idxB !== -1) return 1;
+        return 0;
+      });
 
   latestStateRef.current = {
     liveApps,

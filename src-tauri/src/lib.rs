@@ -13,6 +13,7 @@ mod windows_dnd;
 mod toast_banners;
 pub mod shelf_server;
 pub mod media_lyrics_store;
+pub mod miniplayer_native_bridge;
 pub mod miniplayer_window;
 mod app_icon;
 pub mod ai_credentials;
@@ -28,6 +29,8 @@ pub mod taskbar_logger;
 pub mod taskbar_safety;
 pub mod taskbar_hotkey;
 pub mod taskbar_flyout;
+pub mod flyouts_native_bridge;
+pub mod taskbar_native_bridge;
 pub mod composition_backdrop;
 pub mod window_backdrop;
 pub mod windows_app_indexer;
@@ -46,6 +49,9 @@ mod http_guard;
 mod style_file_dialog;
 pub mod standby_window;
 pub mod desktop_widgets_bridge;
+pub mod native_flags;
+pub mod notch_native_bridge;
+pub mod settings_native_bridge;
 
 pub(crate) struct ComGuard(bool);
 
@@ -243,11 +249,92 @@ where
     });
 }
 
+pub(crate) fn apply_app_volume_sync(pid: u32, volume: f32, name: Option<String>) {
+    use windows::core::Interface;
+    use windows::Win32::Media::Audio::{
+        eMultimedia, eRender, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator,
+        ISimpleAudioVolume, MMDeviceEnumerator,
+    };
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL, COINIT_MULTITHREADED};
+    use windows::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    let clamped_vol = volume.clamp(0.0, 1.0);
+    let target_name_lower = name.map(|n| n.to_lowercase());
+    let _com = ComGuard::init(COINIT_MULTITHREADED);
+    unsafe {
+        let Ok(enumerator) =
+            CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL)
+        else {
+            return;
+        };
+        let Ok(device) = enumerator.GetDefaultAudioEndpoint(eRender, eMultimedia) else {
+            return;
+        };
+        let Ok(manager) = device.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) else {
+            return;
+        };
+        let Ok(session_enum) = manager.GetSessionEnumerator() else {
+            return;
+        };
+        let count = session_enum.GetCount().unwrap_or(0);
+        for i in 0..count {
+            let Ok(session_ctrl) = session_enum.GetSession(i) else { continue; };
+            let Ok(session_ctrl2) = session_ctrl.cast::<IAudioSessionControl2>() else { continue; };
+            let Ok(spid) = session_ctrl2.GetProcessId() else { continue; };
+            if spid == 0 {
+                continue;
+            }
+            let mut is_match = spid == pid;
+            if !is_match {
+                if let Some(target) = &target_name_lower {
+                    if let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, spid) {
+                        let mut buffer = [0u16; 1024];
+                        let mut len = buffer.len() as u32;
+                        if QueryFullProcessImageNameW(
+                            handle,
+                            PROCESS_NAME_FORMAT(0),
+                            windows::core::PWSTR(buffer.as_mut_ptr()),
+                            &mut len,
+                        )
+                        .is_ok()
+                            && len > 0
+                        {
+                            let full_path = String::from_utf16_lossy(&buffer[..len as usize]);
+                            if let Some(file_name) = std::path::Path::new(&full_path).file_name() {
+                                let s_name = file_name.to_string_lossy().to_lowercase();
+                                if s_name == *target
+                                    || s_name.replace(".exe", "") == target.replace(".exe", "")
+                                {
+                                    is_match = true;
+                                }
+                            }
+                        }
+                        let _ = windows::Win32::Foundation::CloseHandle(handle);
+                    }
+                }
+            }
+            if is_match {
+                if let Ok(volume_ctrl) = session_ctrl2.cast::<ISimpleAudioVolume>() {
+                    let _ = volume_ctrl.SetMasterVolume(clamped_vol, std::ptr::null());
+                    if clamped_vol > 0.0 {
+                        let _ = volume_ctrl.SetMute(false, std::ptr::null());
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[tauri::command]
 fn set_app_volume(pid: u32, volume: f32, name: Option<String>) {
     let clamped_vol = volume.clamp(0.0, 1.0);
     apply_to_matching_audio_sessions(pid, name, move |ctrl| unsafe {
         let _ = ctrl.SetMasterVolume(clamped_vol, std::ptr::null());
+        if clamped_vol > 0.0 {
+            let _ = ctrl.SetMute(false, std::ptr::null());
+        }
     });
 }
 
@@ -936,7 +1023,7 @@ async fn smtc_action(action: String) -> Result<(), String> {
         let session = resolve_smtc_session(&manager).ok_or_else(|| "No media session found".to_string())?;
 
         match action.as_str() {
-            "toggle" | "playpause" => { let _ = session.TryTogglePlayPauseAsync().map_err(|e| e.to_string())?.get(); },
+            "toggle" | "playpause" | "play_pause" => { let _ = session.TryTogglePlayPauseAsync().map_err(|e| e.to_string())?.get(); },
             "play" => { let _ = session.TryPlayAsync().map_err(|e| e.to_string())?.get(); },
             "pause" => { let _ = session.TryPauseAsync().map_err(|e| e.to_string())?.get(); },
             "next" => { let _ = session.TrySkipNextAsync().map_err(|e| e.to_string())?.get(); },
@@ -2160,7 +2247,13 @@ fn sync_all_displays_windows(
 }
 
 fn reconcile_displays_on_change(app: &tauri::AppHandle) {
+    notch_native_bridge::reposition_on_display_change();
     let Some(main_win) = app.get_webview_window("main") else {
+        navbar_window::on_display_topology_changed(app);
+        standby_window::on_display_topology_changed(app);
+        backdrop_blur::invalidate_all_backdrops();
+        use tauri::Emitter;
+        let _ = app.emit("monitors-changed", ());
         return;
     };
     let monitors = match main_win.available_monitors() {
@@ -2231,6 +2324,13 @@ fn reconcile_displays_on_change(app: &tauri::AppHandle) {
 
 pub(crate) fn reposition_notch_windows_on_text_scale_change(app: &tauri::AppHandle) {
     let Some(main_win) = app.get_webview_window("main") else {
+        use tauri::Emitter;
+        for (label, _) in app.webview_windows() {
+            if navbar_window::is_navbar_window_label(&label) {
+                let _ = app.emit_to(&label, "navbar-request-sync-bounds", ());
+            }
+        }
+        backdrop_blur::invalidate_all_backdrops();
         return;
     };
     let (pos, top_offset, is_island, target_mon) = app
@@ -2268,7 +2368,7 @@ fn sync_all_displays_windows_inner(
         let app_handle = app_handle.clone();
 
         let state_guard = app_handle.state::<PillSize>();
-        if !is_all {
+        if !is_all || native_flags::is_native_notch_enabled() {
             for (label, win) in app_handle.webview_windows() {
                 if label.starts_with("notch_secondary_") {
                     destroy_secondary_notch_window(&app_handle, &label, &win);
@@ -3132,26 +3232,30 @@ fn get_privacy_debug_info() -> privacy::PrivacyDebugReport {
     privacy::get_debug_report()
 }
 
-#[tauri::command]
-fn set_master_volume(level: f32) {
-    tauri::async_runtime::spawn_blocking(move || {
-        use windows::Win32::Media::Audio::{eRender, eMultimedia, IMMDeviceEnumerator, MMDeviceEnumerator};
-        use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
-        use windows::Win32::System::Com::{CoCreateInstance, COINIT_MULTITHREADED, CLSCTX_ALL};
-        let _com = ComGuard::init(COINIT_MULTITHREADED);
-        unsafe {
-            if let Ok(enumerator) = CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL) {
-                if let Ok(device) = enumerator.GetDefaultAudioEndpoint(eRender, eMultimedia) {
-                    if let Ok(volume_ctrl) = device.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) {
-                        let level = level.clamp(0.0, 1.0);
-                        let _ = volume_ctrl.SetMasterVolumeLevelScalar(level, std::ptr::null());
-                        if level > 0.0 {
-                            let _ = volume_ctrl.SetMute(windows::Win32::Foundation::BOOL::from(false), std::ptr::null());
-                        }
+pub(crate) fn apply_master_volume_sync(level: f32) {
+    use windows::Win32::Media::Audio::{eRender, eMultimedia, IMMDeviceEnumerator, MMDeviceEnumerator};
+    use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
+    use windows::Win32::System::Com::{CoCreateInstance, COINIT_MULTITHREADED, CLSCTX_ALL};
+    let _com = ComGuard::init(COINIT_MULTITHREADED);
+    unsafe {
+        if let Ok(enumerator) = CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL) {
+            if let Ok(device) = enumerator.GetDefaultAudioEndpoint(eRender, eMultimedia) {
+                if let Ok(volume_ctrl) = device.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) {
+                    let level = level.clamp(0.0, 1.0);
+                    let _ = volume_ctrl.SetMasterVolumeLevelScalar(level, std::ptr::null());
+                    if level > 0.0 {
+                        let _ = volume_ctrl.SetMute(windows::Win32::Foundation::BOOL::from(false), std::ptr::null());
                     }
                 }
             }
         }
+    }
+}
+
+#[tauri::command]
+fn set_master_volume(level: f32) {
+    tauri::async_runtime::spawn_blocking(move || {
+        apply_master_volume_sync(level);
     });
 }
 
@@ -3287,39 +3391,46 @@ fn get_brightness(app_handle: tauri::AppHandle) -> u8 {
     cached.unwrap_or(50)
 }
 
+pub(crate) fn apply_brightness_sync(level: u8) {
+    if let Ok(mut guard) = LAST_BRIGHTNESS.lock() {
+        *guard = Some((std::time::Instant::now(), level));
+    }
+    use serde::{Deserialize, Serialize};
+    use wmi::WMIConnection;
+
+    #[derive(Deserialize)]
+    #[allow(non_snake_case)]
+    struct WmiMonitorBrightnessMethods {
+        __Path: String,
+    }
+
+    #[derive(Serialize)]
+    #[allow(non_snake_case)]
+    struct SetBrightnessParams {
+        Timeout: u32,
+        Brightness: u8,
+    }
+
+    if let Ok(wmi_con) = WMIConnection::with_namespace_path("ROOT\\WMI") {
+        if let Ok(results) = wmi_con.raw_query::<WmiMonitorBrightnessMethods>("SELECT * FROM WmiMonitorBrightnessMethods") {
+            if let Some(monitor) = results.first() {
+                let params = SetBrightnessParams {
+                    Timeout: 1,
+                    Brightness: level,
+                };
+                let _ = wmi_con.exec_instance_method::<WmiMonitorBrightnessMethods, ()>(&monitor.__Path, "WmiSetBrightness", &params);
+            }
+        }
+    }
+}
+
 #[tauri::command]
 fn set_brightness(level: u8) {
     if let Ok(mut guard) = LAST_BRIGHTNESS.lock() {
         *guard = Some((std::time::Instant::now(), level));
     }
     tauri::async_runtime::spawn_blocking(move || {
-        use wmi::WMIConnection;
-        use serde::{Deserialize, Serialize};
-
-        #[derive(Deserialize)]
-        #[allow(non_snake_case)]
-        struct WmiMonitorBrightnessMethods {
-            __Path: String,
-        }
-
-        #[derive(Serialize)]
-        #[allow(non_snake_case)]
-        struct SetBrightnessParams {
-            Timeout: u32,
-            Brightness: u8,
-        }
-
-        if let Ok(wmi_con) = WMIConnection::with_namespace_path("ROOT\\WMI") {
-            if let Ok(results) = wmi_con.raw_query::<WmiMonitorBrightnessMethods>("SELECT * FROM WmiMonitorBrightnessMethods") {
-                if let Some(monitor) = results.first() {
-                    let params = SetBrightnessParams {
-                        Timeout: 1,
-                        Brightness: level,
-                    };
-                    let _ = wmi_con.exec_instance_method::<WmiMonitorBrightnessMethods, ()>(&monitor.__Path, "WmiSetBrightness", &params);
-                }
-            }
-        }
+        apply_brightness_sync(level);
     });
 }
 
@@ -4595,7 +4706,11 @@ fn take_pending_settings_section() -> Option<String> {
     }
 }
 
-fn show_or_create_settings_window(app: &tauri::AppHandle, section: Option<String>) {
+pub(crate) fn show_or_create_settings_window(app: &tauri::AppHandle, section: Option<String>) {
+    if native_flags::is_native_settings_enabled() {
+        settings_native_bridge::show_native_settings(app, section);
+        return;
+    }
     if let Ok(mut guard) = PENDING_SETTINGS_SECTION.lock() {
         *guard = section.clone();
     }
@@ -4738,6 +4853,21 @@ fn trigger_notch_action(app: tauri::AppHandle, action: String) {
     }
 }
 
+#[cfg(windows)]
+static SINGLE_INSTANCE_MUTEX: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+#[cfg(windows)]
+fn release_single_instance_mutex() {
+    let raw = SINGLE_INSTANCE_MUTEX.swap(0, std::sync::atomic::Ordering::SeqCst);
+    if raw != 0 {
+        unsafe {
+            let h = windows::Win32::Foundation::HANDLE(raw as *mut _);
+            let _ = windows::Win32::System::Threading::ReleaseMutex(h);
+            let _ = windows::Win32::Foundation::CloseHandle(h);
+        }
+    }
+}
+
 fn cleanup_shell_state_on_exit() {
     taskbar_manager::restore_taskbar_on_exit();
     windows_dnd::restore_windows_dnd_on_exit();
@@ -4754,15 +4884,135 @@ unsafe extern "system" fn console_ctrl_exit_handler(ctrl_type: u32) -> windows::
         ctrl_type,
         CTRL_C_EVENT | CTRL_BREAK_EVENT | CTRL_CLOSE_EVENT | CTRL_LOGOFF_EVENT | CTRL_SHUTDOWN_EVENT
     ) {
-        cleanup_shell_state_on_exit();
+        cleanup_all_on_exit(None);
     }
     windows::Win32::Foundation::FALSE
 }
 
+fn cleanup_native_hosts_on_exit() {
+    miniplayer_native_bridge::destroy_native();
+    flyouts_native_bridge::destroy_native();
+    taskbar_native_bridge::destroy_native();
+    notch_native_bridge::destroy_native();
+    settings_native_bridge::destroy_native();
+}
+
+fn cleanup_all_on_exit(app: Option<&tauri::AppHandle>) {
+    desktop_widgets_bridge::shutdown_desktop_widgets_on_exit();
+    if let Some(a) = app {
+        standby_window::destroy_standby_on_exit(a);
+    } else {
+        standby_window::native_bridge::destroy_native();
+    }
+    cleanup_native_hosts_on_exit();
+    taskbar_hotkey::cleanup_taskbar_hotkey_layer();
+    cleanup_shell_state_on_exit();
+}
+
+pub(crate) fn ensure_webview_main_window(app: &tauri::AppHandle) -> Option<tauri::WebviewWindow> {
+    if let Some(existing) = app.get_webview_window("main") {
+        return Some(existing);
+    }
+    let window = match tauri::WebviewWindowBuilder::new(
+        app,
+        "main",
+        tauri::WebviewUrl::App("index.html".into()),
+    )
+    .title("Gili")
+    .inner_size(820.0, 460.0)
+    .transparent(true)
+    .decorations(false)
+    .shadow(false)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .visible(true)
+    .resizable(false)
+    .minimizable(false)
+    .maximizable(false)
+    .additional_browser_args(WEBVIEW_BROWSER_ARGS)
+    .build()
+    {
+        Ok(w) => w,
+        Err(e) => {
+            eprintln!("Failed to create main webview window: {:?}", e);
+            return None;
+        }
+    };
+
+    navbar_window::set_overlay_click_through(&window, true);
+    let _ = window.set_shadow(false);
+    position_notch_window(&window, NotchPos::Top, 0, None);
+
+    let win_close = window.clone();
+    let win_for_events = window.clone();
+    let app_for_events = app.clone();
+    let handle_main_display_event = move |force_sync_all: bool| {
+        if win_for_events.is_minimized().unwrap_or(false) {
+            let _ = win_for_events.unminimize();
+        }
+        let (pos, top_offset, is_island, dpr, target_mon) = app_for_events
+            .state::<PillSize>()
+            .0
+            .lock()
+            .map(|s| (s.pos, s.top_offset, s.is_island, s.dpr, s.target_monitor.clone()))
+            .unwrap_or((NotchPos::Top, 0.0, false, 1.0, None));
+        let sf = win_for_events.scale_factor().unwrap_or(1.0);
+        let effective_sf = if dpr > 0.0 {
+            (dpr as f64).max(sf)
+        } else {
+            sf * get_system_text_scale()
+        };
+        let phys_offset = if is_island {
+            (top_offset as f64 * effective_sf).round() as i32
+        } else {
+            0
+        };
+        position_notch_window(&win_for_events, pos, phys_offset, target_mon.as_deref());
+
+        let is_all = target_mon
+            .as_deref()
+            .is_some_and(|t| t.trim().eq_ignore_ascii_case("all"));
+        let mons = win_for_events.available_monitors().unwrap_or_default();
+        let prim = win_for_events.primary_monitor().ok().flatten();
+        let descs = display_topology::build_display_descriptors(&mons, prim.as_ref());
+        let (_, sec_indices) = display_topology::split_primary_and_secondary_indices(&descs);
+        let sec_labels: Vec<String> = app_for_events
+            .webview_windows()
+            .keys()
+            .filter(|k| k.starts_with("notch_secondary_"))
+            .cloned()
+            .collect();
+        let has_mismatch = sec_labels.iter().any(|l| {
+            display_topology::should_destroy_secondary_notch(l, sec_indices.len(), is_all)
+        }) || (is_all && sec_labels.len() != sec_indices.len());
+
+        if (force_sync_all && is_all) || has_mismatch {
+            sync_all_displays_windows(&app_for_events, is_all);
+        }
+    };
+    window.on_window_event(move |event| match event {
+        tauri::WindowEvent::CloseRequested { api, .. } => {
+            api.prevent_close();
+            use tauri::Emitter;
+            let _ = win_close.emit_to("main", "click-outside", serde_json::json!({ "target": "main" }));
+        }
+        tauri::WindowEvent::ScaleFactorChanged { .. } => {
+            handle_main_display_event(true);
+        }
+        tauri::WindowEvent::Resized(_) => {
+            handle_main_display_event(false);
+        }
+        _ => {}
+    });
+
+    Some(window)
+}
+
 #[tauri::command]
 fn restart_app(app: tauri::AppHandle) {
-    standby_window::destroy_standby_on_exit(&app);
-    cleanup_shell_state_on_exit();
+    cleanup_all_on_exit(Some(&app));
+    #[cfg(windows)]
+    release_single_instance_mutex();
     app.restart();
 }
 
@@ -4831,8 +5081,6 @@ pub fn run() {
         use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
         use windows::core::w;
 
-        static SINGLE_INSTANCE_MUTEX: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
-
         unsafe {
             let mutex = CreateMutexW(None, true, w!("com_faiz_gili_single_instance_mutex"));
             if GetLastError() == ERROR_ALREADY_EXISTS {
@@ -4868,6 +5116,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(PillSize(std::sync::Mutex::new(PillState::default())))
         .invoke_handler(tauri::generate_handler![
+            flyouts_native_bridge::toggle_native_module_popover,
             set_pill_hover,
             smtc_action,
             request_media_resync,
@@ -5075,6 +5324,16 @@ pub fn run() {
             standby_window::is_standby_deep_eco_active,
             standby_window::get_standby_launch_context,
             standby_window::notify_standby_ready,
+            standby_window::native_bridge::sync_native_standby_snapshot,
+            miniplayer_native_bridge::sync_native_miniplayer_prefs,
+            native_flags::get_native_migration_flags,
+            native_flags::set_native_migration_flags,
+            notch_native_bridge::native_notch_show,
+            notch_native_bridge::native_notch_hide,
+            notch_native_bridge::native_notch_toggle_expanded,
+            notch_native_bridge::native_notch_set_tab,
+            settings_native_bridge::native_settings_show,
+            settings_native_bridge::native_settings_hide,
             desktop_widgets_bridge::get_desktop_widgets_config,
             desktop_widgets_bridge::save_desktop_widgets_config,
             desktop_widgets_bridge::get_desktop_widgets_catalog,
@@ -5136,21 +5395,31 @@ pub fn run() {
                 .on_menu_event(|app, event| {
                     match event.id.as_ref() {
                         "toggle_visibility" => {
-                            if let Some(w) = app.get_webview_window("main") {
-                                let _ = w.unminimize();
-                                let _ = w.show();
-                                let _ = w.emit_to("main", "tray-toggle-visibility", serde_json::json!({ "target": "main" }));
-                            }
-                            for (label, w) in app.webview_windows() {
-                                if label.starts_with("notch_secondary_") {
+                            if native_flags::is_native_notch_enabled() {
+                                if notch_native_bridge::is_native_visible() {
+                                    let _ = notch_native_bridge::native_notch_hide();
+                                } else {
+                                    let _ = notch_native_bridge::native_notch_show(app.clone());
+                                }
+                            } else {
+                                if let Some(w) = ensure_webview_main_window(app) {
                                     let _ = w.unminimize();
                                     let _ = w.show();
-                                    let _ = w.emit_to(&label, "tray-toggle-visibility", serde_json::json!({ "target": label }));
+                                    let _ = w.emit_to("main", "tray-toggle-visibility", serde_json::json!({ "target": "main" }));
+                                }
+                                for (label, w) in app.webview_windows() {
+                                    if label.starts_with("notch_secondary_") {
+                                        let _ = w.unminimize();
+                                        let _ = w.show();
+                                        let _ = w.emit_to(&label, "tray-toggle-visibility", serde_json::json!({ "target": label }));
+                                    }
                                 }
                             }
                         }
                         "open_control_center" => {
-                            if let Some(w) = app.get_webview_window("main") {
+                            if native_flags::is_native_notch_enabled() {
+                                let _ = notch_native_bridge::open_tab_by_id(app, "quick_control");
+                            } else if let Some(w) = ensure_webview_main_window(app) {
                                 let _ = w.unminimize();
                                 let _ = w.show();
                                 let _ = w.emit_to("main", "tray-open-control-center", serde_json::json!({ "target": "main" }));
@@ -5173,9 +5442,7 @@ pub fn run() {
                             taskbar_manager::set_taskbar_visible(true);
                         }
                         "quit" => {
-                            desktop_widgets_bridge::shutdown_desktop_widgets_on_exit();
-                            standby_window::destroy_standby_on_exit(app);
-                            cleanup_shell_state_on_exit();
+                            cleanup_all_on_exit(Some(app));
                             app.exit(0);
                         }
                         _ => {}
@@ -5207,88 +5474,21 @@ pub fn run() {
                 let _ = compute_windows_screen_time();
             });
 
-            let window = match app.get_webview_window("main") {
-                Some(w) => w,
-                None => return Ok(()),
-            };
-            
-            // 1. Awalnya buat window tembus klik & paksa matikan DWM shadow bawaan Windows
-            navbar_window::set_overlay_click_through(&window, true);
-            let _ = window.set_shadow(false);
+            // Hydrate persisted Native Settings, Taskbar, Notch, and Notification preferences at startup.
+            settings_native_bridge::hydrate_persisted_settings_on_startup(app.handle());
 
-            // 2. Posisikan di tengah atas layar & re-center otomatis saat resolusi / DPI / TextScale berubah
-            position_notch_window(&window, NotchPos::Top, 0, None);
+            // Spawn either Native Notch (zero WebView2 RAM) or fallback WebView2 "main" window.
+            if native_flags::is_native_notch_enabled() {
+                notch_native_bridge::init_native_notch_on_startup(app.handle());
+            } else {
+                let _ = ensure_webview_main_window(app.handle());
+            }
             let app_for_display = app.handle().clone();
             display_topology::start_display_change_watcher(move || {
                 reconcile_displays_on_change(&app_for_display);
             });
 
-            let win_close = window.clone();
-            let win_for_events = window.clone();
-            let app_for_events = app.handle().clone();
-            let handle_main_display_event = move |force_sync_all: bool| {
-                if win_for_events.is_minimized().unwrap_or(false) {
-                    let _ = win_for_events.unminimize();
-                }
-                let (pos, top_offset, is_island, dpr, target_mon) = app_for_events
-                    .state::<PillSize>()
-                    .0
-                    .lock()
-                    .map(|s| (s.pos, s.top_offset, s.is_island, s.dpr, s.target_monitor.clone()))
-                    .unwrap_or((NotchPos::Top, 0.0, false, 1.0, None));
-                let sf = win_for_events.scale_factor().unwrap_or(1.0);
-                let effective_sf = if dpr > 0.0 {
-                    (dpr as f64).max(sf)
-                } else {
-                    sf * get_system_text_scale()
-                };
-                let phys_offset = if is_island {
-                    (top_offset as f64 * effective_sf).round() as i32
-                } else {
-                    0
-                };
-                position_notch_window(&win_for_events, pos, phys_offset, target_mon.as_deref());
-
-                let is_all = target_mon
-                    .as_deref()
-                    .is_some_and(|t| t.trim().eq_ignore_ascii_case("all"));
-                let mons = win_for_events.available_monitors().unwrap_or_default();
-                let prim = win_for_events.primary_monitor().ok().flatten();
-                let descs = display_topology::build_display_descriptors(&mons, prim.as_ref());
-                let (_, sec_indices) = display_topology::split_primary_and_secondary_indices(&descs);
-                let sec_labels: Vec<String> = app_for_events
-                    .webview_windows()
-                    .keys()
-                    .filter(|k| k.starts_with("notch_secondary_"))
-                    .cloned()
-                    .collect();
-                let has_mismatch = sec_labels.iter().any(|l| {
-                    display_topology::should_destroy_secondary_notch(l, sec_indices.len(), is_all)
-                }) || (is_all && sec_labels.len() != sec_indices.len());
-
-                if (force_sync_all && is_all) || has_mismatch {
-                    sync_all_displays_windows(&app_for_events, is_all);
-                }
-            };
-            window.on_window_event(move |event| {
-                match event {
-                    tauri::WindowEvent::CloseRequested { api, .. } => {
-                        api.prevent_close();
-                        use tauri::Emitter;
-                        let _ = win_close.emit_to("main", "click-outside", serde_json::json!({ "target": "main" }));
-                    }
-                    tauri::WindowEvent::ScaleFactorChanged { .. } => {
-                        handle_main_display_event(true);
-                    }
-                    tauri::WindowEvent::Resized(_) => {
-                        handle_main_display_event(false);
-                    }
-                    _ => {}
-                }
-            });
-
             // 3. Polling kursor secara native (DPI Aware & Dynamic Size)
-            let win_clone = window.clone();
             let app_handle_poll = app.handle().clone();
             std::thread::spawn(move || {
                 use windows::Win32::Foundation::POINT;
@@ -5326,6 +5526,12 @@ pub fn run() {
                         continue;
                     }
                     std::thread::sleep(std::time::Duration::from_millis(if fast_poll { 20 } else { 60 }));
+
+                    let main_win_opt = if native_flags::is_native_notch_enabled() {
+                        None
+                    } else {
+                        app_handle_poll.get_webview_window("main")
+                    };
                     
                     loop_count = loop_count.wrapping_add(1);
                     if loop_count.is_multiple_of(25) {
@@ -5360,13 +5566,18 @@ pub fn run() {
                             };
                         }
 
-                        if win_clone.is_visible().unwrap_or(false) {
-                            let win_allowed = win_clone
-                                .hwnd()
-                                .ok()
-                                .is_none_or(|h| !is_foreground_window_fullscreen(windows::Win32::Foundation::HWND(h.0)));
-                            if win_allowed && (fg_changed || notch_desktop_burst > 0 || loop_count.is_multiple_of(30)) {
-                                navbar_window::reassert_overlay_above_desktop(&win_clone, None, fg_is_desktop && (fg_changed || notch_desktop_burst > 0));
+                        if let Some(ref win_clone) = main_win_opt {
+                            if win_clone.is_visible().unwrap_or(false) {
+                                let win_allowed = win_clone
+                                    .hwnd()
+                                    .ok()
+                                    .is_none_or(|h| !is_foreground_window_fullscreen(windows::Win32::Foundation::HWND(h.0)));
+                                if win_allowed
+                                    && !navbar_window::is_popup_menu_active()
+                                    && (fg_changed || notch_desktop_burst > 0 || loop_count.is_multiple_of(30))
+                                {
+                                    navbar_window::reassert_overlay_above_desktop(win_clone, None, fg_is_desktop && (fg_changed || notch_desktop_burst > 0));
+                                }
                             }
                         }
 
@@ -5429,30 +5640,36 @@ pub fn run() {
                         let need_geom_refresh = cached_geom.is_none()
                             || loop_count.is_multiple_of(15)
                             || last_pos_state != Some(cur_pos_state);
-                        if need_geom_refresh {
-                            if let (Ok(wp), Ok(ws), Ok(s)) = (
-                                win_clone.outer_position(),
-                                win_clone.outer_size(),
-                                win_clone.scale_factor(),
-                            ) {
-                                cached_geom = Some((wp, ws, s));
-                                last_pos_state = Some(cur_pos_state);
+                        if let Some(ref win_clone) = main_win_opt {
+                            if need_geom_refresh {
+                                if let (Ok(wp), Ok(ws), Ok(s)) = (
+                                    win_clone.outer_position(),
+                                    win_clone.outer_size(),
+                                    win_clone.scale_factor(),
+                                ) {
+                                    cached_geom = Some((wp, ws, s));
+                                    last_pos_state = Some(cur_pos_state);
+                                }
                             }
+                        } else {
+                            cached_geom = None;
+                            was_in_main = false;
                         }
 
-                        cursor_near_edge = was_in_main
-                            || is_window_interactive("main")
-                            || pill.height >= 120.0
-                            || cached_geom.is_some_and(|(wp, ws, sf)| {
-                                let pad = (56.0 * sf).round() as i32;
-                                pt.x >= wp.x - pad
-                                    && pt.x <= wp.x + ws.width as i32 + pad
-                                    && pt.y >= wp.y - pad
-                                    && pt.y <= wp.y + ws.height as i32 + pad
-                            });
+                        cursor_near_edge = main_win_opt.is_some()
+                            && (was_in_main
+                                || is_window_interactive("main")
+                                || pill.height >= 120.0
+                                || cached_geom.is_some_and(|(wp, ws, sf)| {
+                                    let pad = (56.0 * sf).round() as i32;
+                                    pt.x >= wp.x - pad
+                                        && pt.x <= wp.x + ws.width as i32 + pad
+                                        && pt.y >= wp.y - pad
+                                        && pt.y <= wp.y + ws.height as i32 + pad
+                                }));
 
                         fast_poll = cursor_near_edge
-                            || notch_desktop_burst > 0
+                            || (main_win_opt.is_some() && notch_desktop_burst > 0)
                             || !sec_hit_map.is_empty()
                             || cached_geom.is_some_and(|(wp, ws, sf)| {
                                 let approach_pad = (140.0 * sf).round() as i32;
@@ -5593,16 +5810,23 @@ pub fn run() {
                             }
                         }
 
-                        if let Some((win_pos, win_size, sf)) = cached_geom {
+                        if let (Some(ref win_clone), Some((win_pos, win_size, sf))) =
+                            (&main_win_opt, cached_geom)
+                        {
+                            if notch_native_bridge::is_native_visible() {
+                                navbar_window::sync_overlay_click_through(win_clone, true);
+                                was_in_main = false;
+                                continue;
+                            }
                             if is_dragging {
-                                navbar_window::sync_overlay_click_through(&win_clone, true);
+                                navbar_window::sync_overlay_click_through(win_clone, true);
                                 was_in_main = false;
                                 click_outside_main_emitted = false;
                                 time_since_left_main = std::time::Instant::now();
                                 continue;
                             }
                             if snipping_active {
-                                navbar_window::sync_overlay_click_through(&win_clone, true);
+                                navbar_window::sync_overlay_click_through(win_clone, true);
                                 was_in_main = false;
                                 continue;
                             }
@@ -5611,7 +5835,7 @@ pub fn run() {
 
                             let is_main_interactive = is_window_interactive("main");
                             if is_main_interactive {
-                                navbar_window::sync_overlay_click_through(&win_clone, false);
+                                navbar_window::sync_overlay_click_through(win_clone, false);
                                 was_in_main = true;
                                 if !in_main {
                                     if l_down || r_down {
@@ -5629,7 +5853,7 @@ pub fn run() {
                                 continue;
                             }
 
-                            if in_main && is_window_click_through(&win_clone) == Some(true) {
+                            if in_main && is_window_click_through(win_clone) == Some(true) {
                                 pending_cursor_nudge = true;
                             }
 
@@ -5638,7 +5862,7 @@ pub fn run() {
                                 if in_main {
                                     pending_cursor_nudge = true;
                                 }
-                                navbar_window::set_overlay_click_through(&win_clone, !in_main);
+                                navbar_window::set_overlay_click_through(win_clone, !in_main);
                                 use tauri::Emitter;
                                 if !in_main {
                                     time_since_left_main = std::time::Instant::now();
@@ -5647,10 +5871,10 @@ pub fn run() {
                                     let _ = app_handle_poll.emit_to("main", "notch-mouse-enter", serde_json::json!({ "target": "main" }));
                                 }
                             } else {
-                                navbar_window::sync_overlay_click_through(&win_clone, !in_main);
+                                navbar_window::sync_overlay_click_through(win_clone, !in_main);
                             }
 
-                            if pending_cursor_nudge && is_window_click_through(&win_clone) == Some(false) {
+                            if pending_cursor_nudge && is_window_click_through(win_clone) == Some(false) {
                                 pending_cursor_nudge = false;
                                 nudge_cursor();
                             }
@@ -5806,9 +6030,11 @@ pub fn run() {
                 let notif_listener = windows::UI::Notifications::Management::UserNotificationListener::Current().ok();
                 let mut notif_access_allowed = false;
                 if let Some(listener) = &notif_listener {
-                    if let Ok(status) = listener.GetAccessStatus() {
+                    if let Ok(mut status) = listener.GetAccessStatus() {
                         if status == windows::UI::Notifications::Management::UserNotificationListenerAccessStatus::Unspecified {
-                            let _ = listener.RequestAccessAsync().and_then(|r| r.get());
+                            if let Ok(next_status) = listener.RequestAccessAsync().and_then(|r| r.get()) {
+                                status = next_status;
+                            }
                         }
                         notif_access_allowed = status == windows::UI::Notifications::Management::UserNotificationListenerAccessStatus::Allowed;
                     }
@@ -5885,40 +6111,47 @@ pub fn run() {
                                             
                                             if !seen_notifs.contains(&id) {
                                                 seen_notifs.insert(id);
-                                                
-                                                if !first_notif_run {
-                                                    let app_name = notif.AppInfo().and_then(|i| i.DisplayInfo()).and_then(|i| i.DisplayName()).map(|s| s.to_string()).unwrap_or_default();
-                                                    let aumid = notif.AppInfo().and_then(|i| i.AppUserModelId()).map(|s| s.to_string()).unwrap_or_default();
-                                                    let mut title = String::new();
-                                                    let mut body = String::new();
-                                                    
-                                                    if let Ok(notification) = notif.Notification() {
-                                                        if let Ok(visual) = notification.Visual() {
-                                                            if let Ok(binding) = visual.GetBinding(&windows::core::HSTRING::from("ToastGeneric")) {
-                                                                if let Ok(elements) = binding.GetTextElements() {
-                                                                    if let Ok(count) = elements.Size() {
-                                                                        if count > 0 {
-                                                                            if let Ok(elem) = elements.GetAt(0) {
-                                                                                title = elem.Text().unwrap_or_default().to_string();
-                                                                            }
-                                                                            let mut body_lines = Vec::new();
-                                                                            for i in 1..count {
-                                                                                if let Ok(elem) = elements.GetAt(i) {
-                                                                                    let text = elem.Text().unwrap_or_default().to_string();
-                                                                                    let trimmed = text.trim();
-                                                                                    if !trimmed.is_empty() {
-                                                                                        body_lines.push(trimmed.to_string());
-                                                                                    }
+
+                                                let app_name = notif.AppInfo().and_then(|i| i.DisplayInfo()).and_then(|i| i.DisplayName()).map(|s| s.to_string()).unwrap_or_default();
+                                                let aumid = notif.AppInfo().and_then(|i| i.AppUserModelId()).map(|s| s.to_string()).unwrap_or_default();
+                                                let mut title = String::new();
+                                                let mut body = String::new();
+
+                                                if let Ok(notification) = notif.Notification() {
+                                                    if let Ok(visual) = notification.Visual() {
+                                                        if let Ok(binding) = visual.GetBinding(&windows::core::HSTRING::from("ToastGeneric")) {
+                                                            if let Ok(elements) = binding.GetTextElements() {
+                                                                if let Ok(count) = elements.Size() {
+                                                                    if count > 0 {
+                                                                        if let Ok(elem) = elements.GetAt(0) {
+                                                                            title = elem.Text().unwrap_or_default().to_string();
+                                                                        }
+                                                                        let mut body_lines = Vec::new();
+                                                                        for i in 1..count {
+                                                                            if let Ok(elem) = elements.GetAt(i) {
+                                                                                let text = elem.Text().unwrap_or_default().to_string();
+                                                                                let trimmed = text.trim();
+                                                                                if !trimmed.is_empty() {
+                                                                                    body_lines.push(trimmed.to_string());
                                                                                 }
                                                                             }
-                                                                            body = body_lines.join("\n");
                                                                         }
+                                                                        body = body_lines.join("\n");
                                                                     }
                                                                 }
                                                             }
                                                         }
                                                     }
-                                                    
+                                                }
+
+                                                flyouts_native_bridge::record_live_notification(
+                                                    app_name.clone(),
+                                                    (!aumid.is_empty()).then_some(aumid.clone()),
+                                                    title.clone(),
+                                                    body.clone(),
+                                                );
+
+                                                if !first_notif_run {
                                                     #[derive(serde::Serialize, Clone)]
                                                     struct RealNotifPayload {
                                                         app_name: String,
@@ -6705,12 +6938,12 @@ pub fn run() {
         })
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(|_app_handle, event| {
+        .run(|app_handle, event| {
             if matches!(
                 event,
                 tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
             ) {
-                cleanup_shell_state_on_exit();
+                cleanup_all_on_exit(Some(app_handle));
             }
         });
 }
@@ -7138,9 +7371,16 @@ mod hit_test {
     fn test_webview_browser_args_matches_tauri_conf() {
         let conf: serde_json::Value =
             serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
-        let conf_args = conf["app"]["windows"][0]["additionalBrowserArgs"]
-            .as_str()
-            .expect("main window must specify additionalBrowserArgs");
-        assert_eq!(conf_args, WEBVIEW_BROWSER_ARGS);
+        let windows = conf["app"]["windows"]
+            .as_array()
+            .expect("app.windows must be an array");
+        assert!(
+            windows.is_empty(),
+            "main WebView2 window must be spawned dynamically so native_notch mode boots with 0 WebView2 processes"
+        );
+        assert_eq!(
+            WEBVIEW_BROWSER_ARGS,
+            "--autoplay-policy=no-user-gesture-required"
+        );
     }
 }

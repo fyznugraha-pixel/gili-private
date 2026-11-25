@@ -59,6 +59,14 @@ fn get_mode() -> &'static Arc<Mutex<String>> {
     CURRENT_MODE.get_or_init(|| Arc::new(Mutex::new("bar".into())))
 }
 
+pub(crate) fn mark_open_flag(open: bool) {
+    *get_open_state().lock().unwrap_or_else(|e| e.into_inner()) = open;
+}
+
+pub(crate) fn set_mode_state_only(mode: &str) {
+    *get_mode().lock().unwrap_or_else(|e| e.into_inner()) = mode.to_string();
+}
+
 static FOLLOW_SYSTEM_TEXT_SCALE: OnceLock<Arc<Mutex<bool>>> = OnceLock::new();
 
 pub fn get_follow_system_text_scale() -> bool {
@@ -198,6 +206,14 @@ pub fn set_window_to_bottom_right(w: &WebviewWindow) {
 
 pub fn reset_miniplayer_position_to_bottom_right(app: &AppHandle) {
     *get_returned_to_notch_state().lock().unwrap() = true;
+    if crate::native_flags::is_native_miniplayer_enabled()
+        || crate::miniplayer_native_bridge::is_native_running()
+    {
+        crate::miniplayer_native_bridge::reset_position_native();
+        if crate::native_flags::is_native_miniplayer_enabled() {
+            return;
+        }
+    }
     if let Some(w) = app.get_webview_window("miniplayer") {
         set_window_to_bottom_right(&w);
     }
@@ -287,10 +303,11 @@ fn compute_cursor_hover_state(
     is_right_half: bool,
     was_in_window: bool,
 ) -> MiniplayerCursorHoverPayload {
-    let shell_w = (if mode == "card" { 380.0_f64 } else { 440.0_f64 }).min(win_w_logical);
-    let collapsed_h = (if mode == "card" { 298.0_f64 } else { 88.0_f64 }).min(win_h_logical);
-    let expanded_h = (if mode == "card" { 340.0_f64 } else { 130.0_f64 }).min(win_h_logical);
-    let corner_radius: f64 = if mode == "card" { 20.0 } else { 24.0 };
+    let ts = get_effective_miniplayer_scale();
+    let shell_w = ((if mode == "card" { 380.0_f64 } else { 440.0_f64 }) * ts).min(win_w_logical);
+    let collapsed_h = ((if mode == "card" { 298.0_f64 } else { 88.0_f64 }) * ts).min(win_h_logical);
+    let expanded_h = ((if mode == "card" { 340.0_f64 } else { 130.0_f64 }) * ts).min(win_h_logical);
+    let corner_radius: f64 = (if mode == "card" { 20.0 } else { 24.0 }) * ts;
 
     let active_h = if was_in_window {
         expanded_h
@@ -316,8 +333,8 @@ fn compute_cursor_hover_state(
         );
 
     let expanded_top_y = (win_h_logical - expanded_h).max(0.0);
-    let toolbar_height = 52.0;
-    let bottom_progress_height = 22.0;
+    let toolbar_height = 52.0 * ts;
+    let bottom_progress_height = 22.0 * ts;
     let in_top_toolbar =
         in_window && rel_y >= expanded_top_y && rel_y < expanded_top_y + toolbar_height;
     let in_bottom_progress =
@@ -364,6 +381,9 @@ pub fn ensure_miniplayer_tracker(app: &AppHandle) {
                     last_emitted_scale = current_percent;
                     let _ = app_handle.emit("system:text-scale-changed", current_raw_scale);
                     crate::reposition_notch_windows_on_text_scale_change(&app_handle);
+                    if crate::miniplayer_native_bridge::is_native_running() {
+                        crate::miniplayer_native_bridge::resize_for_text_scale_native();
+                    }
                     if *get_open_state().lock().unwrap() {
                         let _ = resize_miniplayer_internal(&app_handle, 440.0, 340.0, false);
                     }
@@ -549,6 +569,18 @@ fn apply_no_activate_style(win: &WebviewWindow) {
 
 pub fn show_or_create_miniplayer(app: &AppHandle) -> Result<bool, String> {
     ensure_miniplayer_tracker(app);
+    if crate::native_flags::is_native_miniplayer_enabled() {
+        if let Some(w) = app.get_webview_window("miniplayer") {
+            MINIPLAYER_ALLOW_INTERACTIVE.store(false, Ordering::Release);
+            apply_ignore_cursor(&w, true);
+            let _ = w.hide();
+        }
+        let mode = get_mode().lock().unwrap_or_else(|e| e.into_inner()).clone();
+        return crate::miniplayer_native_bridge::show_or_toggle_native(app, &mode);
+    }
+    if crate::miniplayer_native_bridge::is_native_running() {
+        crate::miniplayer_native_bridge::destroy_native();
+    }
     let open_arc = get_open_state();
     let mut is_open = open_arc.lock().unwrap();
 
@@ -655,6 +687,13 @@ pub fn show_or_create_miniplayer(app: &AppHandle) -> Result<bool, String> {
 }
 
 pub fn close_miniplayer_window(app: &AppHandle) -> Result<(), String> {
+    if crate::native_flags::is_native_miniplayer_enabled() {
+        crate::miniplayer_native_bridge::close_native(app);
+        return Ok(());
+    }
+    if crate::miniplayer_native_bridge::is_native_running() {
+        crate::miniplayer_native_bridge::close_native(app);
+    }
     MINIPLAYER_VIS_GEN.fetch_add(1, Ordering::SeqCst);
     let open_arc = get_open_state();
     let mut is_open = open_arc.lock().unwrap();
@@ -692,6 +731,18 @@ pub fn check_fullscreen_and_autohide(app: &AppHandle) {
         let fs_arc = get_fs_state();
         let mut is_open = open_arc.lock().unwrap();
         let mut was_open_fs = fs_arc.lock().unwrap();
+
+        if crate::native_flags::is_native_miniplayer_enabled()
+            || crate::miniplayer_native_bridge::is_native_running()
+        {
+            crate::miniplayer_native_bridge::handle_fullscreen_native(
+                app,
+                is_fullscreen,
+                &mut is_open,
+                &mut was_open_fs,
+            );
+            return;
+        }
 
         if let Some(w) = app.get_webview_window("miniplayer") {
             if is_fullscreen {
@@ -828,6 +879,11 @@ pub fn snap_miniplayer_position(
 #[tauri::command]
 pub async fn set_miniplayer_mode(app: AppHandle, mode: String) -> Result<(), String> {
     *get_mode().lock().unwrap() = mode.clone();
+    if crate::native_flags::is_native_miniplayer_enabled() {
+        crate::miniplayer_native_bridge::set_mode_native(&mode);
+        let _ = app.emit("miniplayer:mode-changed", mode);
+        return Ok(());
+    }
     ensure_miniplayer_tracker(&app);
     // Pertahankan ukuran kanvas tetap 440x340 agar transisi Card <-> Bar bebas glitch Win32/WebView2
     let _ = resize_miniplayer_internal(&app, 440.0, 340.0, false);
@@ -934,6 +990,14 @@ fn resize_miniplayer_internal(
 
 #[tauri::command]
 pub fn set_miniplayer_always_on_top(app: AppHandle, always_on_top: bool) -> Result<(), String> {
+    if crate::native_flags::is_native_miniplayer_enabled()
+        || crate::miniplayer_native_bridge::is_native_running()
+    {
+        crate::miniplayer_native_bridge::set_always_on_top_native(always_on_top);
+        if crate::native_flags::is_native_miniplayer_enabled() {
+            return Ok(());
+        }
+    }
     if let Some(w) = app.get_webview_window("miniplayer") {
         let _ = w.set_always_on_top(always_on_top);
     }
@@ -1083,6 +1147,9 @@ pub fn set_follow_system_text_scale(app: AppHandle, follow: bool) -> Result<(), 
         .get_or_init(|| Arc::new(Mutex::new(true)))
         .lock()
         .unwrap() = follow;
+    if crate::native_flags::is_native_miniplayer_enabled() {
+        crate::miniplayer_native_bridge::resize_for_text_scale_native();
+    }
     let _ = resize_miniplayer_internal(&app, 440.0, 340.0, false);
     let raw_scale = if follow {
         crate::get_system_text_scale()

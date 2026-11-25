@@ -1666,6 +1666,13 @@ name = "gili"
 version = "5.2.1"
 dependencies = [
  "base64 0.22.1",
+ "gili-core",
+ "gili-flyouts",
+ "gili-miniplayer",
+ "gili-notch",
+ "gili-settings",
+ "gili-standby",
+ "gili-taskbar",
  "gili-widgets",
  "image",
  "serde",
@@ -1686,6 +1693,102 @@ dependencies = [
  "windows-registry 0.100.0",
  "winreg 0.56.0",
  "wmi",
+]
+
+[[package]]
+name = "gili-core"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "gili-flyouts"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "gili-core",
+ "gili-native-gfx",
+ "image",
+ "serde",
+ "serde_json",
+ "windows 0.58.0",
+]
+
+[[package]]
+name = "gili-miniplayer"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "gili-core",
+ "gili-native-gfx",
+ "image",
+ "serde",
+ "serde_json",
+ "windows 0.58.0",
+]
+
+[[package]]
+name = "gili-native-gfx"
+version = "0.1.0"
+dependencies = [
+ "gili-core",
+ "image",
+ "windows 0.58.0",
+ "windows-core 0.58.0",
+]
+
+[[package]]
+name = "gili-notch"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "gili-core",
+ "gili-native-gfx",
+ "image",
+ "serde",
+ "serde_json",
+ "windows 0.58.0",
+]
+
+[[package]]
+name = "gili-settings"
+version = "0.1.0"
+dependencies = [
+ "gili-core",
+ "gili-native-gfx",
+ "gili-notch",
+ "gili-standby",
+ "gili-taskbar",
+ "image",
+ "serde",
+ "serde_json",
+ "windows 0.58.0",
+]
+
+[[package]]
+name = "gili-standby"
+version = "0.1.0"
+dependencies = [
+ "gili-core",
+ "gili-native-gfx",
+ "serde",
+ "serde_json",
+ "windows 0.58.0",
+]
+
+[[package]]
+name = "gili-taskbar"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "gili-core",
+ "gili-native-gfx",
+ "image",
+ "serde",
+ "serde_json",
+ "windows 0.58.0",
 ]
 
 [[package]]
