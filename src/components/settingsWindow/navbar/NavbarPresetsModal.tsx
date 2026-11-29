@@ -92,6 +92,7 @@ export const NavbarPresetsModal: React.FC<NavbarPresetsModalProps> = ({
       createdAt: Date.now(),
       config: {
         shape: config.shape,
+        fullWidthAlign: config.fullWidthAlign,
         cornerRadius: config.cornerRadius,
         distanceFromEdge: config.distanceFromEdge,
         taskbarHeight: config.taskbarHeight,

@@ -1,9 +1,15 @@
 #[cfg(windows)]
 pub mod render {
-    use crate::config::{BackgroundMode, RgbaColor, CARD_CORNER_SMOOTHING, CARD_RADIUS_DP};
+    use crate::config::{
+        BackgroundMode, RgbaColor, WidgetVisualStyle, CARD_CORNER_SMOOTHING, CARD_RADIUS_DP,
+    };
     use crate::d2d_host::device::{
         gpu::{D2DDeviceResources, MonitorSwapChain},
         SystemVisualPolicy,
+    };
+    use crate::d2d_host::theme_chrome::{
+        self, resolve_analog_clock_style, resolve_chart_tile_style,
+        resolve_display_text_pop_shadow, resolve_inner_rect_style, resolve_progress_bar_style,
     };
     use crate::layout::{build_superellipse_points, RectF, SceneNode, TextAlign, WidgetRenderItem};
     use crate::spring::{DigitRollState, SpringParams, SpringValue};
@@ -20,11 +26,12 @@ pub mod render {
     use windows::Win32::Graphics::Direct2D::{
         ID2D1Bitmap1, ID2D1LinearGradientBrush, ID2D1PathGeometry, ID2D1RenderTarget,
         ID2D1SolidColorBrush, ID2D1StrokeStyle, D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE,
-        D2D1_ARC_SIZE_SMALL, D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_OPTIONS_TARGET,
-        D2D1_BITMAP_PROPERTIES1, D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_DASH,
-        D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE,
-        D2D1_EXTEND_MODE_CLAMP, D2D1_GAMMA_2_2, D2D1_INTERPOLATION_MODE_LINEAR,
-        D2D1_LAYER_PARAMETERS1, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_ROUNDED_RECT,
+        D2D1_ARC_SIZE_SMALL, D2D1_BITMAP_OPTIONS_CANNOT_DRAW, D2D1_BITMAP_OPTIONS_CPU_READ,
+        D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_OPTIONS_TARGET, D2D1_BITMAP_PROPERTIES1,
+        D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_DASH, D2D1_DRAW_TEXT_OPTIONS_CLIP,
+        D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP, D2D1_GAMMA_2_2,
+        D2D1_INTERPOLATION_MODE_LINEAR, D2D1_LAYER_PARAMETERS1,
+        D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_MAP_OPTIONS_READ, D2D1_ROUNDED_RECT,
         D2D1_STROKE_STYLE_PROPERTIES1, D2D1_SWEEP_DIRECTION_CLOCKWISE,
         D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
     };
@@ -380,7 +387,9 @@ pub mod render {
         item.slot_id.hash(&mut h);
         item.widget_type.hash(&mut h);
         hash_rect(item.frame, &mut h);
+        (item.visual_style as u8).hash(&mut h);
         (item.background_mode as u8).hash(&mut h);
+        hash_color(item.accent_color, &mut h);
         item.shadow_enabled.hash(&mut h);
         item.halo_enabled.hash(&mut h);
         hash_color(item.shadow_color, &mut h);
@@ -590,7 +599,15 @@ pub mod render {
             size_dp: f32,
             align: TextAlign,
         ) -> Option<(IDWriteTextFormat, Option<IDWriteInlineObject>)> {
-            let size_q = (size_dp.clamp(8.0, 96.0) * 10.0).round() as u32;
+            // Normalize optically oversized system/pixel fonts so line height & width stay inside widget rects.
+            let optical_scale = if family.eq_ignore_ascii_case("Silkscreen") {
+                0.82
+            } else if family.eq_ignore_ascii_case("Segoe Print") {
+                0.74
+            } else {
+                1.0
+            };
+            let size_q = ((size_dp * optical_scale).clamp(8.0, 96.0) * 10.0).round() as u32;
             let align_key = match align {
                 TextAlign::Left => 0,
                 TextAlign::Center => 1,
@@ -602,11 +619,16 @@ pub mod render {
             }
             let fam_w = HSTRING::from(family);
             let locale = HSTRING::from("id-ID");
+            let font_coll = if res.has_bundled_font(family) {
+                res.bundled_fonts.as_ref()
+            } else {
+                None
+            };
             let fmt = unsafe {
                 res.dwrite_factory
                     .CreateTextFormat(
                         PCWSTR(fam_w.as_ptr()),
-                        None,
+                        font_coll,
                         DWRITE_FONT_WEIGHT(weight as i32),
                         DWRITE_FONT_STYLE_NORMAL,
                         DWRITE_FONT_STRETCH_NORMAL,
@@ -1498,109 +1520,121 @@ pub mod render {
                             base
                         }
                     };
-                    let (top_col, bot_col) = if policy.high_contrast {
-                        (fill, fill)
-                    } else if let Some((gt, gb)) = item.card_gradient {
-                        if downgraded_to_solid {
-                            (gt.with_alpha(0.95), gb.with_alpha(0.95))
-                        } else {
-                            (gt, gb)
-                        }
-                    } else {
-                        let is_light_card = fill.r > 180 && fill.g > 180 && fill.b > 180;
-                        let lift = if is_light_card { 10 } else { 20 };
-                        let top = RgbaColor::new(
-                            fill.r.saturating_add(lift),
-                            fill.g.saturating_add(lift),
-                            fill.b
-                                .saturating_add(lift + if is_light_card { 0 } else { 4 }),
-                            fill.a,
+                    if item.visual_style != WidgetVisualStyle::Modern && !policy.high_contrast {
+                        theme_chrome::d2d::draw_themed_card_chrome(
+                            res,
+                            &self.brush,
+                            &self.round_stroke,
+                            item.visual_style,
+                            item.frame,
+                            fill,
+                            item.accent_color,
                         );
-                        (top, fill)
-                    };
-                    if let Some(geom) = self.build_superellipse_geometry(
-                        res,
-                        item.frame,
-                        CARD_RADIUS_DP,
-                        CARD_CORNER_SMOOTHING,
-                    ) {
-                        if let Some(grad_brush) =
-                            self.create_vertical_gradient_brush(res, item.frame, top_col, bot_col)
-                        {
-                            unsafe {
-                                ctx.FillGeometry(&geom, &grad_brush, None);
+                    } else {
+                        let (top_col, bot_col) = if policy.high_contrast {
+                            (fill, fill)
+                        } else if let Some((gt, gb)) = item.card_gradient {
+                            if downgraded_to_solid {
+                                (gt.with_alpha(0.95), gb.with_alpha(0.95))
+                            } else {
+                                (gt, gb)
                             }
                         } else {
-                            unsafe {
-                                self.brush.SetColor(&d2d_color(fill));
-                                ctx.FillGeometry(&geom, &self.brush, None);
-                            }
-                        }
-
-                        if policy.high_contrast {
-                            unsafe {
-                                self.brush
-                                    .SetColor(&d2d_color(RgbaColor::new(255, 255, 255, 0.95)));
-                                ctx.DrawGeometry(&geom, &self.brush, 1.2, None);
-                            }
-                        } else {
-                            let is_light_surface =
-                                bot_col.r > 180 && bot_col.g > 180 && bot_col.b > 180;
-                            let rim_top = match effective_bg {
-                                BackgroundMode::Glass => {
-                                    if is_light_surface {
-                                        RgbaColor::new(255, 255, 255, 0.72)
-                                    } else {
-                                        RgbaColor::new(255, 255, 255, 0.34)
-                                    }
-                                }
-                                BackgroundMode::SubtleTint => RgbaColor::new(255, 255, 255, 0.22),
-                                _ => RgbaColor::new(255, 255, 255, 0.14),
-                            };
-                            let rim_bot = RgbaColor::new(255, 255, 255, 0.08);
-                            if let Some(rim_brush) = self
-                                .create_vertical_gradient_brush(res, item.frame, rim_top, rim_bot)
+                            let is_light_card = fill.r > 180 && fill.g > 180 && fill.b > 180;
+                            let lift = if is_light_card { 10 } else { 20 };
+                            let top = RgbaColor::new(
+                                fill.r.saturating_add(lift),
+                                fill.g.saturating_add(lift),
+                                fill.b
+                                    .saturating_add(lift + if is_light_card { 0 } else { 4 }),
+                                fill.a,
+                            );
+                            (top, fill)
+                        };
+                        if let Some(geom) = self.build_superellipse_geometry(
+                            res,
+                            item.frame,
+                            CARD_RADIUS_DP,
+                            CARD_CORNER_SMOOTHING,
+                        ) {
+                            if let Some(grad_brush) =
+                                self.create_vertical_gradient_brush(res, item.frame, top_col, bot_col)
                             {
                                 unsafe {
-                                    ctx.DrawGeometry(&geom, &rim_brush, 1.15, None);
+                                    ctx.FillGeometry(&geom, &grad_brush, None);
                                 }
                             } else {
-                                let border_col = item
-                                    .inner_border
-                                    .unwrap_or_else(|| RgbaColor::new(255, 255, 255, 0.20));
                                 unsafe {
-                                    self.brush.SetColor(&d2d_color(border_col));
-                                    ctx.DrawGeometry(&geom, &self.brush, 1.0, None);
+                                    self.brush.SetColor(&d2d_color(fill));
+                                    ctx.FillGeometry(&geom, &self.brush, None);
                                 }
                             }
 
-                            if effective_bg == BackgroundMode::Glass
-                                || effective_bg == BackgroundMode::SubtleTint
-                            {
+                            if policy.high_contrast {
                                 unsafe {
-                                    self.brush.SetColor(&D2D1_COLOR_F {
-                                        r: 1.0,
-                                        g: 1.0,
-                                        b: 1.0,
-                                        a: if effective_bg == BackgroundMode::Glass {
-                                            0.20
+                                    self.brush
+                                        .SetColor(&d2d_color(RgbaColor::new(255, 255, 255, 0.95)));
+                                    ctx.DrawGeometry(&geom, &self.brush, 1.2, None);
+                                }
+                            } else {
+                                let is_light_surface =
+                                    bot_col.r > 180 && bot_col.g > 180 && bot_col.b > 180;
+                                let rim_top = match effective_bg {
+                                    BackgroundMode::Glass => {
+                                        if is_light_surface {
+                                            RgbaColor::new(255, 255, 255, 0.72)
                                         } else {
-                                            0.10
-                                        },
-                                    });
-                                    ctx.DrawLine(
-                                        D2D_POINT_2F {
-                                            x: item.frame.x + CARD_RADIUS_DP * 0.85,
-                                            y: item.frame.y + 1.0,
-                                        },
-                                        D2D_POINT_2F {
-                                            x: item.frame.x + item.frame.w - CARD_RADIUS_DP * 0.85,
-                                            y: item.frame.y + 1.0,
-                                        },
-                                        &self.brush,
-                                        1.0,
-                                        &self.round_stroke,
-                                    );
+                                            RgbaColor::new(255, 255, 255, 0.34)
+                                        }
+                                    }
+                                    BackgroundMode::SubtleTint => RgbaColor::new(255, 255, 255, 0.22),
+                                    _ => RgbaColor::new(255, 255, 255, 0.14),
+                                };
+                                let rim_bot = RgbaColor::new(255, 255, 255, 0.08);
+                                if let Some(rim_brush) = self
+                                    .create_vertical_gradient_brush(res, item.frame, rim_top, rim_bot)
+                                {
+                                    unsafe {
+                                        ctx.DrawGeometry(&geom, &rim_brush, 1.15, None);
+                                    }
+                                } else {
+                                    let border_col = item
+                                        .inner_border
+                                        .unwrap_or_else(|| RgbaColor::new(255, 255, 255, 0.20));
+                                    unsafe {
+                                        self.brush.SetColor(&d2d_color(border_col));
+                                        ctx.DrawGeometry(&geom, &self.brush, 1.0, None);
+                                    }
+                                }
+
+                                if effective_bg == BackgroundMode::Glass
+                                    || effective_bg == BackgroundMode::SubtleTint
+                                {
+                                    unsafe {
+                                        self.brush.SetColor(&D2D1_COLOR_F {
+                                            r: 1.0,
+                                            g: 1.0,
+                                            b: 1.0,
+                                            a: if effective_bg == BackgroundMode::Glass {
+                                                0.20
+                                            } else {
+                                                0.10
+                                            },
+                                        });
+                                        ctx.DrawLine(
+                                            D2D_POINT_2F {
+                                                x: item.frame.x + CARD_RADIUS_DP * 0.85,
+                                                y: item.frame.y + 1.0,
+                                            },
+                                            D2D_POINT_2F {
+                                                x: item.frame.x + item.frame.w - CARD_RADIUS_DP * 0.85,
+                                                y: item.frame.y + 1.0,
+                                            },
+                                            &self.brush,
+                                            1.0,
+                                            &self.round_stroke,
+                                        );
+                                    }
                                 }
                             }
                         }
@@ -1640,6 +1674,22 @@ pub mod render {
                 );
             }
 
+            let effective_visual_style = if policy.high_contrast || is_custom_paper {
+                WidgetVisualStyle::Modern
+            } else {
+                item.visual_style
+            };
+            if effective_bg != BackgroundMode::None
+                && is_loaded_photo
+                && effective_visual_style != WidgetVisualStyle::Modern
+            {
+                theme_chrome::d2d::draw_themed_photo_backdrop(
+                    res,
+                    &self.brush,
+                    effective_visual_style,
+                    item.frame,
+                );
+            }
             for (idx, node) in item.nodes.iter().enumerate() {
                 let roll_key = format!("{}:{}:{}", item.slot_id, item.widget_type, idx);
                 self.draw_scene_node(
@@ -1650,11 +1700,25 @@ pub mod render {
                     policy.reduced_motion,
                     Some(&roll_key),
                     dt_sec,
+                    effective_visual_style,
+                    item.accent_color,
+                    is_light_surface,
                 );
             }
 
             if effective_bg != BackgroundMode::None && is_loaded_photo {
-                if let Some(geom) = self.build_superellipse_geometry(res, item.frame, 24.0, 0.65) {
+                if effective_visual_style != WidgetVisualStyle::Modern {
+                    theme_chrome::d2d::draw_themed_photo_frame(
+                        res,
+                        &self.brush,
+                        &self.round_stroke,
+                        effective_visual_style,
+                        item.frame,
+                        item.accent_color,
+                    );
+                } else if let Some(geom) =
+                    self.build_superellipse_geometry(res, item.frame, 24.0, 0.65)
+                {
                     if let Some(rim_brush) = self.create_vertical_gradient_brush(
                         res,
                         item.frame,
@@ -1983,6 +2047,9 @@ pub mod render {
             reduced_motion: bool,
             roll_key: Option<&str>,
             dt_sec: f32,
+            visual_style: WidgetVisualStyle,
+            accent_color: RgbaColor,
+            is_light_surface: bool,
         ) {
             let ctx = &res.d2d_context;
             match node {
@@ -1994,35 +2061,48 @@ pub mod render {
                     stroke,
                     ..
                 } => {
-                    if *smoothing > 0.1 && *radius > 8.0 {
-                        if let Some(geom) =
-                            self.build_superellipse_geometry(res, *rect, *radius, *smoothing)
-                        {
+                    let themed = resolve_inner_rect_style(
+                        visual_style,
+                        *rect,
+                        *radius,
+                        *smoothing,
+                        fill.is_some(),
+                        *stroke,
+                        accent_color,
+                        is_light_surface,
+                    );
+                    if themed.smoothing > 0.1 && themed.radius > 8.0 {
+                        if let Some(geom) = self.build_superellipse_geometry(
+                            res,
+                            *rect,
+                            themed.radius,
+                            themed.smoothing,
+                        ) {
                             unsafe {
                                 if let Some(c) = fill {
                                     self.brush.SetColor(&d2d_color(*c));
                                     ctx.FillGeometry(&geom, &self.brush, None);
                                 }
-                                if let Some((sc, sw)) = stroke {
-                                    self.brush.SetColor(&d2d_color(*sc));
-                                    ctx.DrawGeometry(&geom, &self.brush, *sw, None);
+                                if let Some((sc, sw)) = themed.stroke {
+                                    self.brush.SetColor(&d2d_color(sc));
+                                    ctx.DrawGeometry(&geom, &self.brush, sw, None);
                                 }
                             }
                         }
                     } else {
                         let rr = D2D1_ROUNDED_RECT {
                             rect: d2d_rect(*rect),
-                            radiusX: *radius,
-                            radiusY: *radius,
+                            radiusX: themed.radius,
+                            radiusY: themed.radius,
                         };
                         unsafe {
                             if let Some(c) = fill {
                                 self.brush.SetColor(&d2d_color(*c));
                                 ctx.FillRoundedRectangle(&rr, &self.brush);
                             }
-                            if let Some((sc, sw)) = stroke {
-                                self.brush.SetColor(&d2d_color(*sc));
-                                ctx.DrawRoundedRectangle(&rr, &self.brush, *sw, None);
+                            if let Some((sc, sw)) = themed.stroke {
+                                self.brush.SetColor(&d2d_color(sc));
+                                ctx.DrawRoundedRectangle(&rr, &self.brush, sw, None);
                             }
                         }
                     }
@@ -2181,6 +2261,24 @@ pub mod render {
                         };
                     }
                     unsafe {
+                        if let Some(((dx, dy), pop_col)) = resolve_display_text_pop_shadow(
+                            visual_style,
+                            *font_size,
+                            *color,
+                            accent_color,
+                            is_light_surface,
+                        ) {
+                            self.brush.SetColor(&d2d_color(pop_col));
+                            ctx.DrawTextLayout(
+                                D2D_POINT_2F {
+                                    x: rect.x + dx,
+                                    y: rect.y + dy,
+                                },
+                                &layout,
+                                &self.brush,
+                                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                            );
+                        }
                         self.brush.SetColor(&d2d_color(*color));
                         ctx.DrawTextLayout(
                             D2D_POINT_2F {
@@ -2201,7 +2299,22 @@ pub mod render {
                     progress,
                     track_color,
                     fill_color,
-                } => unsafe {
+                } => {
+                    if visual_style == WidgetVisualStyle::Pixel {
+                        theme_chrome::d2d::draw_pixel_progress_ring(
+                            res,
+                            &self.brush,
+                            *cx,
+                            *cy,
+                            *radius,
+                            *stroke_width,
+                            *progress,
+                            *track_color,
+                            *fill_color,
+                        );
+                        return;
+                    }
+                    unsafe {
                     self.brush.SetColor(&d2d_color(*track_color));
                     ctx.DrawEllipse(
                         &D2D1_ELLIPSE {
@@ -2255,7 +2368,8 @@ pub mod render {
                             }
                         }
                     }
-                },
+                    }
+                }
                 SceneNode::ProgressBar {
                     rect,
                     progress,
@@ -2263,16 +2377,20 @@ pub mod render {
                     fill_color,
                     ..
                 } => unsafe {
-                    let r = rect.h * 0.5;
-                    self.brush.SetColor(&d2d_color(*track_color));
-                    ctx.FillRoundedRectangle(
-                        &D2D1_ROUNDED_RECT {
-                            rect: d2d_rect(*rect),
-                            radiusX: r,
-                            radiusY: r,
-                        },
-                        &self.brush,
+                    let bar_theme = resolve_progress_bar_style(
+                        visual_style,
+                        rect.h,
+                        accent_color,
+                        is_light_surface,
                     );
+                    let r = bar_theme.radius;
+                    let track_rr = D2D1_ROUNDED_RECT {
+                        rect: d2d_rect(*rect),
+                        radiusX: r,
+                        radiusY: r,
+                    };
+                    self.brush.SetColor(&d2d_color(*track_color));
+                    ctx.FillRoundedRectangle(&track_rr, &self.brush);
                     let fill_w = (rect.w * progress.clamp(0.0, 1.0)).max(0.0);
                     if fill_w > 1.0 {
                         self.brush.SetColor(&d2d_color(*fill_color));
@@ -2289,6 +2407,28 @@ pub mod render {
                             },
                             &self.brush,
                         );
+                        // 8-bit RPG segmented HP/XP bar notches in Pixel theme
+                        if visual_style == WidgetVisualStyle::Pixel {
+                            self.brush.SetColor(&d2d_color(RgbaColor::new(0x09, 0x0A, 0x10, 0.85)));
+                            let mut sx = rect.x + 8.0;
+                            while sx < rect.x + fill_w - 2.0 {
+                                ctx.DrawLine(
+                                    D2D_POINT_2F { x: sx, y: rect.y },
+                                    D2D_POINT_2F {
+                                        x: sx,
+                                        y: rect.y + rect.h,
+                                    },
+                                    &self.brush,
+                                    1.8,
+                                    None,
+                                );
+                                sx += 8.0;
+                            }
+                        }
+                    }
+                    if let Some((bc, bw)) = bar_theme.border {
+                        self.brush.SetColor(&d2d_color(bc));
+                        ctx.DrawRoundedRectangle(&track_rr, &self.brush, bw, None);
                     }
                 },
                 SceneNode::Sparkline {
@@ -2331,6 +2471,13 @@ pub mod render {
                     }
                     let n = values.len() as f32;
                     let bw = ((rect.w - gap * (n - 1.0)) / n).max(2.0);
+                    let bar_tile = resolve_chart_tile_style(
+                        visual_style,
+                        (bw * 0.4).min(4.0),
+                        accent_color,
+                        true,
+                        is_light_surface,
+                    );
                     unsafe {
                         for (i, &val) in values.iter().enumerate() {
                             let h = (rect.h * val.clamp(0.05, 1.0)).max(2.0);
@@ -2341,20 +2488,40 @@ pub mod render {
                                 .or_else(|| colors.first())
                                 .copied()
                                 .unwrap_or(RgbaColor::new(255, 255, 255, 0.9));
-                            self.brush.SetColor(&d2d_color(col));
-                            ctx.FillRoundedRectangle(
-                                &D2D1_ROUNDED_RECT {
-                                    rect: D2D_RECT_F {
-                                        left: x,
-                                        top: y,
-                                        right: x + bw,
-                                        bottom: rect.y + rect.h,
-                                    },
-                                    radiusX: (bw * 0.4).min(4.0),
-                                    radiusY: (bw * 0.4).min(4.0),
+                            let rr = D2D1_ROUNDED_RECT {
+                                rect: D2D_RECT_F {
+                                    left: x,
+                                    top: y,
+                                    right: x + bw,
+                                    bottom: rect.y + rect.h,
                                 },
-                                &self.brush,
-                            );
+                                radiusX: bar_tile.radius,
+                                radiusY: bar_tile.radius,
+                            };
+                            self.brush.SetColor(&d2d_color(col));
+                            ctx.FillRoundedRectangle(&rr, &self.brush);
+                            // 8-bit stacked pixel VU segments inside bars in Pixel theme
+                            if visual_style == WidgetVisualStyle::Pixel && h > 9.0 {
+                                self.brush
+                                    .SetColor(&d2d_color(RgbaColor::new(0x09, 0x0A, 0x10, 0.80)));
+                                let mut sy = rect.y + rect.h - 6.0;
+                                while sy > y + 2.5 {
+                                    ctx.DrawLine(
+                                        D2D_POINT_2F { x, y: sy },
+                                        D2D_POINT_2F { x: x + bw, y: sy },
+                                        &self.brush,
+                                        1.5,
+                                        None,
+                                    );
+                                    sy -= 6.0;
+                                }
+                            }
+                            if let Some((bc, bwidth)) = bar_tile.border {
+                                if bw >= 4.0 && h >= 4.0 {
+                                    self.brush.SetColor(&d2d_color(bc));
+                                    ctx.DrawRoundedRectangle(&rr, &self.brush, bwidth, None);
+                                }
+                            }
                         }
                     }
                 }
@@ -2386,20 +2553,29 @@ pub mod render {
                                 };
                                 let x = rect.x + c as f32 * (cw + gap);
                                 let y = rect.y + r as f32 * (ch + gap);
-                                self.brush.SetColor(&d2d_color(col));
-                                ctx.FillRoundedRectangle(
-                                    &D2D1_ROUNDED_RECT {
-                                        rect: D2D_RECT_F {
-                                            left: x,
-                                            top: y,
-                                            right: x + cw,
-                                            bottom: y + ch,
-                                        },
-                                        radiusX: 2.5,
-                                        radiusY: 2.5,
-                                    },
-                                    &self.brush,
+                                let cell_style = resolve_chart_tile_style(
+                                    visual_style,
+                                    2.5,
+                                    *accent_color,
+                                    lv > 0,
+                                    is_light_surface,
                                 );
+                                let cell_rr = D2D1_ROUNDED_RECT {
+                                    rect: D2D_RECT_F {
+                                        left: x,
+                                        top: y,
+                                        right: x + cw,
+                                        bottom: y + ch,
+                                    },
+                                    radiusX: cell_style.radius,
+                                    radiusY: cell_style.radius,
+                                };
+                                self.brush.SetColor(&d2d_color(col));
+                                ctx.FillRoundedRectangle(&cell_rr, &self.brush);
+                                if let Some((bc, bw)) = cell_style.border {
+                                    self.brush.SetColor(&d2d_color(bc));
+                                    ctx.DrawRoundedRectangle(&cell_rr, &self.brush, bw.min(1.0), None);
+                                }
                             }
                         }
                     }
@@ -2460,16 +2636,24 @@ pub mod render {
                         } else {
                             RgbaColor::new(255, 255, 255, 0.16)
                         };
+                        let treemap_tile = resolve_chart_tile_style(
+                            visual_style,
+                            8.0,
+                            accent_color,
+                            true,
+                            is_light_surface,
+                        );
                         let rounded = D2D1_ROUNDED_RECT {
                             rect: d2d_rect(tile),
-                            radiusX: 8.0,
-                            radiusY: 8.0,
+                            radiusX: treemap_tile.radius,
+                            radiusY: treemap_tile.radius,
                         };
                         unsafe {
                             self.brush.SetColor(&d2d_color(*col));
                             ctx.FillRoundedRectangle(&rounded, &self.brush);
-                            self.brush.SetColor(&d2d_color(tile_border));
-                            ctx.DrawRoundedRectangle(&rounded, &self.brush, 0.75, None);
+                            let (b_col, b_w) = treemap_tile.border.unwrap_or((tile_border, 0.75));
+                            self.brush.SetColor(&d2d_color(b_col));
+                            ctx.DrawRoundedRectangle(&rounded, &self.brush, b_w, None);
                         }
                         if tile.w > 34.0 {
                             self.draw_scene_node(
@@ -2491,6 +2675,9 @@ pub mod render {
                                 reduced_motion,
                                 None,
                                 dt_sec,
+                                visual_style,
+                                accent_color,
+                                is_light_surface,
                             );
                         }
                         x_cursor += w + gap;
@@ -2509,6 +2696,27 @@ pub mod render {
                     accent_color,
                 } => unsafe {
                     let is_mini = *radius < 28.0;
+                    if visual_style == WidgetVisualStyle::Pixel {
+                        theme_chrome::d2d::draw_pixel_analog_clock(
+                            res,
+                            &self.brush,
+                            *cx,
+                            *cy,
+                            *radius,
+                            *hour_deg,
+                            *minute_deg,
+                            *second_deg,
+                            *dial_color,
+                            *hand_color,
+                            *accent_color,
+                        );
+                        return;
+                    }
+                    let clk_theme = resolve_analog_clock_style(
+                        visual_style,
+                        *accent_color,
+                        is_light_surface,
+                    );
                     let dial_ellipse = D2D1_ELLIPSE {
                         point: D2D_POINT_2F { x: *cx, y: *cy },
                         radiusX: *radius,
@@ -2519,19 +2727,21 @@ pub mod render {
                             .SetColor(&d2d_color(dial_color.with_alpha(dial_color.a * 0.12)));
                         ctx.FillEllipse(&dial_ellipse, &self.brush);
                     }
-                    self.brush.SetColor(&d2d_color(
-                        dial_color.with_alpha(dial_color.a * if *skeleton { 0.45 } else { 0.62 }),
-                    ));
+                    let ring_color = clk_theme.ring_override.unwrap_or_else(|| {
+                        dial_color.with_alpha(dial_color.a * if *skeleton { 0.45 } else { 0.62 })
+                    });
+                    self.brush.SetColor(&d2d_color(ring_color));
+                    let base_ring_w = if *skeleton {
+                        1.1
+                    } else if is_mini {
+                        1.25
+                    } else {
+                        1.6
+                    };
                     ctx.DrawEllipse(
                         &dial_ellipse,
                         &self.brush,
-                        if *skeleton {
-                            1.1
-                        } else if is_mini {
-                            1.25
-                        } else {
-                            1.6
-                        },
+                        base_ring_w * clk_theme.ring_width_scale,
                         None,
                     );
                     if !is_mini {
@@ -2632,7 +2842,7 @@ pub mod render {
                                 &self.round_stroke,
                             );
                         };
-                    let scale = if is_mini { 0.62 } else { 1.0 };
+                    let scale = (if is_mini { 0.62 } else { 1.0 }) * clk_theme.hand_width_scale;
                     draw_hand(*hour_deg, 0.50, 0.08, 3.4 * scale, *hand_color);
                     draw_hand(*minute_deg, 0.76, 0.08, 2.3 * scale, *hand_color);
                     if let Some(sd) = second_deg {
@@ -2732,9 +2942,12 @@ pub mod render {
                     };
 
                     if let Some(cur_bmp) = &cur_bmp_opt {
-                        if let Some(geom) =
-                            self.build_superellipse_geometry(res, *rect, *radius, 0.5)
-                        {
+                        if let Some(geom) = theme_chrome::d2d::build_themed_image_clip_geometry(
+                            res,
+                            *rect,
+                            *radius,
+                            visual_style,
+                        ) {
                             unsafe {
                                 let mut layer_params = D2D1_LAYER_PARAMETERS1 {
                                     contentBounds: d2d_rect(*rect),
@@ -2804,7 +3017,18 @@ pub mod render {
                     cloud_color,
                     accent_color,
                 } => {
-                    self.draw_weather_icon(res, *rect, *code, *cloud_color, *accent_color);
+                    if visual_style == WidgetVisualStyle::Pixel {
+                        theme_chrome::d2d::draw_pixel_weather_icon(
+                            res,
+                            &self.brush,
+                            *rect,
+                            *code,
+                            *cloud_color,
+                            *accent_color,
+                        );
+                    } else {
+                        self.draw_weather_icon(res, *rect, *code, *cloud_color, *accent_color);
+                    }
                 }
                 SceneNode::GiliMascot {
                     rect,
@@ -2818,18 +3042,34 @@ pub mod render {
                     wave_phase,
                     ..
                 } => {
-                    self.draw_gili_mascot(
-                        res,
-                        *rect,
-                        *dome_color,
-                        *visor_color,
-                        *eye_color,
-                        *wave_color,
-                        *blink,
-                        *happy,
-                        *eye_dx,
-                        *wave_phase,
-                    );
+                    if visual_style == WidgetVisualStyle::Pixel {
+                        theme_chrome::d2d::draw_pixel_gili_mascot(
+                            res,
+                            &self.brush,
+                            *rect,
+                            *dome_color,
+                            *visor_color,
+                            *eye_color,
+                            *wave_color,
+                            *blink,
+                            *happy,
+                            *eye_dx,
+                            *wave_phase,
+                        );
+                    } else {
+                        self.draw_gili_mascot(
+                            res,
+                            *rect,
+                            *dome_color,
+                            *visor_color,
+                            *eye_color,
+                            *wave_color,
+                            *blink,
+                            *happy,
+                            *eye_dx,
+                            *wave_phase,
+                        );
+                    }
                 }
                 SceneNode::StickyPaper {
                     rect,
@@ -3649,7 +3889,141 @@ pub mod render {
                 true,
                 None,
                 0.016,
+                WidgetVisualStyle::Modern,
+                RgbaColor::new(0x38, 0x82, 0xF6, 1.0),
+                false,
             );
+        }
+
+        /// Offscreen Direct2D render to PNG using the exact production draw pipeline (for visual QA).
+        pub fn render_items_to_png(
+            &mut self,
+            res: &D2DDeviceResources,
+            items: &[WidgetRenderItem],
+            width_dp: u32,
+            height_dp: u32,
+            dpi_scale: f32,
+            bg_color: RgbaColor,
+            out_path: &std::path::Path,
+        ) -> Result<(), String> {
+            let width_px = ((width_dp as f32) * dpi_scale).ceil().max(1.0) as u32;
+            let height_px = ((height_dp as f32) * dpi_scale).ceil().max(1.0) as u32;
+            let dpi = 96.0 * dpi_scale;
+            let pixel_format = D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+            };
+            let target_props = D2D1_BITMAP_PROPERTIES1 {
+                pixelFormat: pixel_format,
+                dpiX: dpi,
+                dpiY: dpi,
+                bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET,
+                ..Default::default()
+            };
+            let staging_props = D2D1_BITMAP_PROPERTIES1 {
+                pixelFormat: pixel_format,
+                dpiX: dpi,
+                dpiY: dpi,
+                bitmapOptions: D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+                ..Default::default()
+            };
+            let size = D2D_SIZE_U {
+                width: width_px,
+                height: height_px,
+            };
+            let target = unsafe {
+                res.d2d_context
+                    .CreateBitmap(size, None, 0, &target_props)
+                    .map_err(|e| format!("CreateBitmap target gagal: {e}"))?
+            };
+            let staging = unsafe {
+                res.d2d_context
+                    .CreateBitmap(size, None, 0, &staging_props)
+                    .map_err(|e| format!("CreateBitmap staging gagal: {e}"))?
+            };
+
+            let policy = SystemVisualPolicy {
+                reduced_motion: true,
+                high_contrast: false,
+                transparency_enabled: true,
+                text_scale_factor: 1.0,
+                power_saver: false,
+                fullscreen_or_game_active: false,
+            };
+
+            let render_res = (|| -> Result<(), String> {
+                unsafe {
+                    res.d2d_context.SetTarget(&target);
+                    res.d2d_context.SetDpi(dpi, dpi);
+                    res.d2d_context
+                        .SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+                    res.d2d_context.BeginDraw();
+                    res.d2d_context.SetTransform(&Matrix3x2::identity());
+                    res.d2d_context.Clear(Some(&d2d_color(bg_color)));
+                }
+                for item in items {
+                    self.draw_widget_item_with_offset(
+                        res, item, false, &policy, dpi_scale, 0.016, None,
+                    );
+                }
+                unsafe {
+                    res.d2d_context.SetTransform(&Matrix3x2::identity());
+                    res.d2d_context
+                        .EndDraw(None, None)
+                        .map_err(|e| format!("EndDraw gagal: {e}"))?;
+                    staging
+                        .CopyFromBitmap(None, &target, None)
+                        .map_err(|e| format!("CopyFromBitmap gagal: {e}"))?;
+                    let mapped = staging
+                        .Map(D2D1_MAP_OPTIONS_READ)
+                        .map_err(|e| format!("Map staging bitmap gagal: {e}"))?;
+
+                    let mut rgba = vec![0u8; (width_px * height_px * 4) as usize];
+                    let pitch = mapped.pitch as usize;
+                    let src_base = mapped.bits;
+                    for y in 0..height_px as usize {
+                        let row =
+                            std::slice::from_raw_parts(src_base.add(y * pitch), width_px as usize * 4);
+                        for x in 0..width_px as usize {
+                            let si = x * 4;
+                            let di = (y * width_px as usize + x) * 4;
+                            let b = row[si];
+                            let g = row[si + 1];
+                            let r = row[si + 2];
+                            let a = row[si + 3];
+                            if a == 0 || a == 255 {
+                                rgba[di] = r;
+                                rgba[di + 1] = g;
+                                rgba[di + 2] = b;
+                                rgba[di + 3] = a;
+                            } else {
+                                let af = a as f32 / 255.0;
+                                rgba[di] = ((r as f32 / af).round().clamp(0.0, 255.0)) as u8;
+                                rgba[di + 1] = ((g as f32 / af).round().clamp(0.0, 255.0)) as u8;
+                                rgba[di + 2] = ((b as f32 / af).round().clamp(0.0, 255.0)) as u8;
+                                rgba[di + 3] = a;
+                            }
+                        }
+                    }
+                    let _ = staging.Unmap();
+                    if let Some(parent) = out_path.parent() {
+                        let _ = std::fs::create_dir_all(parent);
+                    }
+                    image::save_buffer(
+                        out_path,
+                        &rgba,
+                        width_px,
+                        height_px,
+                        image::ColorType::Rgba8,
+                    )
+                    .map_err(|e| format!("Save PNG gagal: {e}"))?;
+                }
+                Ok(())
+            })();
+            unsafe {
+                res.d2d_context.SetTarget(None);
+            }
+            render_res
         }
     }
 }

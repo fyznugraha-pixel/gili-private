@@ -19,10 +19,20 @@ export const NavbarLivePreview: React.FC<NavbarLivePreviewProps> = ({
   const dockWrapRef = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(0.82);
 
+  const isFullWidth = config.shape === "fullWidth";
+  const isVerticalPos = config.position === "left" || config.position === "right";
   const shapeLabel =
-    config.shape === "anchored"
-      ? tx(lang, "Anchored", "Tertambat")
+    isFullWidth
+      ? tx(lang, "Full Width", "Penuh")
+      : config.shape === "anchored"
+      ? tx(lang, "Anchored", "Nempel")
       : tx(lang, "Floating", "Melayang");
+  const alignLabel =
+    config.fullWidthAlign === "left"
+      ? isVerticalPos
+        ? tx(lang, "Top", "Atas")
+        : tx(lang, "Left", "Kiri")
+      : tx(lang, "Center", "Tengah");
   const positionLabel =
     config.position === "bottom"
       ? tx(lang, "Bottom", "Bawah")
@@ -39,6 +49,28 @@ export const NavbarLivePreview: React.FC<NavbarLivePreviewProps> = ({
     if (!container || !dockWrap) return;
 
     const updateScale = () => {
+      if (config.shape === "fullWidth") {
+        // Measure intrinsic w-max content zones (invariant to outer scale) to prevent
+        // ResizeObserver feedback loops while never clipping or overlapping the System Tray.
+        const availW = container.clientWidth;
+        if (availW > 0) {
+          const zoneA = dockWrap.querySelector<HTMLElement>('[data-dock-zone="a"]');
+          const zoneB = dockWrap.querySelector<HTMLElement>('[data-dock-zone="b"]');
+          const zoneC = dockWrap.querySelector<HTMLElement>('[data-dock-zone="c"]');
+          const wA = zoneA?.offsetWidth || 0;
+          const wB = zoneB?.offsetWidth || 0;
+          const wC = zoneC?.offsetWidth || 0;
+          const sumW = wA + wB + wC + 56;
+          const symmetricCenterW =
+            config.fullWidthAlign === "left"
+              ? sumW
+              : wB + 2 * Math.max(wA, wC) + 56;
+          const virtualW = Math.max(920, sumW, symmetricCenterW);
+          const fitScale = Math.max(0.28, Math.min(0.74, availW / virtualW));
+          setScale(Number(fitScale.toFixed(2)));
+        }
+        return;
+      }
       const availW = container.clientWidth - 32;
       const dockW = dockWrap.scrollWidth || dockWrap.offsetWidth || 400;
       if (dockW > 0 && availW > 0) {
@@ -51,6 +83,9 @@ export const NavbarLivePreview: React.FC<NavbarLivePreviewProps> = ({
     const obs = new ResizeObserver(updateScale);
     obs.observe(container);
     obs.observe(dockWrap);
+    dockWrap.querySelectorAll<HTMLElement>("[data-dock-zone]").forEach((z) => {
+      obs.observe(z);
+    });
     return () => obs.disconnect();
   }, [config]);
 
@@ -106,19 +141,30 @@ export const NavbarLivePreview: React.FC<NavbarLivePreviewProps> = ({
 
         {/* Top-Right Status Summary */}
         <span className="absolute right-3 top-2.5 text-[10px] font-medium text-[#8a8fa0] z-10">
-          {shapeLabel} · {positionLabel} · {config.cornerRadius}px
+          {isFullWidth
+            ? `${shapeLabel} · ${positionLabel} · ${alignLabel}`
+            : `${shapeLabel} · ${positionLabel} · ${config.cornerRadius}px`}
         </span>
 
         {/* Scaled Dock Container */}
         <div
-          style={{
-            transform: `scale(${scale})`,
-            transformOrigin: "bottom center",
-            marginBottom: config.shape === "anchored" ? "0px" : "10px",
-          }}
-          className="relative z-10 flex justify-center"
+          style={
+            isFullWidth
+              ? {
+                  width: `${(100 / Math.max(0.25, scale)).toFixed(2)}%`,
+                  transform: `scale(${scale})`,
+                  transformOrigin: "bottom center",
+                  marginBottom: "0px",
+                }
+              : {
+                  transform: `scale(${scale})`,
+                  transformOrigin: "bottom center",
+                  marginBottom: config.shape === "anchored" ? "0px" : "10px",
+                }
+          }
+          className="relative z-10 flex justify-center shrink-0"
         >
-          <div ref={dockWrapRef} className="w-max shrink-0">
+          <div ref={dockWrapRef} className={isFullWidth ? "w-full shrink-0" : "w-max shrink-0"}>
             <NavbarDock config={previewConfig} isPreview={true} />
           </div>
         </div>

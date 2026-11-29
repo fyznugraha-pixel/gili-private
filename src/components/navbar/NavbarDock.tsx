@@ -89,6 +89,9 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
     ref
   ) => {
     const isAnchored = config.shape === "anchored";
+    const isFullWidth = config.shape === "fullWidth";
+    const isEdgeFlush = isAnchored || isFullWidth;
+    const fullWidthAlign = config.fullWidthAlign === "left" ? "left" : "center";
     const effectiveHidden = Boolean(isHidden && !isPreview);
     const pos = config.position || "bottom";
     const isTop = pos === "top";
@@ -265,7 +268,6 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
                 (fromSlotIdx > i && e.clientX < leftThreshold);
 
             if (shouldSwap) {
-              drag.lastSwapAt = now;
               const getIdsForSlot = (slotId: string): string[] => {
                 if (slotId === "pinnedApps" || slotId === "runningApps") {
                   return ["pinnedApps", "runningApps"];
@@ -281,7 +283,35 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
                 targetIds.includes(m.id)
               );
               if (targetRep) {
-                const targetGroup = targetRep.group;
+                const curMoveStartToCenter =
+                  curCfg.shape === "fullWidth" &&
+                  curCfg.fullWidthAlign !== "left" &&
+                  !curCfg.modules.some(
+                    (m) =>
+                      (m.group || 1) === 1 &&
+                      m.enabled &&
+                      (m.id === "pinnedApps" || m.id === "runningApps")
+                  );
+
+                // In Full-Width Center mode, startSearch sits visually in the center cluster
+                // even though its config group is 1; skip no-op swaps with far-left Group 1
+                // widgets and route drags across startSearch into Group 2 so widgets never trap
+                // or teleport back to the far-left edge.
+                if (
+                  curMoveStartToCenter &&
+                  drag.id === "startSearch" &&
+                  (targetRep.group || 1) === 1
+                ) {
+                  continue;
+                }
+
+                const targetGroup =
+                  curMoveStartToCenter &&
+                  drag.id !== "startSearch" &&
+                  target.id === "startSearch"
+                    ? 2
+                    : targetRep.group;
+
                 const extracted = nextModules
                   .filter((m) => movingIds.includes(m.id))
                   .map((m) => ({ ...m, group: targetGroup }));
@@ -289,19 +319,44 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
                   (m) => !movingIds.includes(m.id)
                 );
 
-                const targetIndices = remaining
-                  .map((m, idx) => (targetIds.includes(m.id) ? idx : -1))
-                  .filter((idx) => idx !== -1);
-
-                if (targetIndices.length > 0) {
-                  const insertAt =
-                    fromSlotIdx < i
-                      ? targetIndices[targetIndices.length - 1] + 1
-                      : targetIndices[0];
-                  remaining.splice(insertAt, 0, ...extracted);
-                  saveNavbarConfig({ ...curCfg, modules: remaining }).catch(
-                    () => {}
+                let insertAt = -1;
+                if (
+                  curMoveStartToCenter &&
+                  drag.id !== "startSearch" &&
+                  target.id === "startSearch"
+                ) {
+                  const firstGroup2Idx = remaining.findIndex(
+                    (m) => (m.group || 2) === 2
                   );
+                  insertAt =
+                    firstGroup2Idx !== -1 ? firstGroup2Idx : remaining.length;
+                } else {
+                  const targetIndices = remaining
+                    .map((m, idx) => (targetIds.includes(m.id) ? idx : -1))
+                    .filter((idx) => idx !== -1);
+                  if (targetIndices.length > 0) {
+                    insertAt =
+                      fromSlotIdx < i
+                        ? targetIndices[targetIndices.length - 1] + 1
+                        : targetIndices[0];
+                  }
+                }
+
+                if (insertAt !== -1) {
+                  remaining.splice(insertAt, 0, ...extracted);
+                  const changed =
+                    remaining.length !== curCfg.modules.length ||
+                    remaining.some(
+                      (m, idx) =>
+                        m.id !== curCfg.modules[idx]?.id ||
+                        m.group !== curCfg.modules[idx]?.group
+                    );
+                  if (changed) {
+                    drag.lastSwapAt = now;
+                    saveNavbarConfig({ ...curCfg, modules: remaining }).catch(
+                      () => {}
+                    );
+                  }
                 }
               }
               break;
@@ -362,7 +417,7 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
       !isFollowNotch && config.background === "custom"
         ? config.customColor || "#0f172a"
         : null;
-    const edgeGap = isAnchored ? 0 : config.distanceFromEdge ?? 14;
+    const edgeGap = isEdgeFlush ? 0 : config.distanceFromEdge ?? 14;
 
     const isHexLight = (hex: string) => {
       const clean = hex.replace("#", "");
@@ -405,7 +460,9 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
       onSurfaceThemeChange,
     ]);
 
-    const effectiveRadiusPx = useConcaveEars
+    const effectiveRadiusPx = isFullWidth
+      ? 0
+      : useConcaveEars
       ? radius
       : isAnchored
       ? radius <= 1
@@ -414,7 +471,9 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
       : radius;
     const borderRadiusValue = `${radius}px`;
     const anchoredGlassRadius = radius <= 1 ? "0px" : `${Math.min(radius, 8)}px`;
-    const surfaceRadius = useConcaveEars
+    const surfaceRadius = isFullWidth
+      ? "0px"
+      : useConcaveEars
       ? undefined
       : isAnchored
       ? anchoredGlassRadius
@@ -433,6 +492,10 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
       w: 0,
       h: 0,
     });
+    const fwZoneARef = useRef<HTMLDivElement | null>(null);
+    const fwZoneBRef = useRef<HTMLDivElement | null>(null);
+    const fwZoneCRef = useRef<HTMLDivElement | null>(null);
+    const [fwFitScale, setFwFitScale] = useState(1);
 
     useLayoutEffect(() => {
       const el = localDockRef.current;
@@ -443,22 +506,51 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
         if (w > 0 && h > 0) {
           setDockDim((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
         }
+
+        if (isFullWidth && !isPreview) {
+          const avail = (isVertical ? el.clientHeight : el.clientWidth) - 28;
+          const measureZone = (z: HTMLDivElement | null) =>
+            z ? (isVertical ? z.offsetHeight : z.offsetWidth) : 0;
+          const sA = measureZone(fwZoneARef.current);
+          const sB = measureZone(fwZoneBRef.current);
+          const sC = measureZone(fwZoneCRef.current);
+          const nonEmptyCount = [sA, sB, sC].filter((n) => n > 0).length;
+          const needed = sA + sB + sC + Math.max(0, nonEmptyCount - 1) * 12;
+          const nextFit =
+            avail > 0 && needed > avail
+              ? Math.max(0.55, Number((avail / needed).toFixed(3)))
+              : 1;
+          setFwFitScale((prev) =>
+            Math.abs(prev - nextFit) > 0.005 ? nextFit : prev
+          );
+        } else {
+          setFwFitScale((prev) => (prev === 1 ? prev : 1));
+        }
       };
       measure();
       const ro = new ResizeObserver(measure);
       ro.observe(el);
+      if (fwZoneARef.current) ro.observe(fwZoneARef.current);
+      if (fwZoneBRef.current) ro.observe(fwZoneBRef.current);
+      if (fwZoneCRef.current) ro.observe(fwZoneCRef.current);
       return () => ro.disconnect();
     }, [
       config.modules,
       config.taskbarHeight,
       config.iconSize,
+      config.iconSpacing,
+      config.appLabels,
       config.shape,
+      config.fullWidthAlign,
       config.position,
       config.style,
       config.opacity,
       config.blur,
       effectiveAlpha,
       effectiveBlur,
+      isFullWidth,
+      isPreview,
+      isVertical,
     ]);
 
     const currentW =
@@ -524,7 +616,7 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
           earRadius: earScaled,
           bottomRadius: scaledR,
           topRadius: scaledR,
-          isIsland: !isAnchored,
+          isIsland: !isEdgeFlush,
           position: pos,
           dpr: window.devicePixelRatio || 1,
           blurStrength: Math.round(glassPalette.effectiveBlur),
@@ -561,6 +653,8 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
       useNativeAcrylic,
       useConcaveEars,
       isAnchored,
+      isFullWidth,
+      isEdgeFlush,
       earRadius,
       pos,
       effectiveRadiusPx,
@@ -613,9 +707,22 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
     const fillPath = useConcaveEars ? buildNotchPath(pathParams) : "";
     const outlinePath = useConcaveEars ? buildNotchOutlinePath(pathParams) : "";
 
+    const fullWidthEdgeBorderColor = isLightSurface
+      ? "rgba(0, 0, 0, 0.10)"
+      : "rgba(255, 255, 255, 0.11)";
+    const fullWidthEdgeBorder: React.CSSProperties = isFullWidth
+      ? isVertical
+        ? isLeft
+          ? { borderRight: `1px solid ${fullWidthEdgeBorderColor}` }
+          : { borderLeft: `1px solid ${fullWidthEdgeBorderColor}` }
+        : isTop
+        ? { borderBottom: `1px solid ${fullWidthEdgeBorderColor}` }
+        : { borderTop: `1px solid ${fullWidthEdgeBorderColor}` }
+      : {};
+
     const dockStyle: React.CSSProperties = {
-      width: isVertical ? `${dockThickness}px` : undefined,
-      height: isVertical ? undefined : `${dockThickness}px`,
+      width: isVertical ? `${dockThickness}px` : isFullWidth ? "100%" : undefined,
+      height: isVertical ? (isFullWidth ? "100%" : undefined) : `${dockThickness}px`,
       background: useConcaveEars ? "transparent" : glassPalette.backgroundFill,
       backdropFilter:
         !useConcaveEars && isPreview
@@ -630,13 +737,12 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
       marginTop: !isVertical && isTop ? `${edgeGap}px` : "0px",
       marginLeft: isLeft ? `${edgeGap}px` : "0px",
       marginRight: isRight ? `${edgeGap}px` : "0px",
-      paddingLeft: isVertical ? "0px" : isAnchored ? "10px" : "14px",
-      paddingRight: isVertical ? "0px" : isAnchored ? "10px" : "14px",
-      paddingTop: isVertical ? (isAnchored ? "10px" : "14px") : "0px",
-      paddingBottom: isVertical ? (isAnchored ? "10px" : "14px") : "0px",
-      boxShadow: useConcaveEars
-        ? undefined
-        : isAnchored
+      paddingLeft: isVertical ? "0px" : isFullWidth ? "14px" : isAnchored ? "10px" : "14px",
+      paddingRight: isVertical ? "0px" : isFullWidth ? "14px" : isAnchored ? "10px" : "14px",
+      paddingTop: isVertical ? (isFullWidth ? "14px" : isAnchored ? "10px" : "14px") : "0px",
+      paddingBottom: isVertical ? (isFullWidth ? "14px" : isAnchored ? "10px" : "14px") : "0px",
+      ...fullWidthEdgeBorder,
+      boxShadow: useConcaveEars || isEdgeFlush
         ? undefined
         : isLightSurface
         ? "0 12px 30px rgba(0,0,0,0.18)"
@@ -955,10 +1061,33 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
       );
     };
 
-    const group1Nodes = config.modules
-      .filter((m) => (m.group || 1) === 1 && m.enabled)
-      .map(renderModuleNode)
-      .filter(Boolean);
+    const group1Modules = config.modules.filter((m) => (m.group || 1) === 1 && m.enabled);
+    const useSplitCenter = isFullWidth && fullWidthAlign === "center";
+    const coreAppsInGroup1 = group1Modules.some(
+      (m) => m.id === "pinnedApps" || m.id === "runningApps"
+    );
+    // In Full-Width Center mode (Windows 11 style), startSearch joins the centered Group 2 app cluster
+    // while other Group 1 widgets stay anchored on the leading edge. When a preset places pinnedApps or
+    // runningApps inside Group 1, keep Group 1 together so apps never detach from Start or drop out.
+    const moveStartToCenter = useSplitCenter && !coreAppsInGroup1;
+
+    const group1Nodes = useSplitCenter
+      ? []
+      : group1Modules.map(renderModuleNode).filter(Boolean);
+    const fwLeftNodes = useSplitCenter
+      ? (moveStartToCenter
+          ? group1Modules.filter((m) => m.id !== "startSearch")
+          : group1Modules
+        )
+          .map(renderModuleNode)
+          .filter(Boolean)
+      : [];
+    const fwCenterStartNodes = moveStartToCenter
+      ? group1Modules
+          .filter((m) => m.id === "startSearch")
+          .map(renderModuleNode)
+          .filter(Boolean)
+      : [];
 
     const group2Nodes = config.modules
       .filter((m) => (m.group || 2) === 2 && m.enabled)
@@ -980,13 +1109,31 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
       (g) => g.length > 0
     );
 
+    const fwOverflowStyle: React.CSSProperties | undefined =
+      isFullWidth && !isPreview && fwFitScale < 1
+        ? isVertical
+          ? {
+              height: `${(100 / fwFitScale).toFixed(3)}%`,
+              transform: `scale(${fwFitScale})`,
+              transformOrigin: "center top",
+            }
+          : {
+              width: `${(100 / fwFitScale).toFixed(3)}%`,
+              transform: `scale(${fwFitScale})`,
+              transformOrigin: "left center",
+            }
+        : undefined;
+
     return (
       <div
         ref={setCombinedRef}
         data-gili-navbar-dock="true"
         data-dock-dense={isDenseDock ? "true" : undefined}
+        data-dock-fullwidth={isFullWidth ? "true" : undefined}
         style={{ ...dockStyle, ...dockCssVars }}
-        className={`relative inline-flex ${
+        className={`relative ${
+          isFullWidth ? (isVertical ? "flex h-full" : "flex w-full") : "inline-flex"
+        } ${
           isVertical ? "flex-col" : "flex-row"
         } items-center ${
           isLightSurface ? "navbar-surface-light text-zinc-900" : "text-white"
@@ -1086,7 +1233,7 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
             isLight={isLightSurface}
             borderRadius={surfaceRadius ?? 0}
             position={pos === "top" ? "top" : "bottom"}
-            showBevelBorder={!isSolid || !isAnchored}
+            showBevelBorder={!isFullWidth && (!isSolid || !isAnchored)}
             solidBorderColor={
               isLightSurface ? "rgba(0,0,0,0.10)" : "rgba(255,255,255,0.08)"
             }
@@ -1094,24 +1241,142 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
         )}
 
         {/* Dock modules & items */}
-        <div
-          className={`relative z-[2] flex ${
-            isVertical ? "flex-col w-full min-w-0 max-w-full" : "flex-row"
-          } items-center ${spacingClass}`}
-        >
-          {nonEmptyGroups.map((groupNodes, gIdx) => (
-            <React.Fragment key={`grp-${gIdx}`}>
-              {gIdx > 0 && <Separator />}
+        {isFullWidth ? (
+          fullWidthAlign === "center" ? (
+            <div
+              style={fwOverflowStyle}
+              className={`relative z-[2] flex ${
+                isVertical ? "flex-col w-full h-full" : "flex-row w-full"
+              } items-center gap-2 shrink-0`}
+            >
               <div
-                className={`flex ${
-                  isVertical ? "flex-col w-full min-w-0 max-w-full" : "flex-row"
-                } items-center gap-1 shrink-0`}
+                className={`flex-1 flex ${
+                  isVertical ? "flex-col w-full justify-start" : "flex-row justify-start"
+                } items-center`}
               >
-                {groupNodes}
+                <div
+                  ref={fwZoneARef}
+                  data-dock-zone="a"
+                  className={`flex ${
+                    isVertical ? "flex-col w-full h-max" : "flex-row w-max"
+                  } items-center gap-1 shrink-0`}
+                >
+                  {fwLeftNodes}
+                </div>
               </div>
-            </React.Fragment>
-          ))}
-        </div>
+
+              <div
+                ref={fwZoneBRef}
+                data-dock-zone="b"
+                className={`shrink-0 flex ${
+                  isVertical ? "flex-col w-full h-max" : "flex-row w-max"
+                } items-center justify-center ${spacingClass}`}
+              >
+                {fwCenterStartNodes.length > 0 && (
+                  <div
+                    className={`flex ${
+                      isVertical ? "flex-col w-full" : "flex-row"
+                    } items-center gap-1 shrink-0`}
+                  >
+                    {fwCenterStartNodes}
+                  </div>
+                )}
+                {fwCenterStartNodes.length > 0 && group2Nodes.length > 0 && <Separator />}
+                {group2Nodes.length > 0 && (
+                  <div
+                    className={`flex ${
+                      isVertical ? "flex-col w-full" : "flex-row"
+                    } items-center gap-1 shrink-0`}
+                  >
+                    {group2Nodes}
+                  </div>
+                )}
+              </div>
+
+              <div
+                className={`flex-1 flex ${
+                  isVertical ? "flex-col w-full justify-end" : "flex-row justify-end"
+                } items-center`}
+              >
+                <div
+                  ref={fwZoneCRef}
+                  data-dock-zone="c"
+                  className={`flex ${
+                    isVertical ? "flex-col w-full h-max" : "flex-row w-max"
+                  } items-center gap-1 shrink-0`}
+                >
+                  {group3Nodes}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div
+              style={fwOverflowStyle}
+              className={`relative z-[2] flex ${
+                isVertical ? "flex-col w-full h-full justify-between" : "flex-row w-full justify-between"
+              } items-center gap-2 shrink-0`}
+            >
+              <div
+                ref={fwZoneARef}
+                data-dock-zone="a"
+                className={`flex ${
+                  isVertical ? "flex-col w-full h-max" : "flex-row w-max"
+                } items-center shrink-0 ${spacingClass}`}
+              >
+                {group1Nodes.length > 0 && (
+                  <div
+                    className={`flex ${
+                      isVertical ? "flex-col w-full" : "flex-row"
+                    } items-center gap-1 shrink-0`}
+                  >
+                    {group1Nodes}
+                  </div>
+                )}
+                {group1Nodes.length > 0 && group2Nodes.length > 0 && <Separator />}
+                {group2Nodes.length > 0 && (
+                  <div
+                    className={`flex ${
+                      isVertical ? "flex-col w-full" : "flex-row"
+                    } items-center gap-1 shrink-0`}
+                  >
+                    {group2Nodes}
+                  </div>
+                )}
+              </div>
+
+              {group3Nodes.length > 0 && (
+                <div
+                  ref={fwZoneCRef}
+                  data-dock-zone="c"
+                  className={`flex ${
+                    isVertical ? "flex-col w-full h-max" : "flex-row w-max"
+                  } items-center gap-1 shrink-0`}
+                >
+                  {group3Nodes}
+                </div>
+              )}
+            </div>
+          )
+        ) : (
+          <div
+            className={`relative z-[2] flex ${
+              isVertical ? "flex-col w-full min-w-0 max-w-full" : "flex-row"
+            } items-center ${spacingClass}`}
+          >
+            {nonEmptyGroups.map((groupNodes, gIdx) => (
+              <React.Fragment key={`grp-${gIdx}`}>
+                {gIdx > 0 && <Separator />}
+                <div
+                  className={`flex ${
+                    isVertical ? "flex-col w-full min-w-0 max-w-full" : "flex-row"
+                  } items-center gap-1 shrink-0`}
+                >
+                  {groupNodes}
+                </div>
+              </React.Fragment>
+            ))}
+          </div>
+        )}
       </div>
     );
   }

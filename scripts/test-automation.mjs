@@ -2086,3 +2086,170 @@ describe("Suite 10 — Lyrics Share Card Studio Service & Renderer", () => {
     assert.deepEqual(renderer.getCardDimensions("9:16", 1080), { width: 1080, height: 1920 });
   });
 });
+
+describe("Suite 11 — Desktop Widget Themes, i18n & Settings Reset", () => {
+  beforeEach(() => {
+    globalThis.localStorage?.clear?.();
+  });
+
+  it("keeps preview progress height on none mode and adapts borders for light/dark cards", async () => {
+    const previewMod = await sharedSuiteLoader.loadModule(
+      "/src/components/ui/settings/desktopWidgets/widgetVisualThemePreview.ts"
+    );
+    const nonePres = previewMod.getThemedPreviewPresentation(
+      { background_mode: "none", visual_style: "modern", tint_opacity: 0.18 },
+      { r: 20, g: 24, b: 32, a: 1 },
+      "#38bdf8"
+    );
+    assert.equal(nonePres.progressTrackStyle.height, 4);
+
+    const darkCartoon = previewMod.getThemedPreviewPresentation(
+      { background_mode: "solid", visual_style: "cartoon", tint_opacity: 0.18 },
+      { r: 16, g: 18, b: 24, a: 1 },
+      "#38bdf8"
+    );
+    assert.ok(String(darkCartoon.surfaceStyle.border).includes("rgba(244,244,248"));
+
+    const darkComic = previewMod.getThemedPreviewPresentation(
+      { background_mode: "solid", visual_style: "comic", tint_opacity: 0.18 },
+      { r: 16, g: 18, b: 24, a: 1 },
+      "#38bdf8"
+    );
+    assert.ok(String(darkComic.surfaceStyle.backgroundImage).includes("#38bdf8"));
+    assert.ok(!String(darkComic.surfaceStyle.backgroundImage).includes("230,57,70"));
+  });
+
+  it("translates all newly added visual theme presets cleanly in English", async () => {
+    const i18nMod = await sharedSuiteLoader.loadModule(
+      "/src/components/ui/settings/desktopWidgets/desktopWidgetsI18n.ts"
+    );
+    const samples = [
+      ["comic_panel", "Panel Komik", "Comic Panel"],
+      ["sketch_ink", "Sketsa Pulpen", "Pen Sketch"],
+      ["crt_terminal", "CRT Terminal", "CRT Terminal"],
+      ["blueprint_arch", "Blueprint Arsitek", "Architect Blueprint"],
+      ["chalkboard_class", "Papan Kapur", "Chalkboard"],
+      ["newspaper_press", "Koran Editorial", "Editorial Press"],
+      ["soft_clay", "Soft Clay", "Soft Clay"],
+      ["synthwave_neon", "Synthwave Neon", "Synthwave Neon"],
+      ["origami_fold", "Origami Lipat", "Origami Fold"],
+      ["stained_glass", "Kaca Patri", "Stained Glass"],
+      ["woodcraft_warm", "Kayu & Bambu", "Warm Woodcraft"],
+      ["cassette_lofi", "Kaset Lo-Fi", "Lo-Fi Cassette"],
+    ];
+    for (const [id, idName, expectedEn] of samples) {
+      assert.equal(
+        i18nMod.localizePresetName({ id, name: idName }, false),
+        expectedEn,
+        `English label mismatch for preset ${id}`
+      );
+      assert.equal(
+        i18nMod.localizePresetName({ id: `custom_${id}`, name: idName }, false),
+        expectedEn,
+        `English label fallback mismatch for Indonesian name ${idName}`
+      );
+      assert.equal(i18nMod.localizePresetName({ id, name: idName }, true), idName);
+    }
+  });
+
+  it("clears both weather and system temperature unit keys on resetAllAppSettings", async () => {
+    const resetMod = await sharedSuiteLoader.loadModule("/src/services/settingsResetService.ts");
+    localStorage.setItem("island_temperature_unit", "fahrenheit");
+    localStorage.setItem("island_system_temperature_unit", "fahrenheit");
+    localStorage.setItem("island_idle_style", "split_wing");
+
+    await resetMod.resetAllAppSettings();
+
+    assert.equal(localStorage.getItem("island_temperature_unit"), null);
+    assert.equal(localStorage.getItem("island_system_temperature_unit"), null);
+    assert.equal(localStorage.getItem("island_idle_style"), null);
+  });
+
+  it("validates all 7 idle content styles, date splitting, and style-aware width measurements", async () => {
+    const styleMod = await sharedSuiteLoader.loadModule("/src/components/ui/idle/idleStyleTypes.ts");
+    const layoutMod = await sharedSuiteLoader.loadModule("/src/components/ui/IdleLayoutSetting.tsx");
+
+    assert.equal(styleMod.parseIdleContentStyle("duotone"), "duotone");
+    assert.equal(styleMod.parseIdleContentStyle("swiss"), "swiss");
+    assert.equal(styleMod.parseIdleContentStyle("jewels"), "jewels");
+    assert.equal(styleMod.parseIdleContentStyle("split_wing"), "split_wing");
+    assert.equal(styleMod.parseIdleContentStyle("pixel"), "pixel");
+    assert.equal(styleMod.parseIdleContentStyle("dot_matrix"), "dot_matrix");
+    assert.equal(styleMod.parseIdleContentStyle("compact_badge"), "compact_badge");
+    assert.equal(styleMod.parseIdleContentStyle("unknown_style"), "duotone");
+    assert.equal(styleMod.IDLE_CONTENT_STYLE_META.length, 7);
+
+    assert.deepEqual(styleMod.splitDateDisplay("Min, 29"), { dayLabel: "Min", dayNum: "29" });
+    assert.deepEqual(styleMod.splitDateDisplay("Sun 9"), { dayLabel: "Sun", dayNum: "9" });
+
+    const runtimeData = {
+      battery: { is_charging: true, percent: 86 },
+      time: new Date("2026-11-29T10:25:00"),
+      dateDisplay: "Min, 29",
+      fullDateTitle: "Minggu, 29 November 2026",
+      weather: { temp: "28°C", code: 1, locationName: "Jakarta" },
+      networkPing: 18,
+      pendingTodosCount: 3,
+      stashedFilesCount: 2,
+      unreadNotifCount: 4,
+      fps: 144,
+      cpuUsage: 34,
+      ramUsage: 52,
+      netDownMbps: 51.2,
+      netUpMbps: 4.0,
+      focusMode: "Normal",
+      optLanguage: "id",
+    };
+
+    const defaultLayout = { left: "battery", center: "clock", right: "date" };
+    const font = "600 10.5px 'Inter', sans-serif";
+    const duotoneW = layoutMod.measureIdleLayoutWidth(defaultLayout, runtimeData, font, false, false, "default", "duotone");
+    const swissW = layoutMod.measureIdleLayoutWidth(defaultLayout, runtimeData, font, false, false, "default", "swiss");
+    const jewelsW = layoutMod.measureIdleLayoutWidth(defaultLayout, runtimeData, font, false, false, "default", "jewels");
+    const splitWingW = layoutMod.measureIdleLayoutWidth(defaultLayout, runtimeData, font, false, false, "default", "split_wing");
+    const pixelW = layoutMod.measureIdleLayoutWidth(defaultLayout, runtimeData, font, false, false, "default", "pixel");
+    const dotMatrixW = layoutMod.measureIdleLayoutWidth(defaultLayout, runtimeData, font, false, false, "default", "dot_matrix");
+    const compactW = layoutMod.measureIdleLayoutWidth(defaultLayout, runtimeData, font, false, false, "default", "compact_badge");
+
+    assert.ok(
+      duotoneW >= 114 &&
+        swissW >= 114 &&
+        jewelsW >= 114 &&
+        splitWingW >= 114 &&
+        pixelW >= 114 &&
+        dotMatrixW >= 114 &&
+        compactW >= 98
+    );
+    assert.ok(splitWingW > duotoneW, `split_wing (${splitWingW}) must reserve extra wing capsule padding over duotone (${duotoneW})`);
+    assert.ok(compactW < duotoneW, `compact_badge (${compactW}) must be slimmer than duotone (${duotoneW}) on default layout`);
+
+    // Single-slot split_wing omits wing capsule padding
+    const singleSlotLayout = { left: "clock", center: "none", right: "none" };
+    const singleDuotoneW = layoutMod.measureIdleLayoutWidth(singleSlotLayout, runtimeData, font, false, false, "default", "duotone");
+    const singleSplitW = layoutMod.measureIdleLayoutWidth(singleSlotLayout, runtimeData, font, false, false, "default", "split_wing");
+    assert.ok(singleSplitW <= singleDuotoneW, `single-slot split_wing (${singleSplitW}) must not add unused wing padding over duotone (${singleDuotoneW})`);
+
+    // Jewels calm-zero counter does not reserve unused chip width
+    const zeroTodoW = layoutMod.measureIdleSlotItemWidth("todo", { ...runtimeData, pendingTodosCount: 0 }, font, "jewels");
+    const activeTodoW = layoutMod.measureIdleSlotItemWidth("todo", { ...runtimeData, pendingTodosCount: 3 }, font, "jewels");
+    assert.ok(activeTodoW - zeroTodoW >= 14, `active jewels todo (${activeTodoW}) must reserve chip width beyond calm-zero (${zeroTodoW})`);
+
+    // Compact badge inside-icon battery, calendar, and multi-digit count widths stay accurate
+    assert.equal(layoutMod.measureIdleSlotItemWidth("battery", runtimeData, font, "compact_badge"), 26);
+    assert.equal(layoutMod.measureIdleSlotItemWidth("date", runtimeData, font, "compact_badge"), 20);
+    assert.equal(layoutMod.measureIdleSlotItemWidth("todo", runtimeData, font, "compact_badge"), 18);
+    assert.equal(layoutMod.measureIdleSlotItemWidth("todo", { ...runtimeData, pendingTodosCount: 0 }, font, "compact_badge"), 14);
+    assert.equal(layoutMod.measureIdleSlotItemWidth("todo", { ...runtimeData, pendingTodosCount: 15 }, font, "compact_badge"), 22);
+    assert.equal(layoutMod.measureIdleSlotItemWidth("notifications", { ...runtimeData, unreadNotifCount: 120 }, font, "compact_badge"), 28);
+    assert.equal(layoutMod.measureIdleSlotItemWidth("smart", { ...runtimeData, pendingTodosCount: 12 }, font, "compact_badge"), 22);
+
+    // Monospace & pixel measurements account for wider glyphs on prayer slot
+    const prayerDuotoneW = layoutMod.measureIdleSlotItemWidth("prayer", runtimeData, font, "duotone");
+    const prayerSwissW = layoutMod.measureIdleSlotItemWidth("prayer", runtimeData, font, "swiss");
+    const prayerDotW = layoutMod.measureIdleSlotItemWidth("prayer", runtimeData, font, "dot_matrix");
+    const prayerPixelW = layoutMod.measureIdleSlotItemWidth("prayer", runtimeData, font, "pixel");
+    assert.ok(prayerSwissW > prayerDuotoneW, `swiss mono prayer (${prayerSwissW}) must reserve wider width than proportional duotone (${prayerDuotoneW})`);
+    assert.ok(prayerDotW > prayerDuotoneW, `dot_matrix prayer (${prayerDotW}) must reserve wider width than proportional duotone (${prayerDuotoneW})`);
+    assert.ok(prayerPixelW > prayerDuotoneW, `pixel prayer (${prayerPixelW}) must reserve wider width than proportional duotone (${prayerDuotoneW})`);
+  });
+});

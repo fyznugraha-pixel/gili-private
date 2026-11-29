@@ -2,7 +2,11 @@ import React, { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { Search, X } from "lucide-react";
-import { WidgetCatalogEntry, WidgetSize } from "../../../../services/desktopWidgetsService";
+import {
+  WidgetCatalogEntry,
+  WidgetSize,
+  WidgetStyleConfig,
+} from "../../../../services/desktopWidgetsService";
 import { IosSegmentedControl } from "../../../ios/IosSegmentedControl";
 import { IosSelect } from "../../../ios/IosSelect";
 import { MonitorInfo } from "../MonitorSelector";
@@ -13,6 +17,7 @@ import { buildMonitorSelectOptions, canonicalizeMonitorId } from "./widgetMonito
 interface WidgetGalleryModalProps {
   open: boolean;
   catalog: WidgetCatalogEntry[];
+  globalTheme?: WidgetStyleConfig;
   isLightMode: boolean;
   isId?: boolean;
   activeWidgetTypes?: string[];
@@ -33,6 +38,7 @@ const resolveDefaultSize = (entry: WidgetCatalogEntry): WidgetSize => {
 export const WidgetGalleryModal: React.FC<WidgetGalleryModalProps> = ({
   open,
   catalog,
+  globalTheme,
   isLightMode,
   isId = true,
   activeWidgetTypes = [],
@@ -259,6 +265,7 @@ export const WidgetGalleryModal: React.FC<WidgetGalleryModalProps> = ({
                         key={localized.widget_type}
                         entry={localized}
                         selectedSize={chosenSize}
+                        styleConfig={globalTheme}
                         sampleLightBg={sampleLightBg}
                         isLightMode={isLightMode}
                         isId={isId}

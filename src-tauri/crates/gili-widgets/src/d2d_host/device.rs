@@ -203,9 +203,19 @@ pub mod gpu {
         DCompositionCreateDevice, IDCompositionDevice, IDCompositionTarget, IDCompositionVisual,
     };
     use windows::Win32::Graphics::DirectWrite::{
-        DWriteCreateFactory, IDWriteFactory, IDWriteFontCollection, IDWriteTypography,
-        DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_FEATURE, DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES,
+        DWriteCreateFactory, IDWriteFactory, IDWriteFactory5, IDWriteFontCollection,
+        IDWriteInMemoryFontFileLoader, IDWriteTypography, DWRITE_FACTORY_TYPE_SHARED,
+        DWRITE_FONT_FEATURE, DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES,
     };
+
+    static BUNDLED_PIXELIFY_SANS_REGULAR: &[u8] =
+        include_bytes!("../../assets/fonts/PixelifySans-Regular.ttf");
+    static BUNDLED_PIXELIFY_SANS_BOLD: &[u8] =
+        include_bytes!("../../assets/fonts/PixelifySans-Bold.ttf");
+    static BUNDLED_SILKSCREEN_REGULAR: &[u8] =
+        include_bytes!("../../assets/fonts/Silkscreen-Regular.ttf");
+    static BUNDLED_SILKSCREEN_BOLD: &[u8] =
+        include_bytes!("../../assets/fonts/Silkscreen-Bold.ttf");
     use windows::Win32::Graphics::Dxgi::Common::{
         DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC,
     };
@@ -226,6 +236,8 @@ pub mod gpu {
         pub d2d_device: ID2D1Device,
         pub d2d_context: ID2D1DeviceContext,
         pub dwrite_factory: IDWriteFactory,
+        pub bundled_fonts: Option<IDWriteFontCollection>,
+        _in_memory_font_loader: Option<IDWriteInMemoryFontFileLoader>,
         pub tabular_typography: IDWriteTypography,
         pub dcomp_device: IDCompositionDevice,
         pub adapter_name: String,
@@ -377,6 +389,9 @@ pub mod gpu {
                     }
                 };
 
+                let (bundled_fonts, in_memory_font_loader) =
+                    Self::load_bundled_fonts(&dwrite_factory);
+
                 Ok(Self {
                     dxgi_factory,
                     d3d_device,
@@ -384,6 +399,8 @@ pub mod gpu {
                     d2d_device,
                     d2d_context,
                     dwrite_factory,
+                    bundled_fonts,
+                    _in_memory_font_loader: in_memory_font_loader,
                     tabular_typography,
                     dcomp_device,
                     adapter_name,
@@ -392,10 +409,80 @@ pub mod gpu {
             }
         }
 
+        fn load_bundled_fonts(
+            dwrite_factory: &IDWriteFactory,
+        ) -> (
+            Option<IDWriteFontCollection>,
+            Option<IDWriteInMemoryFontFileLoader>,
+        ) {
+            unsafe {
+                let Ok(factory5) = dwrite_factory.cast::<IDWriteFactory5>() else {
+                    return (None, None);
+                };
+                let Ok(loader) = factory5.CreateInMemoryFontFileLoader() else {
+                    return (None, None);
+                };
+                if dwrite_factory.RegisterFontFileLoader(&loader).is_err() {
+                    return (None, None);
+                }
+                let Ok(builder) = factory5.CreateFontSetBuilder() else {
+                    return (None, Some(loader));
+                };
+                for bytes in [
+                    BUNDLED_PIXELIFY_SANS_REGULAR,
+                    BUNDLED_PIXELIFY_SANS_BOLD,
+                    BUNDLED_SILKSCREEN_REGULAR,
+                    BUNDLED_SILKSCREEN_BOLD,
+                ] {
+                    if let Ok(font_file) = loader.CreateInMemoryFontFileReference(
+                        dwrite_factory,
+                        bytes.as_ptr() as *const _,
+                        bytes.len() as u32,
+                        None,
+                    ) {
+                        let _ = builder.AddFontFile(&font_file);
+                    }
+                }
+                let Ok(font_set) = builder.CreateFontSet() else {
+                    return (None, Some(loader));
+                };
+                let Ok(coll1) = factory5.CreateFontCollectionFromFontSet(&font_set) else {
+                    return (None, Some(loader));
+                };
+                let coll: IDWriteFontCollection = coll1.into();
+                (Some(coll), Some(loader))
+            }
+        }
+
+        pub fn has_bundled_font(&self, family: &str) -> bool {
+            let Some(ref coll) = self.bundled_fonts else {
+                return false;
+            };
+            let fam_w = windows::core::HSTRING::from(family);
+            let mut idx = 0u32;
+            let mut exists = windows::Win32::Foundation::BOOL(0);
+            unsafe {
+                coll.FindFamilyName(windows::core::PCWSTR(fam_w.as_ptr()), &mut idx, &mut exists)
+                    .is_ok()
+                    && exists.as_bool()
+            }
+        }
+
         pub fn is_device_lost(hr: HRESULT) -> bool {
             hr == DXGI_ERROR_DEVICE_REMOVED
                 || hr == DXGI_ERROR_DEVICE_RESET
                 || hr == D2DERR_RECREATE_TARGET_HR
+        }
+    }
+
+    impl Drop for D2DDeviceResources {
+        fn drop(&mut self) {
+            self.bundled_fonts = None;
+            if let Some(loader) = self._in_memory_font_loader.take() {
+                unsafe {
+                    let _ = self.dwrite_factory.UnregisterFontFileLoader(&loader);
+                }
+            }
         }
     }
 
@@ -572,6 +659,24 @@ pub mod gpu {
                     self.swap_chain.Present1(1, DXGI_PRESENT(0), &params).ok()
                 }
             }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::D2DDeviceResources;
+
+        #[test]
+        fn bundled_pixel_fonts_load_into_directwrite_collection() {
+            let res = D2DDeviceResources::create().expect("D2DDeviceResources init");
+            assert!(
+                res.has_bundled_font("Pixelify Sans"),
+                "Pixelify Sans should be registered in bundled DirectWrite font collection"
+            );
+            assert!(
+                res.has_bundled_font("Silkscreen"),
+                "Silkscreen should be registered in bundled DirectWrite font collection"
+            );
         }
     }
 }

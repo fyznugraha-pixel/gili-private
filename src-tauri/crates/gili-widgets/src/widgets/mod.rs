@@ -412,8 +412,9 @@ fn resolve_widget_card_gradient(
     hub: &WidgetDataHub,
     high_contrast: bool,
 ) -> Option<(RgbaColor, RgbaColor)> {
-    // Skip dark built-in gradients on monochrome, high-contrast, or light-ink cards so dark text never collides with dark cards
-    if pal.is_monochrome
+    // Skip dark built-in gradients on monochrome, high-contrast, themed non-Modern cards, or light-ink cards
+    if style.visual_style != crate::config::WidgetVisualStyle::Modern
+        || pal.is_monochrome
         || high_contrast
         || widget_type == "photo_frame"
         || crate::contrast::relative_luminance(pal.primary) <= 0.45
@@ -589,10 +590,12 @@ pub fn build_widget_render_item_with_policy(
         slot_id: slot.slot_id.clone(),
         widget_type: inst.widget_type.clone(),
         frame,
+        visual_style: style.visual_style,
         background_mode: style.background_mode,
         card_fill: pal.card_fill,
         card_gradient,
         inner_border: pal.inner_border,
+        accent_color: pal.accent,
         shadow_enabled: style.shadow_enabled,
         halo_enabled: style.halo_enabled,
         shadow_color: style.shadow_color,
@@ -668,6 +671,11 @@ pub fn is_english(ctx: &WidgetBuildCtx<'_>) -> bool {
 
 pub fn is_fahrenheit(ctx: &WidgetBuildCtx<'_>) -> bool {
     let raw = ctx.hub.frontend.temperature_unit.trim();
+    raw.eq_ignore_ascii_case("fahrenheit") || raw.eq_ignore_ascii_case("f")
+}
+
+pub fn is_system_fahrenheit(ctx: &WidgetBuildCtx<'_>) -> bool {
+    let raw = ctx.hub.frontend.system_temperature_unit.trim();
     raw.eq_ignore_ascii_case("fahrenheit") || raw.eq_ignore_ascii_case("f")
 }
 

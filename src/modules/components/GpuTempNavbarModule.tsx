@@ -6,7 +6,7 @@ import { NavbarPopoverShell, useNavbarIsLightSurface } from "./NavbarPopoverShel
 import { makeTriggerA11yProps, TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
 import { getNavbarTooltipSide, tx, useTaskbarLang } from "../../services/taskbarI18n";
 import { Tooltip } from "../../components/ui/Tooltip";
-import { useTemperatureUnit } from "../../hooks/useTemperatureUnit";
+import { useSystemTemperatureUnit } from "../../hooks/useTemperatureUnit";
 import { formatTemperature } from "../../utils/temperatureUnit";
 
 interface GpuTelemetry {
@@ -24,7 +24,7 @@ export const GpuTempNavbarModule: React.FC<NavbarModuleProps> = ({
   config,
 }) => {
   const lang = useTaskbarLang();
-  const [tempUnit] = useTemperatureUnit();
+  const [tempUnit] = useSystemTemperatureUnit();
   const isLight = useNavbarIsLightSurface(config);
   const tooltipSide = getNavbarTooltipSide(config?.position);
   const isVertical = config?.position === "left" || config?.position === "right";

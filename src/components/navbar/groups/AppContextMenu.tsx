@@ -1,10 +1,12 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ExternalLink, Pin, PinOff, X } from "lucide-react";
 import { NavbarPosition } from "../../../types/navbar";
 import { useNavbarPopupHit } from "../../../services/navbarPopupService";
 import type { NavbarAppItem } from "./PinnedAppsGroup";
 import { useTaskbarLang, tx } from "../../../services/taskbarI18n";
 import { useNavbarLightMode } from "../navbarThemeUtils";
+
+const VIEWPORT_EDGE_MARGIN = 10;
 
 interface AppContextMenuProps {
   app: NavbarAppItem;
@@ -30,6 +32,9 @@ export const AppContextMenu: React.FC<AppContextMenuProps> = ({
   const lang = useTaskbarLang();
   const isLightMode = useNavbarLightMode(isLightModeProp);
   const menuRef = useRef<HTMLDivElement>(null);
+  const [clampShift, setClampShift] = useState({ x: 0, y: 0 });
+  const clampShiftRef = useRef(clampShift);
+  clampShiftRef.current = clampShift;
 
   useNavbarPopupHit({
     idPrefix: "app-context-menu",
@@ -37,6 +42,37 @@ export const AppContextMenu: React.FC<AppContextMenuProps> = ({
     elementRef: menuRef,
     onDismiss: onCloseMenu,
   });
+
+  // Clamp context menu inside viewport bounds so edge-anchored icons in Full-Width Left never clip.
+  useLayoutEffect(() => {
+    const el = menuRef.current;
+    if (!el) return;
+    const prev = clampShiftRef.current;
+    const rect = el.getBoundingClientRect();
+    const naturalLeft = rect.left - prev.x;
+    const naturalRight = rect.right - prev.x;
+    const naturalTop = rect.top - prev.y;
+    const naturalBottom = rect.bottom - prev.y;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+
+    let nextX = 0;
+    let nextY = 0;
+    if (naturalLeft < VIEWPORT_EDGE_MARGIN) {
+      nextX = VIEWPORT_EDGE_MARGIN - naturalLeft;
+    } else if (naturalRight > vw - VIEWPORT_EDGE_MARGIN) {
+      nextX = vw - VIEWPORT_EDGE_MARGIN - naturalRight;
+    }
+    if (naturalTop < VIEWPORT_EDGE_MARGIN) {
+      nextY = VIEWPORT_EDGE_MARGIN - naturalTop;
+    } else if (naturalBottom > vh - VIEWPORT_EDGE_MARGIN) {
+      nextY = vh - VIEWPORT_EDGE_MARGIN - naturalBottom;
+    }
+
+    if (Math.abs(nextX - prev.x) > 0.5 || Math.abs(nextY - prev.y) > 0.5) {
+      setClampShift({ x: nextX, y: nextY });
+    }
+  }, [position, app.id, isPinned, app.isRunning]);
 
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
@@ -56,6 +92,7 @@ export const AppContextMenu: React.FC<AppContextMenuProps> = ({
     };
   }, [onCloseMenu]);
 
+  const isVerticalPos = position === "left" || position === "right";
   const placementClass =
     position === "top"
       ? "top-full left-1/2 -translate-x-1/2 mt-2"
@@ -64,6 +101,13 @@ export const AppContextMenu: React.FC<AppContextMenuProps> = ({
       : position === "right"
       ? "right-full top-1/2 -translate-y-1/2 mr-2"
       : "bottom-full left-1/2 -translate-x-1/2 mb-2";
+  const clampPositionStyle: React.CSSProperties = isVerticalPos
+    ? clampShift.y !== 0
+      ? { top: `calc(50% + ${clampShift.y}px)` }
+      : {}
+    : clampShift.x !== 0
+    ? { left: `calc(50% + ${clampShift.x}px)` }
+    : {};
 
   return (
     <div
@@ -73,8 +117,8 @@ export const AppContextMenu: React.FC<AppContextMenuProps> = ({
       onClick={(e) => e.stopPropagation()}
       onPointerDown={(e) => e.stopPropagation()}
       onContextMenu={(e) => e.preventDefault()}
-      style={
-        isLightMode
+      style={{
+        ...(isLightMode
           ? {
               backgroundColor: "rgba(255,255,255,0.96)",
               borderColor: "rgba(0,0,0,0.1)",
@@ -86,8 +130,9 @@ export const AppContextMenu: React.FC<AppContextMenuProps> = ({
               borderColor: "rgba(255,255,255,0.1)",
               boxShadow:
                 "0 18px 40px rgba(0,0,0,0.75), inset 0 1px 0 rgba(255,255,255,0.08)",
-            }
-      }
+            }),
+        ...clampPositionStyle,
+      }}
       className={`${
         isLightMode ? "text-zinc-900" : "navbar-preview-dark text-white"
       } absolute ${placementClass} z-50 min-w-[195px] max-w-[calc(100vw-24px)] max-h-[calc(100vh-24px)] overflow-y-auto p-1.5 rounded-[14px] border backdrop-blur-2xl select-none pointer-events-auto`}

@@ -274,8 +274,8 @@ export const DesktopWidgetsTab: React.FC<DesktopWidgetsTabProps> = ({
     return (
       <div className="p-6 text-[13px] text-zinc-400">
         {tr(
-          "Memuat pengaturan Widget Desktop native...",
-          "Loading native Desktop Widgets settings..."
+          "Memuat pengaturan Widget Desktop...",
+          "Loading Desktop Widgets settings..."
         )}
       </div>
     );
@@ -568,7 +568,7 @@ export const DesktopWidgetsTab: React.FC<DesktopWidgetsTabProps> = ({
                 }`}
             />
             <span className="text-[14px] font-semibold">
-              {tr("Widget Desktop Native Direct2D", "Native Direct2D Desktop Widgets")}
+              {tr("Widget Desktop", "Desktop Widgets")}
             </span>
             {isProLocked && (
               <span
@@ -584,7 +584,7 @@ export const DesktopWidgetsTab: React.FC<DesktopWidgetsTabProps> = ({
           </div>
           <p className={`text-[12px] ${mutedCls}`}>
             {metrics
-              ? `${metrics.gpu_adapter || tr("Direct2D Siaga", "Direct2D Standby")} . ${metrics.monitor_count} monitor . ${metrics.target_fps} fps . ${metrics.working_set_mb.toFixed(1)} MB`
+              ? `${metrics.gpu_adapter || tr("Widget Siaga", "Widgets Standby")} . ${metrics.monitor_count} monitor . ${metrics.target_fps} fps . ${metrics.working_set_mb.toFixed(1)} MB`
               : tr(
                   "Lapisan frosted adaptif yang bersih dan menembus klik di area kosong.",
                   "Crisp frosted surface with seamless click-through on empty areas."
@@ -666,8 +666,8 @@ export const DesktopWidgetsTab: React.FC<DesktopWidgetsTabProps> = ({
             iconColorClass="text-[#34c759]"
             title={tr("Aktifkan Widget Desktop", "Enable Desktop Widgets")}
             subtitle={tr(
-              "Menjalankan jendela DirectComposition transparan per monitor tanpa WebView",
-              "Runs lightweight transparent DirectComposition windows per display without WebView"
+              "Menjalankan jendela widget transparan yang ringan di setiap monitor",
+              "Runs lightweight transparent widget overlays per display"
             )}
             isLightMode={isLightMode}
             control={
@@ -839,7 +839,12 @@ export const DesktopWidgetsTab: React.FC<DesktopWidgetsTabProps> = ({
                         }}
                       />
                     ) : rawMeta ? (
-                      <ActiveWidgetThumb entry={rawMeta} size={slot.size} isId={isId} />
+                      <ActiveWidgetThumb
+                        entry={rawMeta}
+                        size={slot.size}
+                        isId={isId}
+                        styleConfig={active?.style_override ?? config.global_theme}
+                      />
                     ) : (
                       <div className="w-8 h-8 rounded-[9px] bg-[#34c3a0]/15 text-[#34c3a0] flex items-center justify-center shrink-0">
                         <Layers size={15} />
@@ -977,6 +982,7 @@ export const DesktopWidgetsTab: React.FC<DesktopWidgetsTabProps> = ({
             />
           ) : (
             <WidgetColorCustomizer
+              key={editingSlot.slot_id}
               title={tr("Kustomisasi Warna & Latar Widget Ini", "Customize This Widget Style")}
               style={editingWidget.style_override ?? config.global_theme}
               presets={config.presets}
@@ -1031,7 +1037,7 @@ export const DesktopWidgetsTab: React.FC<DesktopWidgetsTabProps> = ({
         <div className="flex items-center gap-2 px-3 py-2 rounded-[12px] bg-amber-500/10 border border-amber-500/30 text-[11.5px] text-amber-300">
           <Activity size={14} />
           <span>
-            {tr("Host Direct2D sedang jeda otomatis:", "Direct2D host is auto-paused:")}{" "}
+            {tr("Widget sedang jeda otomatis:", "Widgets are auto-paused:")}{" "}
             {localizePausedReason(metrics.paused_reason, isId)}
           </span>
         </div>
@@ -1040,6 +1046,7 @@ export const DesktopWidgetsTab: React.FC<DesktopWidgetsTabProps> = ({
       <WidgetGalleryModal
         open={galleryOpen}
         catalog={catalog}
+        globalTheme={config.global_theme}
         isLightMode={isLightMode}
         isId={isId}
         monitors={monitors}

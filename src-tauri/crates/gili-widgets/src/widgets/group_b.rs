@@ -772,10 +772,10 @@ pub fn build_countdown_moment(ctx: &WidgetBuildCtx<'_>) -> Vec<SceneNode> {
             color: ctx.pal.secondary,
             interactive_action: None,
         },
-        text_node(
-            RectF::new(inner.x, inner.y, inner.w - 26.0, 16.0),
+        crate::widgets::text_node_line(
+            RectF::new(inner.x, inner.y, inner.w - 22.0, 16.0),
             if en { "COUNTDOWN" } else { "HITUNG MUNDUR" },
-            10.5,
+            10.0,
             700,
             ctx.pal.secondary,
             TextAlign::Left,

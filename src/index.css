@@ -1,5 +1,37 @@
 @import "./styles/taskbarTheme.css";
 
+@font-face {
+  font-family: "Pixelify Sans";
+  src: url("/fonts/PixelifySans-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Pixelify Sans";
+  src: url("/fonts/PixelifySans-Bold.ttf") format("truetype");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Silkscreen";
+  src: url("/fonts/Silkscreen-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Silkscreen";
+  src: url("/fonts/Silkscreen-Bold.ttf") format("truetype");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
 html, body {
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
@@ -19,6 +51,10 @@ html.light,
   --lyrics-fill-color: #1d1d1f;
   --idle-lyrics-base-color: rgba(28, 28, 30, 0.46);
   --idle-lyrics-fill-color: #1d1d1f;
+}
+
+.idle-pixel-font {
+  font-family: "Silkscreen", "Consolas", monospace;
 }
 
 @keyframes marquee {
@@ -854,19 +890,61 @@ html.light .text-ios-secondary,
   color: #636366 !important;
   font-weight: 500 !important;
 }
-html.light .idle-stat-number,
-.light .idle-stat-number,
-#notch-pill.light .idle-stat-number {
-  color: #000000 !important;
-  font-weight: 700 !important;
+#notch-pill.light .idle-stat-number:not([data-custom-color]):not(.idle-semantic-color),
+html.light .idle-preview-notch .idle-stat-number:not([data-custom-color]):not(.idle-semantic-color),
+.light .idle-preview-notch .idle-stat-number:not([data-custom-color]):not(.idle-semantic-color) {
+  color: #0f172a !important;
+  font-weight: 600 !important;
 }
 
-html.light .idle-stat-number.battery-charging,
-.light .idle-stat-number.battery-charging,
+#notch-pill.light .idle-clock-anchor:not([data-custom-color]),
+html.light .idle-preview-notch .idle-clock-anchor:not([data-custom-color]),
+.light .idle-preview-notch .idle-clock-anchor:not([data-custom-color]) {
+  color: #090d16 !important;
+}
+
+/* Preserve crisp light & bright semantic text when a dark Custom Idle Color is used on Light Theme */
+html.light #notch-pill:not(.light) .idle-clock-anchor:not([data-custom-color]):not(.idle-pixel-font) {
+  color: #ffffff !important;
+}
+html.light #notch-pill:not(.light) .idle-clock-anchor.idle-pixel-font:not([data-custom-color]) {
+  color: #fff4d6 !important;
+}
+html.light #notch-pill:not(.light) .idle-semantic-color.text-emerald-400 {
+  color: #34d399 !important;
+}
+html.light #notch-pill:not(.light) .idle-semantic-color.text-red-400 {
+  color: #f87171 !important;
+}
+html.light #notch-pill:not(.light) .idle-semantic-color.text-amber-300 {
+  color: #fcd34d !important;
+}
+html.light #notch-pill:not(.light) .idle-semantic-color.text-indigo-200 {
+  color: #c7d2fe !important;
+}
+html.light #notch-pill:not(.light) .idle-semantic-color.text-rose-200 {
+  color: #fecdd3 !important;
+}
+html.light #notch-pill:not(.light) .idle-semantic-color.text-teal-200 {
+  color: #99f6e4 !important;
+}
+
+#notch-pill.light .idle-slot-muted:not([data-custom-color]),
+html.light .idle-preview-notch .idle-slot-muted:not([data-custom-color]),
+.light .idle-preview-notch .idle-slot-muted:not([data-custom-color]) {
+  color: rgba(15, 23, 42, 0.56) !important;
+}
+
+#notch-pill.light .idle-unit-sub:not([data-custom-color]):not(.idle-semantic-color),
+html.light .idle-preview-notch .idle-unit-sub:not([data-custom-color]):not(.idle-semantic-color),
+.light .idle-preview-notch .idle-unit-sub:not([data-custom-color]):not(.idle-semantic-color) {
+  color: rgba(15, 23, 42, 0.48) !important;
+}
+
 #notch-pill.light .idle-stat-number.battery-charging,
-html.light .battery-charging,
-.light .battery-charging,
-#notch-pill.light .battery-charging {
+#notch-pill.light .battery-charging,
+html.light .idle-preview-notch .battery-charging,
+.light .idle-preview-notch .battery-charging {
   color: #15803d !important;
 }
 
@@ -891,9 +969,9 @@ html.light [class*="bg-[#13FF00]"],
   background-color: #15803d !important;
 }
 
-html.light .idle-stat-number.battery-low,
-.light .idle-stat-number.battery-low,
-#notch-pill.light .idle-stat-number.battery-low {
+#notch-pill.light .idle-stat-number.battery-low,
+html.light .idle-preview-notch .battery-low,
+.light .idle-preview-notch .battery-low {
   color: #b91c1c !important;
 }
 
@@ -1758,17 +1836,20 @@ html.light .idle-preview-notch,
   border-color: rgba(0, 0, 0, 0.1) !important;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08) !important;
 }
-html.light .idle-preview-notch span,
-.light .idle-preview-notch span,
-#notch-pill.light .idle-preview-notch span {
-  color: #1d1d1f !important;
+html.light .idle-preview-notch .idle-slot-muted:not([data-custom-color]):not(.idle-semantic-color),
+.light .idle-preview-notch .idle-slot-muted:not([data-custom-color]):not(.idle-semantic-color),
+#notch-pill.light .idle-preview-notch .idle-slot-muted:not([data-custom-color]):not(.idle-semantic-color) {
+  color: rgba(15, 23, 42, 0.56) !important;
 }
-html.light .idle-preview-notch .idle-preview-date,
-.light .idle-preview-notch .idle-preview-date,
-#notch-pill.light .idle-preview-notch .idle-preview-date {
-  background-color: rgba(0, 0, 0, 0.06) !important;
-  border-color: rgba(0, 0, 0, 0.08) !important;
-  color: #1d1d1f !important;
+html.light .idle-preview-notch .idle-unit-sub:not([data-custom-color]):not(.idle-semantic-color),
+.light .idle-preview-notch .idle-unit-sub:not([data-custom-color]):not(.idle-semantic-color),
+#notch-pill.light .idle-preview-notch .idle-unit-sub:not([data-custom-color]):not(.idle-semantic-color) {
+  color: rgba(15, 23, 42, 0.48) !important;
+}
+html.light .idle-preview-notch .idle-cal-num:not([data-custom-color]),
+.light .idle-preview-notch .idle-cal-num:not([data-custom-color]),
+#notch-pill.light .idle-preview-notch .idle-cal-num:not([data-custom-color]) {
+  color: #0f172a !important;
 }
 
 /* Settings Icon Tiles: Soft Pastel iOS Glass Tints in Light Mode */
@@ -2044,6 +2125,12 @@ html.light [style*="textShadow"],
 #notch-pill[data-font-size="small"] .idle-stat-number {
   font-size: 9px !important;
 }
+#notch-pill[data-font-size="small"] .idle-clock-anchor {
+  font-size: 10.5px !important;
+}
+#notch-pill[data-font-size="small"] .idle-unit-sub {
+  font-size: 7.5px !important;
+}
 #notch-pill[data-font-size="small"] .idle-lyrics-text {
   font-size: 11.5px !important;
   line-height: 1.2 !important;
@@ -2109,10 +2196,28 @@ html.light [style*="textShadow"],
 #notch-pill[data-font-size="small"] [class*="text-[18px]"] {
   font-size: 16px !important;
 }
+#notch-pill[data-font-size="small"] .idle-pixel-font.idle-stat-number {
+  font-size: 8px !important;
+}
+#notch-pill[data-font-size="small"] .idle-pixel-font.idle-clock-anchor {
+  font-size: 9.5px !important;
+}
+#notch-pill[data-font-size="small"] .idle-pixel-font.idle-slot-muted {
+  font-size: 7.5px !important;
+}
+#notch-pill[data-font-size="small"] .idle-pixel-font.idle-unit-sub {
+  font-size: 7px !important;
+}
 
 /* Large Font Scale */
 #notch-pill[data-font-size="large"] .idle-stat-number {
   font-size: 11.5px !important;
+}
+#notch-pill[data-font-size="large"] .idle-clock-anchor {
+  font-size: 13.5px !important;
+}
+#notch-pill[data-font-size="large"] .idle-unit-sub {
+  font-size: 9.5px !important;
 }
 #notch-pill[data-font-size="large"] .idle-lyrics-text {
   font-size: 16px !important;
@@ -2178,4 +2283,16 @@ html.light [style*="textShadow"],
 #notch-pill[data-font-size="large"] .text-\[18px\],
 #notch-pill[data-font-size="large"] [class*="text-[18px]"] {
   font-size: 20px !important;
+}
+#notch-pill[data-font-size="large"] .idle-pixel-font.idle-stat-number {
+  font-size: 10px !important;
+}
+#notch-pill[data-font-size="large"] .idle-pixel-font.idle-clock-anchor {
+  font-size: 11.5px !important;
+}
+#notch-pill[data-font-size="large"] .idle-pixel-font.idle-slot-muted {
+  font-size: 9.5px !important;
+}
+#notch-pill[data-font-size="large"] .idle-pixel-font.idle-unit-sub {
+  font-size: 8.5px !important;
 }

@@ -27,6 +27,7 @@ import {
   ScanText,
   MapPin,
   Thermometer,
+  Cpu,
 } from "lucide-react";
 import { SettingRow } from "./SettingRow";
 import { NotchPosition } from "../../../utils/notchGeometry";
@@ -35,9 +36,22 @@ import { IosSegmentedControl } from "../../ios/IosSegmentedControl";
 import { IosSelect } from "../../ios/IosSelect";
 import { NotifSoundPicker } from "./NotifSoundPicker";
 import { t, Language } from "../../../services/i18n";
-import { useTemperatureUnit } from "../../../hooks/useTemperatureUnit";
+import {
+  useSystemTemperatureUnit,
+  useTemperatureUnit,
+} from "../../../hooks/useTemperatureUnit";
 import { TemperatureUnit } from "../../../utils/temperatureUnit";
+import {
+  DEFAULT_IDLE_CONTENT_STYLE,
+  IDLE_CONTENT_STYLE_META,
+  IdleContentStyle,
+} from "../IdleLayoutSetting";
 import { SettingsSubtab } from "./SettingsSubnav";
+import {
+  SearchableSettingItem,
+  SearchTargetTab,
+  useTaskbarSearchItems,
+} from "./useTaskbarSearchItems";
 import { UpdateInfo, UpdateStatus } from "../../../services/updateService";
 import {
   emitCrossWindowEvent,
@@ -51,7 +65,8 @@ import {
 
 export interface SearchResultsProps {
   searchQuery: string;
-  onNavigateTab: (tab: SettingsSubtab) => void;
+  onNavigateTab: (tab: SearchTargetTab) => void;
+  isTaskbarProLocked?: boolean;
   // General props
   optLanguage: Language;
   onChangeLanguage: (lang: Language) => void;
@@ -87,6 +102,8 @@ export interface SearchResultsProps {
   onChangeFontSize: (size: "small" | "default" | "large") => void;
   optIdleSize: "compact" | "default" | "large";
   onChangeIdleSize: (size: "compact" | "default" | "large") => void;
+  optIdleStyle?: IdleContentStyle;
+  onChangeIdleStyle?: (style: IdleContentStyle) => void;
   optTabSize: "compact" | "default" | "large";
   onChangeTabSize: (size: "compact" | "default" | "large") => void;
   optEars: boolean;
@@ -127,22 +144,10 @@ export interface SearchResultsProps {
   onClose: () => void;
 }
 
-interface SearchableItem {
-  id: string;
-  tab: SettingsSubtab;
-  tabLabel: string;
-  title: string;
-  subtitle?: string;
-  keywords: string[];
-  icon: React.ReactNode;
-  iconBgClass: string;
-  iconColorClass: string;
-  control: React.ReactNode;
-}
-
 export const SearchResults: React.FC<SearchResultsProps> = ({
   searchQuery,
   onNavigateTab,
+  isTaskbarProLocked = false,
   optLanguage,
   onChangeLanguage,
   isAutostart,
@@ -176,6 +181,8 @@ export const SearchResults: React.FC<SearchResultsProps> = ({
   onChangeFontSize,
   optIdleSize,
   onChangeIdleSize,
+  optIdleStyle = DEFAULT_IDLE_CONTENT_STYLE,
+  onChangeIdleStyle,
   optTabSize,
   onChangeTabSize,
   optEars,
@@ -208,6 +215,7 @@ export const SearchResults: React.FC<SearchResultsProps> = ({
   onClose,
 }) => {
   const [temperatureUnit, setTemperatureUnit] = useTemperatureUnit();
+  const [systemTemperatureUnit, setSystemTemperatureUnit] = useSystemTemperatureUnit();
   const [pomodoroIdle, setPomodoroIdle] = React.useState<boolean>(() => {
     return loadPomodoroSettings().showIdleTimer;
   });
@@ -274,8 +282,14 @@ export const SearchResults: React.FC<SearchResultsProps> = ({
       ? t("settings_clear_temp_error")
       : t("settings_adv_clear_temp_desc");
 
+  const taskbarItems = useTaskbarSearchItems({
+    optLanguage,
+    isTaskbarProLocked,
+    onOpenTaskbarSection: () => onNavigateTab("navbar"),
+  });
+
   // Registry of all searchable settings
-  const items: SearchableItem[] = [
+  const items: SearchableSettingItem[] = [
     // 1. General
     {
       id: "language",
@@ -494,6 +508,44 @@ export const SearchResults: React.FC<SearchResultsProps> = ({
           value={temperatureUnit}
           onChange={(val) => {
             setTemperatureUnit(val as TemperatureUnit);
+            import("../../../services/desktopWidgetsService")
+              .then((m) => m.syncFrontendWidgetMirror())
+              .catch(() => {});
+          }}
+          options={[
+            { value: "celsius", label: "°C", tooltip: "Celsius (°C)" },
+            { value: "fahrenheit", label: "°F", tooltip: "Fahrenheit (°F)" },
+          ]}
+        />
+      ),
+    },
+    {
+      id: "system_temperature_unit",
+      tab: "general",
+      tabLabel: t("settings_subtab_general"),
+      title: t("settings_system_temperature_unit"),
+      subtitle: t("settings_system_temperature_unit_desc"),
+      keywords: [
+        "temperature",
+        "system",
+        "monitor",
+        "cpu",
+        "gpu",
+        "hardware",
+        "unit",
+        "celsius",
+        "fahrenheit",
+        "suhu",
+        "perangkat",
+      ],
+      icon: <Cpu size={18} />,
+      iconBgClass: isLightMode ? "bg-[#32ade6]/15" : "bg-[#112430]",
+      iconColorClass: "text-[#32ade6]",
+      control: (
+        <IosSegmentedControl
+          value={systemTemperatureUnit}
+          onChange={(val) => {
+            setSystemTemperatureUnit(val as TemperatureUnit);
             import("../../../services/desktopWidgetsService")
               .then((m) => m.syncFrontendWidgetMirror())
               .catch(() => {});
@@ -771,6 +823,56 @@ export const SearchResults: React.FC<SearchResultsProps> = ({
     },
 
     // 3. Idle Tab
+    ...(onChangeIdleStyle
+      ? [
+          {
+            id: "idle_style",
+            tab: "idle" as SettingsSubtab,
+            tabLabel: t("settings_subtab_idle"),
+            title: t("settings_idle_style"),
+            subtitle: t("settings_idle_style_desc"),
+            keywords: [
+              "idle",
+              "style",
+              "gaya",
+              "icon",
+              "ikon",
+              "duotone",
+              "swiss",
+              "geometric",
+              "jewels",
+              "luminous",
+              "split",
+              "wing",
+              "pixel",
+              "8-bit",
+              "arcade",
+              "dot",
+              "matrix",
+              "nothing",
+              "led",
+              "compact",
+              "slim",
+              "inside",
+              "notch",
+              "mood",
+            ],
+            icon: <Layers size={18} />,
+            iconBgClass: isLightMode ? "bg-[#0a84ff]/14" : "bg-[#122036]",
+            iconColorClass: "text-[#0a84ff]",
+            control: (
+              <IosSelect
+                value={optIdleStyle}
+                onChange={(val) => onChangeIdleStyle(val as IdleContentStyle)}
+                options={IDLE_CONTENT_STYLE_META.map((opt) => ({
+                  value: opt.id,
+                  label: optLanguage === "id" ? opt.nameId : opt.nameEn,
+                }))}
+              />
+            ),
+          },
+        ]
+      : []),
     {
       id: "idle_slots",
       tab: "idle",
@@ -1011,7 +1113,9 @@ export const SearchResults: React.FC<SearchResultsProps> = ({
 
   const query = searchQuery.trim().toLowerCase();
 
-  const filteredItems = items.filter((item) => {
+  const allItems: SearchableSettingItem[] = [...items, ...taskbarItems];
+
+  const filteredItems = allItems.filter((item) => {
     if (!query) return true;
     return (
       item.title.toLowerCase().includes(query) ||
@@ -1057,7 +1161,7 @@ export const SearchResults: React.FC<SearchResultsProps> = ({
                   <button
                     type="button"
                     onClick={() => onNavigateTab(item.tab)}
-                    className="text-[10px] text-white/40 hover:text-white/80 bg-white/[0.04] hover:bg-white/[0.08] px-1.5 py-0.5 rounded-[5px] transition-colors cursor-pointer shrink-0"
+                    className="text-[10px] text-white/40 hover:text-white/80 bg-white/[0.04] hover:bg-white/[0.08] px-1.5 py-0.5 rounded-[5px] transition-colors cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#60a5fa]"
                   >
                     {item.tabLabel}
                   </button>

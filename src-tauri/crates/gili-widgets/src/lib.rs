@@ -2428,6 +2428,26 @@ mod tests {
         assert!(wf_f.contains(&"H:86° L:77°".to_string()), "got {:?}", wf_f);
         assert!(wf_f.contains(&"86°".to_string()), "got {:?}", wf_f);
 
+        // Weather set to °F must keep System Monitor GPU temp in °C by default
+        let sys_default_c = extract_texts(
+            &build_widget_render_item(
+                &make_slot("system_performance", config::WidgetSize::Medium),
+                med_rect,
+                &style,
+                &region,
+                &hub_f,
+                0.0,
+            )
+            .nodes,
+        );
+        assert!(
+            sys_default_c.iter().any(|t| t == "GPU 40% · 60°C"),
+            "got {:?}",
+            sys_default_c
+        );
+
+        // Explicitly setting System Monitor unit to °F switches GPU temp independently
+        hub_f.frontend.system_temperature_unit = "fahrenheit".into();
         let sys_f = extract_texts(
             &build_widget_render_item(
                 &make_slot("system_performance", config::WidgetSize::Medium),
@@ -2637,5 +2657,160 @@ mod tests {
         assert_eq!(spawned_w.widget_type, "paper_sticky_note");
         assert_eq!(spawned_w.settings["note_style"], "tape");
         assert_ne!(spawned_w.settings["paper_color"], "#FFF07C");
+    }
+
+    #[test]
+    fn empty_photo_frame_with_card_omits_inner_background_rect_but_keeps_picker_hit() {
+        let mut style = WidgetStyleConfig::default();
+        style.background_mode = config::BackgroundMode::Solid;
+        style.visual_style = config::WidgetVisualStyle::Origami;
+        let region = analyze_region_for_style(None, &style, 0.0, 0.0, 1.0, 1.0);
+        let hub = WidgetDataHub::default();
+
+        let slot = WidgetStackSlot {
+            slot_id: "pf_origami".into(),
+            size: config::WidgetSize::Small,
+            widgets: vec![WidgetInstance {
+                instance_id: "pf1".into(),
+                widget_type: "photo_frame".into(),
+                style_override: None,
+                settings: serde_json::json!({}),
+            }],
+            ..Default::default()
+        };
+        let mut item = build_widget_render_item(
+            &slot,
+            RectF::new(20.0, 20.0, 160.0, 160.0),
+            &style,
+            &region,
+            &hub,
+            0.0,
+        );
+        item.compute_hit_regions(false);
+
+        let picker_node = item.nodes.iter().find_map(|n| match n {
+            layout::SceneNode::RoundedRect {
+                fill,
+                stroke,
+                interactive_action: Some(act),
+                ..
+            } if act == "open_widget_settings" => Some((*fill, *stroke)),
+            _ => None,
+        });
+        assert_eq!(
+            picker_node,
+            Some((None, None)),
+            "Empty photo_frame on a themed card must not draw a secondary filled/stroked rect"
+        );
+        assert!(
+            item.content_hit_rects
+                .iter()
+                .any(|hr| hr.action_id.as_deref() == Some("open_widget_settings")),
+            "Empty photo_frame must still remain clickable to pick a photo folder"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn translucent_shadowed_theme_excludes_shadow_under_card_interior() {
+        let Ok(res) = d2d_host::device::gpu::D2DDeviceResources::create() else {
+            return;
+        };
+        let mut renderer =
+            d2d_host::renderer::render::D2DWidgetRenderer::new(&res).expect("create renderer");
+
+        let mut glass_cartoon = WidgetStyleConfig::default();
+        glass_cartoon.background_mode = config::BackgroundMode::Glass;
+        glass_cartoon.visual_style = config::WidgetVisualStyle::Cartoon;
+        glass_cartoon.card_color = config::ColorRoleSource::Custom {
+            color: config::RgbaColor::new(255, 255, 255, 1.0),
+        };
+        let glass_region = analyze_region_for_style(None, &glass_cartoon, 0.0, 0.0, 1.0, 1.0);
+        let hub = WidgetDataHub::default();
+
+        // Empty-content card renders pure Glass Cartoon chrome over a pure white background.
+        let mut card_item = build_widget_render_item(
+            &WidgetStackSlot {
+                slot_id: "glass_shadow_test".into(),
+                size: config::WidgetSize::Small,
+                widgets: vec![WidgetInstance {
+                    instance_id: "pf_glass".into(),
+                    widget_type: "photo_frame".into(),
+                    style_override: None,
+                    settings: serde_json::json!({}),
+                }],
+                ..Default::default()
+            },
+            RectF::new(20.0, 20.0, 160.0, 160.0),
+            &glass_cartoon,
+            &glass_region,
+            &hub,
+            0.0,
+        );
+        card_item.nodes.clear();
+
+        // Sticky note rendered alongside Pixel global style verifies visual_style isolation & SetTarget cleanup.
+        let mut pixel_style = WidgetStyleConfig::default();
+        pixel_style.visual_style = config::WidgetVisualStyle::Pixel;
+        let pixel_region = analyze_region_for_style(None, &pixel_style, 0.0, 0.0, 1.0, 1.0);
+        let sticky_item = build_widget_render_item(
+            &WidgetStackSlot {
+                slot_id: "sticky_pixel_test".into(),
+                size: config::WidgetSize::Small,
+                widgets: vec![WidgetInstance {
+                    instance_id: "st1".into(),
+                    widget_type: "paper_sticky_note".into(),
+                    style_override: None,
+                    settings: serde_json::json!({
+                        "paper_color": "#FFF07C",
+                        "title": "Note",
+                        "text": "Clean"
+                    }),
+                }],
+                ..Default::default()
+            },
+            RectF::new(210.0, 20.0, 160.0, 160.0),
+            &pixel_style,
+            &pixel_region,
+            &hub,
+            0.0,
+        );
+
+        let out_path = std::env::temp_dir().join("gili_translucent_shadow_regression.png");
+        let _ = std::fs::remove_file(&out_path);
+        renderer
+            .render_items_to_png(
+                &res,
+                &[card_item, sticky_item],
+                400,
+                210,
+                1.0,
+                config::RgbaColor::new(255, 255, 255, 1.0),
+                &out_path,
+            )
+            .expect("offscreen PNG render must succeed");
+
+        let img = image::open(&out_path)
+            .expect("read rendered PNG")
+            .to_rgba8();
+        let _ = std::fs::remove_file(&out_path);
+
+        // Inside the translucent white Glass card (shifted shadow area x=100, y=100):
+        // must stay bright white (no black drop-shadow bleeding through the card interior).
+        let center_px = img.get_pixel(100, 100);
+        assert!(
+            center_px[0] > 235 && center_px[1] > 235 && center_px[2] > 235,
+            "Translucent Cartoon Glass interior was darkened by shadow bleed: {:?}",
+            center_px
+        );
+
+        // Just outside the bottom edge of the card (y=183, x=100, inside the +5px offset drop shadow):
+        // the excluded exterior shadow rim must still be painted dark.
+        let shadow_px = img.get_pixel(100, 183);
+        assert!(
+            shadow_px[0] < 60 && shadow_px[1] < 60 && shadow_px[2] < 60,
+            "Exterior drop shadow rim should still be visible outside the card: {:?}",
+            shadow_px
+        );
     }
 }

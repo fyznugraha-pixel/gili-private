@@ -130,9 +130,39 @@ impl Default for ColorRoleSource {
     }
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum WidgetVisualStyle {
+    Modern,
+    Cartoon,
+    Comic,
+    Tech,
+    Retro,
+    Paper,
+    Pixel,
+    Sketch,
+    Crt,
+    Blueprint,
+    Chalkboard,
+    Newspaper,
+    Clay,
+    Synthwave,
+    Origami,
+    StainedGlass,
+    Woodcraft,
+    Cassette,
+}
+
+impl Default for WidgetVisualStyle {
+    fn default() -> Self {
+        WidgetVisualStyle::Modern
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct WidgetStyleConfig {
+    pub visual_style: WidgetVisualStyle,
     pub background_mode: BackgroundMode,
     pub tint_opacity: f32,
     pub text_primary: ColorRoleSource,
@@ -150,6 +180,7 @@ pub struct WidgetStyleConfig {
 impl Default for WidgetStyleConfig {
     fn default() -> Self {
         Self {
+            visual_style: WidgetVisualStyle::Modern,
             background_mode: BackgroundMode::Glass,
             tint_opacity: 0.20,
             text_primary: ColorRoleSource::AutoContrast,
@@ -358,6 +389,414 @@ pub fn default_presets() -> Vec<ColorPreset> {
                 card_color: ColorRoleSource::Custom {
                     color: RgbaColor::new(0x16, 0x17, 0x1D, 1.0),
                 },
+                shadow_enabled: false,
+                ..WidgetStyleConfig::default()
+            },
+        },
+        ColorPreset {
+            id: "cartoon_pop".into(),
+            name: "Kartun Pop".into(),
+            style: WidgetStyleConfig {
+                visual_style: WidgetVisualStyle::Cartoon,
+                background_mode: BackgroundMode::Solid,
+                card_color: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0xFF, 0xE6, 0x6D, 1.0),
+                },
+                text_primary: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0x14, 0x14, 0x18, 1.0),
+                },
+                text_secondary: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0x3B, 0x38, 0x2D, 0.90),
+                },
+                accent: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0x25, 0x63, 0xEB, 1.0),
+                },
+                font_family: "Trebuchet MS".to_string(),
+                font_weight: 700,
+                shadow_enabled: false,
+                ..WidgetStyleConfig::default()
+            },
+        },
+        ColorPreset {
+            id: "comic_panel".into(),
+            name: "Panel Komik".into(),
+            style: WidgetStyleConfig {
+                visual_style: WidgetVisualStyle::Comic,
+                background_mode: BackgroundMode::Solid,
+                card_color: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0xFF, 0xF7, 0xE0, 1.0),
+                },
+                text_primary: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0x11, 0x11, 0x16, 1.0),
+                },
+                text_secondary: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0x40, 0x3B, 0x32, 0.90),
+                },
+                accent: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0xE1, 0x1D, 0x48, 1.0),
+                },
+                font_family: "Bahnschrift".to_string(),
+                font_weight: 700,
+                shadow_enabled: false,
+                ..WidgetStyleConfig::default()
+            },
+        },
+        ColorPreset {
+            id: "tech_hud".into(),
+            name: "Tech HUD".into(),
+            style: WidgetStyleConfig {
+                visual_style: WidgetVisualStyle::Tech,
+                background_mode: BackgroundMode::Solid,
+                card_color: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0x0B, 0x12, 0x20, 0.96),
+                },
+                text_primary: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0xE6, 0xF4, 0xFF, 1.0),
+                },
+                text_secondary: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0x7D, 0xD3, 0xFC, 0.84),
+                },
+                accent: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0x22, 0xD3, 0xEE, 1.0),
+                },
+                font_family: "Consolas".to_string(),
+                font_weight: 600,
+                shadow_enabled: false,
+                ..WidgetStyleConfig::default()
+            },
+        },
+        ColorPreset {
+            id: "retro_90s".into(),
+            name: "Retro 90-an".into(),
+            style: WidgetStyleConfig {
+                visual_style: WidgetVisualStyle::Retro,
+                background_mode: BackgroundMode::Solid,
+                card_color: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0xD4, 0xD0, 0xC8, 1.0),
+                },
+                text_primary: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0x11, 0x11, 0x11, 1.0),
+                },
+                text_secondary: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0x3D, 0x3D, 0x3D, 0.92),
+                },
+                accent: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0x0A, 0x24, 0x6A, 1.0),
+                },
+                font_family: "Consolas".to_string(),
+                font_weight: 600,
+                shadow_enabled: false,
+                ..WidgetStyleConfig::default()
+            },
+        },
+        ColorPreset {
+            id: "paper_journal".into(),
+            name: "Jurnal Kertas".into(),
+            style: WidgetStyleConfig {
+                visual_style: WidgetVisualStyle::Paper,
+                background_mode: BackgroundMode::Solid,
+                card_color: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0xFA, 0xF6, 0xEE, 1.0),
+                },
+                text_primary: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0x22, 0x1F, 0x1A, 1.0),
+                },
+                text_secondary: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0x6E, 0x65, 0x5A, 0.90),
+                },
+                accent: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0xC2, 0x59, 0x3F, 1.0),
+                },
+                font_family: "Georgia".to_string(),
+                font_weight: 500,
+                shadow_enabled: false,
+                ..WidgetStyleConfig::default()
+            },
+        },
+        ColorPreset {
+            id: "pixel_arcade".into(),
+            name: "Pixel 8-Bit".into(),
+            style: WidgetStyleConfig {
+                visual_style: WidgetVisualStyle::Pixel,
+                background_mode: BackgroundMode::Solid,
+                card_color: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0x1D, 0x1B, 0x2E, 1.0),
+                },
+                text_primary: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0xFF, 0xF4, 0xD6, 1.0),
+                },
+                text_secondary: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0xA7, 0x9F, 0xCE, 0.94),
+                },
+                accent: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0x4A, 0xDE, 0x80, 1.0),
+                },
+                font_family: "Silkscreen".to_string(),
+                font_weight: 400,
+                shadow_enabled: false,
+                ..WidgetStyleConfig::default()
+            },
+        },
+        ColorPreset {
+            id: "sketch_ink".into(),
+            name: "Sketsa Pulpen".into(),
+            style: WidgetStyleConfig {
+                visual_style: WidgetVisualStyle::Sketch,
+                background_mode: BackgroundMode::Solid,
+                card_color: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0xFC, 0xFB, 0xF7, 1.0),
+                },
+                text_primary: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0x1E, 0x20, 0x28, 1.0),
+                },
+                text_secondary: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0x52, 0x58, 0x66, 0.90),
+                },
+                accent: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0x25, 0x63, 0xEB, 1.0),
+                },
+                font_family: "Segoe Print".to_string(),
+                font_weight: 600,
+                shadow_enabled: false,
+                ..WidgetStyleConfig::default()
+            },
+        },
+        ColorPreset {
+            id: "crt_terminal".into(),
+            name: "CRT Terminal".into(),
+            style: WidgetStyleConfig {
+                visual_style: WidgetVisualStyle::Crt,
+                background_mode: BackgroundMode::Solid,
+                card_color: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0x07, 0x12, 0x0C, 1.0),
+                },
+                text_primary: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0x4A, 0xFF, 0x91, 1.0),
+                },
+                text_secondary: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0x2A, 0xB8, 0x66, 0.90),
+                },
+                accent: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0x39, 0xFF, 0x88, 1.0),
+                },
+                font_family: "Consolas".to_string(),
+                font_weight: 600,
+                shadow_enabled: false,
+                ..WidgetStyleConfig::default()
+            },
+        },
+        ColorPreset {
+            id: "blueprint_arch".into(),
+            name: "Blueprint Arsitek".into(),
+            style: WidgetStyleConfig {
+                visual_style: WidgetVisualStyle::Blueprint,
+                background_mode: BackgroundMode::Solid,
+                card_color: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0x0D, 0x3B, 0x66, 1.0),
+                },
+                text_primary: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0xF2, 0xF8, 0xFF, 1.0),
+                },
+                text_secondary: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0x9E, 0xCA, 0xF7, 0.92),
+                },
+                accent: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0xFA, 0xCC, 0x15, 1.0),
+                },
+                font_family: "Consolas".to_string(),
+                font_weight: 600,
+                shadow_enabled: false,
+                ..WidgetStyleConfig::default()
+            },
+        },
+        ColorPreset {
+            id: "chalkboard_class".into(),
+            name: "Papan Kapur".into(),
+            style: WidgetStyleConfig {
+                visual_style: WidgetVisualStyle::Chalkboard,
+                background_mode: BackgroundMode::Solid,
+                card_color: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0x1D, 0x35, 0x2B, 1.0),
+                },
+                text_primary: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0xF4, 0xF6, 0xEE, 0.96),
+                },
+                text_secondary: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0xB8, 0xCA, 0xBF, 0.88),
+                },
+                accent: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0xFD, 0xE0, 0x47, 1.0),
+                },
+                font_family: "Segoe Print".to_string(),
+                font_weight: 600,
+                shadow_enabled: false,
+                ..WidgetStyleConfig::default()
+            },
+        },
+        ColorPreset {
+            id: "newspaper_press".into(),
+            name: "Koran Editorial".into(),
+            style: WidgetStyleConfig {
+                visual_style: WidgetVisualStyle::Newspaper,
+                background_mode: BackgroundMode::Solid,
+                card_color: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0xF2, 0xED, 0xE3, 1.0),
+                },
+                text_primary: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0x14, 0x14, 0x14, 1.0),
+                },
+                text_secondary: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0x52, 0x50, 0x4A, 0.92),
+                },
+                accent: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0xB9, 0x1C, 0x1C, 1.0),
+                },
+                font_family: "Georgia".to_string(),
+                font_weight: 600,
+                shadow_enabled: false,
+                ..WidgetStyleConfig::default()
+            },
+        },
+        ColorPreset {
+            id: "soft_clay".into(),
+            name: "Soft Clay".into(),
+            style: WidgetStyleConfig {
+                visual_style: WidgetVisualStyle::Clay,
+                background_mode: BackgroundMode::Solid,
+                card_color: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0xE6, 0xEB, 0xF2, 1.0),
+                },
+                text_primary: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0x1E, 0x29, 0x3B, 1.0),
+                },
+                text_secondary: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0x5B, 0x6B, 0x82, 0.92),
+                },
+                accent: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0x3B, 0x82, 0xF6, 1.0),
+                },
+                font_family: "Segoe UI Variable".to_string(),
+                font_weight: 600,
+                shadow_enabled: false,
+                ..WidgetStyleConfig::default()
+            },
+        },
+        ColorPreset {
+            id: "synthwave_neon".into(),
+            name: "Synthwave Neon".into(),
+            style: WidgetStyleConfig {
+                visual_style: WidgetVisualStyle::Synthwave,
+                background_mode: BackgroundMode::Solid,
+                card_color: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0x13, 0x0A, 0x26, 1.0),
+                },
+                text_primary: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0xFF, 0xF4, 0xFF, 1.0),
+                },
+                text_secondary: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0xC4, 0xA5, 0xF5, 0.92),
+                },
+                accent: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0xFF, 0x2E, 0x97, 1.0),
+                },
+                font_family: "Consolas".to_string(),
+                font_weight: 600,
+                shadow_enabled: false,
+                ..WidgetStyleConfig::default()
+            },
+        },
+        ColorPreset {
+            id: "origami_fold".into(),
+            name: "Origami Lipat".into(),
+            style: WidgetStyleConfig {
+                visual_style: WidgetVisualStyle::Origami,
+                background_mode: BackgroundMode::Solid,
+                card_color: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0xF8, 0xF9, 0xFC, 1.0),
+                },
+                text_primary: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0x1B, 0x22, 0x30, 1.0),
+                },
+                text_secondary: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0x5B, 0x66, 0x7A, 0.90),
+                },
+                accent: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0xEF, 0x44, 0x44, 1.0),
+                },
+                font_family: "Segoe UI Variable".to_string(),
+                font_weight: 600,
+                shadow_enabled: false,
+                ..WidgetStyleConfig::default()
+            },
+        },
+        ColorPreset {
+            id: "stained_glass".into(),
+            name: "Kaca Patri".into(),
+            style: WidgetStyleConfig {
+                visual_style: WidgetVisualStyle::StainedGlass,
+                background_mode: BackgroundMode::Solid,
+                card_color: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0x17, 0x25, 0x44, 1.0),
+                },
+                text_primary: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0xF8, 0xFA, 0xFF, 1.0),
+                },
+                text_secondary: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0xB8, 0xCC, 0xE8, 0.92),
+                },
+                accent: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0xF5, 0x9E, 0x0B, 1.0),
+                },
+                font_family: "Georgia".to_string(),
+                font_weight: 600,
+                shadow_enabled: false,
+                ..WidgetStyleConfig::default()
+            },
+        },
+        ColorPreset {
+            id: "woodcraft_warm".into(),
+            name: "Kayu & Bambu".into(),
+            style: WidgetStyleConfig {
+                visual_style: WidgetVisualStyle::Woodcraft,
+                background_mode: BackgroundMode::Solid,
+                card_color: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0x2F, 0x1F, 0x15, 1.0),
+                },
+                text_primary: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0xFA, 0xF0, 0xE1, 1.0),
+                },
+                text_secondary: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0xCE, 0xB8, 0x9C, 0.92),
+                },
+                accent: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0xE5, 0xA9, 0x3C, 1.0),
+                },
+                font_family: "Georgia".to_string(),
+                font_weight: 500,
+                shadow_enabled: false,
+                ..WidgetStyleConfig::default()
+            },
+        },
+        ColorPreset {
+            id: "cassette_lofi".into(),
+            name: "Kaset Lo-Fi".into(),
+            style: WidgetStyleConfig {
+                visual_style: WidgetVisualStyle::Cassette,
+                background_mode: BackgroundMode::Solid,
+                card_color: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0x23, 0x23, 0x2A, 1.0),
+                },
+                text_primary: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0xF7, 0xF4, 0xEB, 1.0),
+                },
+                text_secondary: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0xAC, 0xA7, 0x9B, 0.92),
+                },
+                accent: ColorRoleSource::Custom {
+                    color: RgbaColor::new(0xF9, 0x73, 0x16, 1.0),
+                },
+                font_family: "Consolas".to_string(),
+                font_weight: 600,
                 shadow_enabled: false,
                 ..WidgetStyleConfig::default()
             },
@@ -648,6 +1087,52 @@ mod tests {
         assert_eq!(cfg.slots.len(), 1);
         assert_eq!(cfg.slots[0].grid_col, 0);
         assert_eq!(cfg.slots[0].active_index, 0);
+        assert_eq!(cfg.global_theme.visual_style, WidgetVisualStyle::Modern);
+    }
+
+    #[test]
+    fn visual_style_roundtrips_and_builtin_theme_presets_exist() {
+        let mut style = WidgetStyleConfig::default();
+        style.visual_style = WidgetVisualStyle::Comic;
+        let json = serde_json::to_string(&style).expect("serialize visual style");
+        let parsed: WidgetStyleConfig = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(parsed.visual_style, WidgetVisualStyle::Comic);
+
+        let presets = default_presets();
+        for id in [
+            "cartoon_pop",
+            "comic_panel",
+            "tech_hud",
+            "retro_90s",
+            "paper_journal",
+            "pixel_arcade",
+            "sketch_ink",
+            "crt_terminal",
+            "blueprint_arch",
+            "chalkboard_class",
+            "newspaper_press",
+            "soft_clay",
+            "synthwave_neon",
+            "origami_fold",
+            "stained_glass",
+            "woodcraft_warm",
+            "cassette_lofi",
+        ] {
+            assert!(
+                presets.iter().any(|p| p.id == id),
+                "missing builtin theme preset {id}"
+            );
+        }
+
+        let tech = presets.iter().find(|p| p.id == "tech_hud").unwrap();
+        assert_eq!(tech.style.font_family, "Consolas");
+        let comic = presets.iter().find(|p| p.id == "comic_panel").unwrap();
+        assert_eq!(comic.name, "Panel Komik");
+        let cartoon = presets.iter().find(|p| p.id == "cartoon_pop").unwrap();
+        assert!(matches!(
+            cartoon.style.text_secondary,
+            ColorRoleSource::Custom { color } if color.r == 0x3B && color.g == 0x38 && color.b == 0x2D
+        ));
     }
 
     #[test]

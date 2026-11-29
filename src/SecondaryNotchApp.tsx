@@ -6,11 +6,15 @@ import { load } from "@tauri-apps/plugin-store";
 import { MediaPayload } from "./types";
 import { NotchSurface } from "./components/ui/NotchSurface";
 import {
+  IdleContentStyle,
   IdleSlotView,
   IdleLayoutConfig,
   IdleRuntimeData,
+  getSavedIdleContentStyle,
+  parseIdleContentStyle,
   parseIdleLayout,
   getSavedIdleLayout,
+  saveIdleContentStyleLocal,
   measureIdleLayoutWidth,
 } from "./components/ui/IdleLayoutSetting";
 import { MediaThumbnail } from "./components/ui/MediaThumbnail";
@@ -122,6 +126,7 @@ export const SecondaryNotchApp: React.FC = () => {
     return localStorage.getItem("island_idle_text_color") || "#ffffff";
   });
   const [idleLayout, setIdleLayout] = useState<IdleLayoutConfig>(() => getSavedIdleLayout());
+  const [optIdleStyle, setOptIdleStyle] = useState<IdleContentStyle>(() => getSavedIdleContentStyle());
   const [optLanguage, setOptLanguage] = useState<Language>(() => getLanguage());
   const [optMedia, setOptMedia] = useState<boolean>(true);
 
@@ -217,6 +222,12 @@ export const SecondaryNotchApp: React.FC = () => {
       .then(async (s) => {
         const mediaPref = await s.get("opt_media");
         if (typeof mediaPref === "boolean") setOptMedia(mediaPref);
+        const savedStyle = await s.get("opt_idle_style");
+        if (typeof savedStyle === "string") {
+          const parsed = parseIdleContentStyle(savedStyle);
+          setOptIdleStyle(parsed);
+          saveIdleContentStyleLocal(parsed);
+        }
       })
       .catch(() => {});
 
@@ -263,6 +274,11 @@ export const SecondaryNotchApp: React.FC = () => {
       else if (syncKey === "opt_opacity") setOptOpacity(Number(value));
       else if (syncKey === "opt_blur") setOptBlur(Number(value));
       else if (syncKey === "opt_idle_layout") setIdleLayout(parseIdleLayout(value));
+      else if (syncKey === "opt_idle_style") {
+        const parsed = parseIdleContentStyle(value);
+        setOptIdleStyle(parsed);
+        saveIdleContentStyleLocal(parsed);
+      }
       else if (syncKey === "opt_idle_size") setOptIdleSize(value);
       else if (syncKey === "opt_font_size") setOptFontSize(value);
       else if (syncKey === "opt_idle_color_enabled") setOptIdleColorEnabled(Boolean(value));
@@ -278,6 +294,8 @@ export const SecondaryNotchApp: React.FC = () => {
 
     const handleStorage = () => {
       try {
+        setIdleLayout(getSavedIdleLayout());
+        setOptIdleStyle(getSavedIdleContentStyle());
         const todos = JSON.parse(localStorage.getItem("island_todo_list") || "[]");
         setPendingTodosCount(todos.filter((t: any) => !t.completed).length);
         const shelf = JSON.parse(localStorage.getItem("island_shelf_files") || "[]");
@@ -323,8 +341,10 @@ export const SecondaryNotchApp: React.FC = () => {
   }, [optTheme, isSystemDark]);
 
   const effectiveIsLight = useMemo(() => {
-    const isIdleLightContrast = optIdleColorEnabled && getPerceivedLuminance(optIdleColor) >= 0.55;
-    return isLightMode || isIdleLightContrast;
+    if (optIdleColorEnabled) {
+      return getPerceivedLuminance(optIdleColor) >= 0.55;
+    }
+    return isLightMode;
   }, [isLightMode, optIdleColorEnabled, optIdleColor]);
 
   const dateDisplay = useMemo(() => {
@@ -369,6 +389,7 @@ export const SecondaryNotchApp: React.FC = () => {
       optLanguage,
       isLightMode: effectiveIsLight,
       customTextColor: optIdleTextColorEnabled && optIdleTextColor ? optIdleTextColor : null,
+      idleStyle: optIdleStyle,
       onOpenTab: handleOpenTab as any,
     };
   }, [
@@ -385,6 +406,7 @@ export const SecondaryNotchApp: React.FC = () => {
     effectiveIsLight,
     optIdleTextColorEnabled,
     optIdleTextColor,
+    optIdleStyle,
     handleOpenTab,
   ]);
 
@@ -396,9 +418,20 @@ export const SecondaryNotchApp: React.FC = () => {
       : "bold 10px 'SF Pro Display', sans-serif";
   }, [optFontSize]);
 
+  const [pixelFontReadyTick, setPixelFontReadyTick] = useState(0);
+  useEffect(() => {
+    if (optIdleStyle !== "pixel" || typeof document === "undefined" || !("fonts" in document)) return;
+    let active = true;
+    document.fonts.ready.then(() => {
+      if (active) setPixelFontReadyTick((n) => n + 1);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [optIdleStyle]);
+
   const idleWidth = useMemo(() => {
-    return measureIdleLayoutWidth(idleLayout, idleRuntimeData, statFont, false, false, optIdleSize);
-  }, [idleLayout, idleRuntimeData, statFont, optIdleSize]);
+    void pixelFontReadyTick;
+    return measureIdleLayoutWidth(idleLayout, idleRuntimeData, statFont, false, false, optIdleSize, optIdleStyle);
+  }, [idleLayout, idleRuntimeData, statFont, optIdleSize, optIdleStyle, pixelFontReadyTick]);
 
   const mediaPillWidth = useMemo(() => {
     if (!media) return idleWidth;
@@ -457,8 +490,11 @@ export const SecondaryNotchApp: React.FC = () => {
     ? `${cornerRadius} ${cornerRadius} 0px 0px`
     : `0px 0px ${cornerRadius} ${cornerRadius}`;
 
-  const isIdleEmpty =
-    idleLayout.left === "none" && idleLayout.center === "none" && idleLayout.right === "none";
+  const activeIdleSlotCount =
+    (idleLayout.left !== "none" ? 1 : 0) +
+    (idleLayout.center !== "none" ? 1 : 0) +
+    (idleLayout.right !== "none" ? 1 : 0);
+  const isIdleEmpty = activeIdleSlotCount === 0;
 
   const handleMediaToggle = useCallback(() => {
     invoke("smtc_action", { action: "toggle" }).catch(() => {});
@@ -479,6 +515,7 @@ export const SecondaryNotchApp: React.FC = () => {
       <motion.div
         ref={notchRef}
         id="notch-pill"
+        data-font-size={optFontSize}
         onClick={handleNotchClick}
         layout
         transition={smoothSpring}
@@ -582,6 +619,18 @@ export const SecondaryNotchApp: React.FC = () => {
                 className={`w-full h-full flex items-center justify-center overflow-hidden ${
                   isSideCenter
                     ? "px-1.5 py-2"
+                    : optIdleStyle === "split_wing"
+                    ? optIdleSize === "compact"
+                      ? "px-2"
+                      : optIdleSize === "large"
+                      ? "px-3"
+                      : "px-2.5"
+                    : optIdleStyle === "compact_badge"
+                    ? optIdleSize === "compact"
+                      ? "px-[11px]"
+                      : optIdleSize === "large"
+                      ? "px-4"
+                      : "px-[13px]"
                     : optIdleSize === "compact"
                     ? "px-[14px]"
                     : optIdleSize === "large"
@@ -600,11 +649,23 @@ export const SecondaryNotchApp: React.FC = () => {
                   className={`flex ${
                     isSideCenter
                       ? "flex-col gap-1"
+                      : optIdleStyle === "split_wing"
+                      ? optIdleSize === "compact"
+                        ? "gap-[7px]"
+                        : optIdleSize === "large"
+                        ? "gap-[11px]"
+                        : "gap-[9px]"
+                      : optIdleStyle === "compact_badge"
+                      ? optIdleSize === "compact"
+                        ? "gap-2"
+                        : optIdleSize === "large"
+                        ? "gap-[13px]"
+                        : "gap-[10px]"
                       : optIdleSize === "compact"
-                      ? "gap-2"
+                      ? "gap-[10px]"
                       : optIdleSize === "large"
-                      ? "gap-3"
-                      : "gap-2.5"
+                      ? "gap-4"
+                      : "gap-[13px]"
                   } items-center justify-center w-full relative z-10`}
                 >
                   {idleLayout.left !== "none" && (
@@ -614,7 +675,13 @@ export const SecondaryNotchApp: React.FC = () => {
                       transition={smoothSpring}
                       className="flex items-center shrink-0"
                     >
-                      <IdleSlotView item={idleLayout.left} data={idleRuntimeData} />
+                      <IdleSlotView
+                        item={idleLayout.left}
+                        data={idleRuntimeData}
+                        slotPosition="left"
+                        isSideCenter={isSideCenter}
+                        activeSlotCount={activeIdleSlotCount}
+                      />
                     </motion.div>
                   )}
                   {idleLayout.center !== "none" && (
@@ -624,7 +691,13 @@ export const SecondaryNotchApp: React.FC = () => {
                       transition={smoothSpring}
                       className="flex items-center shrink-0"
                     >
-                      <IdleSlotView item={idleLayout.center} data={idleRuntimeData} />
+                      <IdleSlotView
+                        item={idleLayout.center}
+                        data={idleRuntimeData}
+                        slotPosition="center"
+                        isSideCenter={isSideCenter}
+                        activeSlotCount={activeIdleSlotCount}
+                      />
                     </motion.div>
                   )}
                   {idleLayout.right !== "none" && (
@@ -634,7 +707,13 @@ export const SecondaryNotchApp: React.FC = () => {
                       transition={smoothSpring}
                       className="flex items-center shrink-0"
                     >
-                      <IdleSlotView item={idleLayout.right} data={idleRuntimeData} />
+                      <IdleSlotView
+                        item={idleLayout.right}
+                        data={idleRuntimeData}
+                        slotPosition="right"
+                        isSideCenter={isSideCenter}
+                        activeSlotCount={activeIdleSlotCount}
+                      />
                     </motion.div>
                   )}
                 </div>

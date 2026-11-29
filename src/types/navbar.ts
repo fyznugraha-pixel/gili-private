@@ -1,4 +1,5 @@
-export type NavbarShape = "anchored" | "floating";
+export type NavbarShape = "anchored" | "floating" | "fullWidth";
+export type NavbarFullWidthAlign = "center" | "left";
 export type NavbarPosition = "bottom" | "top" | "left" | "right";
 export type NavbarStyle = "solid" | "liquid" | "followNotch";
 export type NavbarBackground = "followNotch" | "black" | "custom";
@@ -33,6 +34,7 @@ export interface NavbarModuleConfig {
 export interface NavbarConfig {
   enabled: boolean;
   shape: NavbarShape;
+  fullWidthAlign?: NavbarFullWidthAlign;
   position: NavbarPosition;
   monitorId: string;
   cornerRadius: number;
@@ -89,6 +91,7 @@ export const DEFAULT_NAVBAR_MODULES: NavbarModuleConfig[] = [
 export const DEFAULT_NAVBAR_CONFIG: NavbarConfig = {
   enabled: false,
   shape: "floating",
+  fullWidthAlign: "center",
   position: "bottom",
   monitorId: "all",
   cornerRadius: 15,

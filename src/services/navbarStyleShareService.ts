@@ -6,6 +6,7 @@ import {
   NAVBAR_ACCENT_COLORS,
   NavbarBackground,
   NavbarConfig,
+  NavbarFullWidthAlign,
   NavbarIconSpacing,
   NavbarIconTheme,
   NavbarModuleConfig,
@@ -31,6 +32,7 @@ export const NAVBAR_STYLE_MAX_BYTES = 64 * 1024;
 
 export const NAVBAR_STYLE_KEYS = [
   "shape",
+  "fullWidthAlign",
   "cornerRadius",
   "distanceFromEdge",
   "taskbarHeight",
@@ -134,9 +136,20 @@ export function sanitizeNavbarStylePatch(
     }
   }
 
-  const fbShape: NavbarShape = fallbackConfig.shape === "anchored" ? "anchored" : "floating";
+  const fbShape: NavbarShape =
+    fallbackConfig.shape === "anchored" || fallbackConfig.shape === "fullWidth"
+      ? fallbackConfig.shape
+      : "floating";
   const shape: NavbarShape =
-    raw.shape === "anchored" || raw.shape === "floating" ? raw.shape : fbShape;
+    raw.shape === "anchored" || raw.shape === "floating" || raw.shape === "fullWidth"
+      ? raw.shape
+      : fbShape;
+  const fbAlign: NavbarFullWidthAlign =
+    fallbackConfig.fullWidthAlign === "left" ? "left" : "center";
+  const fullWidthAlign: NavbarFullWidthAlign =
+    raw.fullWidthAlign === "left" || raw.fullWidthAlign === "center"
+      ? raw.fullWidthAlign
+      : fbAlign;
 
   const fbStyle: NavbarStyle =
     fallbackConfig.style === "liquid" || fallbackConfig.style === "followNotch"
@@ -203,6 +216,7 @@ export function sanitizeNavbarStylePatch(
     recognizedFields,
     style: {
       shape,
+      fullWidthAlign,
       cornerRadius: clampInt(
         raw.cornerRadius,
         0,

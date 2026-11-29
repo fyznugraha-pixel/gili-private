@@ -2,7 +2,7 @@ import React, { useState, useEffect } from "react";
 import { Cpu, Monitor, Wifi, HardDrive } from "lucide-react";
 import { t } from "../../services/i18n";
 import { subscribeToSystemMetrics } from "../../services/systemMetricsService";
-import { useTemperatureUnit } from "../../hooks/useTemperatureUnit";
+import { useSystemTemperatureUnit } from "../../hooks/useTemperatureUnit";
 import { formatTemperature } from "../../utils/temperatureUnit";
 
 export interface SystemMetrics {
@@ -55,7 +55,7 @@ export const SystemMonitorPanel: React.FC<SystemMonitorPanelProps> = ({
   wifiSsid,
 }) => {
   const [subTab, setSubTab] = useState<SubTab>("summary");
-  const [tempUnit] = useTemperatureUnit();
+  const [tempUnit] = useSystemTemperatureUnit();
   const [metrics, setMetrics] = useState<SystemMetrics>({
     cpu_usage: 24,
     cpu_speed_ghz: 3.6,

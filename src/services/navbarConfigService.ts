@@ -208,7 +208,9 @@ export function normalizeNavbarConfig(raw: unknown): NavbarConfig {
 
   const r = raw as Record<string, any>;
 
-  const shape = r.shape === "anchored" ? "anchored" : "floating";
+  const shape =
+    r.shape === "anchored" || r.shape === "fullWidth" ? r.shape : "floating";
+  const fullWidthAlign = r.fullWidthAlign === "left" ? "left" : "center";
   const position =
     r.position === "top" || r.position === "left" || r.position === "right"
       ? r.position
@@ -251,6 +253,7 @@ export function normalizeNavbarConfig(raw: unknown): NavbarConfig {
   return {
     enabled: typeof r.enabled === "boolean" ? r.enabled : DEFAULT_NAVBAR_CONFIG.enabled,
     shape,
+    fullWidthAlign,
     position,
     monitorId:
       typeof r.monitorId === "string" && r.monitorId.trim()

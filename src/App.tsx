@@ -59,7 +59,10 @@ import { initMediaLyricsStore, subscribeLyrics, requestLyricsRefresh } from "./s
 import { getInitialShelfFiles, loadPersistedShelfFiles, persistShelfFiles, queueFilePreviews, clearShelfPreviewCache } from "./services/shelfService";
 import { onShelfFileReceived } from "./services/shelfTransferService";
 import { startWeatherAutoSync, getCachedWeather } from "./services/weatherService";
-import { subscribeTemperatureUnit } from "./utils/temperatureUnit";
+import {
+  subscribeSystemTemperatureUnit,
+  subscribeTemperatureUnit,
+} from "./utils/temperatureUnit";
 import { checkForAppUpdate } from "./services/updateService";
 import { initCredentials } from "./services/aiCredentialService";
 import type { ClipboardItem } from "./components/ui/ClipboardPanel";
@@ -131,11 +134,15 @@ import {
   setSavedNotifSound,
 } from "./services/soundService";
 import {
+  IdleContentStyle,
   IdleLayoutConfig,
   IdleRuntimeData,
   IdleSlotView,
+  getSavedIdleContentStyle,
   getSavedIdleLayout,
+  parseIdleContentStyle,
   parseIdleLayout,
+  saveIdleContentStyleLocal,
   measureIdleLayoutWidth,
 } from "./components/ui/IdleLayoutSetting";
 import type { QueueTrackItem } from "./components/ui/MediaQueueView";
@@ -2581,6 +2588,7 @@ export default function App({ isSecondaryWindow = false }: { isSecondaryWindow?:
     return "dark";
   });
   const [idleLayout, setIdleLayout] = useState<IdleLayoutConfig>(() => getSavedIdleLayout());
+  const [optIdleStyle, setOptIdleStyle] = useState<IdleContentStyle>(() => getSavedIdleContentStyle());
   const [optIdleSize, setOptIdleSize] = useState<"compact" | "default" | "large">("default");
   const [optTabSize, setOptTabSize] = useState<"compact" | "default" | "large">("default");
   const [optFontSize, setOptFontSize] = useState<"small" | "default" | "large">("default");
@@ -3082,6 +3090,7 @@ export default function App({ isSecondaryWindow = false }: { isSecondaryWindow?:
     window.addEventListener("island_language_changed", triggerSync);
     window.addEventListener("gili_notes_updated", triggerSync);
     const unsubTempUnit = subscribeTemperatureUnit(triggerSync);
+    const unsubSysTempUnit = subscribeSystemTemperatureUnit(triggerSync);
     return () => {
       if (timer !== null) window.clearTimeout(timer);
       window.clearTimeout(initialTimer);
@@ -3094,6 +3103,7 @@ export default function App({ isSecondaryWindow = false }: { isSecondaryWindow?:
       window.removeEventListener("island_language_changed", triggerSync);
       window.removeEventListener("gili_notes_updated", triggerSync);
       unsubTempUnit();
+      unsubSysTempUnit();
     };
   }, [isSecondaryWindow]);
 
@@ -3369,6 +3379,12 @@ export default function App({ isSecondaryWindow = false }: { isSecondaryWindow?:
           const parsed = parseIdleLayout(savedLayout);
           setIdleLayout(parsed);
           try { localStorage.setItem("island_idle_layout", JSON.stringify(parsed)); } catch { }
+        }
+        const savedStyle = await s.get('opt_idle_style');
+        if (typeof savedStyle === 'string') {
+          const parsedStyle = parseIdleContentStyle(savedStyle);
+          setOptIdleStyle(parsedStyle);
+          saveIdleContentStyleLocal(parsedStyle);
         }
         const isz = await s.get('opt_idle_size'); if (isz === 'compact' || isz === 'default' || isz === 'large') setOptIdleSize(isz);
         const tsz = await s.get('opt_tab_size'); if (tsz === 'compact' || tsz === 'default' || tsz === 'large') setOptTabSize(tsz);
@@ -4499,6 +4515,12 @@ export default function App({ isSecondaryWindow = false }: { isSecondaryWindow?:
           case "opt_idle_layout":
             setIdleLayout(parseIdleLayout(value));
             break;
+          case "opt_idle_style": {
+            const parsedStyle = parseIdleContentStyle(value);
+            setOptIdleStyle(parsedStyle);
+            saveIdleContentStyleLocal(parsedStyle);
+            break;
+          }
           case "opt_volume":
             setOptVolume(Boolean(value));
             break;
@@ -5072,10 +5094,11 @@ export default function App({ isSecondaryWindow = false }: { isSecondaryWindow?:
     netUpMbps: sysMetrics?.wifi_up_mbps,
     focusMode,
     optLanguage,
-    isLightMode: isLightMode || (optIdleColorEnabled && getPerceivedLuminance(optIdleColor) >= 0.55),
+    isLightMode: optIdleColorEnabled ? getPerceivedLuminance(optIdleColor) >= 0.55 : isLightMode,
     customTextColor: optIdleTextColorEnabled ? optIdleTextColor : null,
+    idleStyle: optIdleStyle,
     onOpenTab: (tab) => goToTab(tab),
-  }), [battery, time, dateDisplay, fullDateTitle, weather, networkPing, pendingTodos.length, stashedFiles.length, unreadNotifCount, fps, sysMetrics, focusMode, optLanguage, isLightMode, optIdleColorEnabled, optIdleColor, optIdleTextColorEnabled, optIdleTextColor]);
+  }), [battery, time, dateDisplay, fullDateTitle, weather, networkPing, pendingTodos.length, stashedFiles.length, unreadNotifCount, fps, sysMetrics, focusMode, optLanguage, isLightMode, optIdleColorEnabled, optIdleColor, optIdleTextColorEnabled, optIdleTextColor, optIdleStyle]);
 
   const isSingleLine = notif && (!notif.body || notif.body.trim() === "");
   const isSmallNotif = notif?.icon === "battery" || notif?.icon === "volume" || notif?.icon === "capslock";
@@ -5126,10 +5149,21 @@ export default function App({ isSecondaryWindow = false }: { isSecondaryWindow?:
   const hasActiveAiStreamRef = useRef(hasActiveAiStream);
   hasActiveAiStreamRef.current = hasActiveAiStream;
 
+  const [pixelFontReadyTick, setPixelFontReadyTick] = useState(0);
+  useEffect(() => {
+    if (optIdleStyle !== "pixel" || typeof document === "undefined" || !("fonts" in document)) return;
+    let active = true;
+    document.fonts.ready.then(() => {
+      if (active) setPixelFontReadyTick((n) => n + 1);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [optIdleStyle]);
+
   const idleWidth = React.useMemo(() => {
-    const measured = measureIdleLayoutWidth(idleLayout, idleRuntimeData, statFont, camActive, micActive, effectiveIdleSize);
+    void pixelFontReadyTick;
+    const measured = measureIdleLayoutWidth(idleLayout, idleRuntimeData, statFont, camActive, micActive, effectiveIdleSize, optIdleStyle);
     return hasActiveAiStream && !isSideCenterNotchPosition(optPosition) ? measured + 22 : measured;
-  }, [idleLayout, idleRuntimeData, statFont, camActive, micActive, effectiveIdleSize, hasActiveAiStream, optPosition]);
+  }, [idleLayout, idleRuntimeData, statFont, camActive, micActive, effectiveIdleSize, optIdleStyle, hasActiveAiStream, optPosition, pixelFontReadyTick]);
 
   const mediaPillWidth = React.useMemo(() => {
     if (!media) return idleWidth;
@@ -5464,10 +5498,12 @@ export default function App({ isSecondaryWindow = false }: { isSecondaryWindow?:
 
   const idleMultiplier = effectiveIdleSize === "compact" ? 0.88 : effectiveIdleSize === "large" ? 1.15 : 1.0;
   const idleHeight = effectiveIdleSize === "compact" ? 28 : effectiveIdleSize === "large" ? 36 : 32;
-  const activeIdleSlotsCount =
+  const activeIdleSlotCount =
     (idleLayout.left !== "none" ? 1 : 0) +
     (idleLayout.center !== "none" ? 1 : 0) +
-    (idleLayout.right !== "none" ? 1 : 0) +
+    (idleLayout.right !== "none" ? 1 : 0);
+  const activeIdleSlotsCount =
+    activeIdleSlotCount +
     (camActive || micActive ? 1 : 0) +
     (hasActiveAiStream ? 1 : 0);
   const isIdleEmpty =
@@ -5902,8 +5938,10 @@ export default function App({ isSecondaryWindow = false }: { isSecondaryWindow?:
     : resolveNotchThemeMode(Number(optOpacity), Number(optBlur));
   const activeEffectiveOpacity = isMusicExpandedTab ? 1.0 : Number(optOpacity);
   const activeEffectiveBlur = isMusicExpandedTab ? 0 : Number(optBlur);
-  const isIdleLightContrast = optIdleColorEnabled && isIdle && getPerceivedLuminance(optIdleColor) >= 0.55;
-  const effectiveIsLight = isLightMode || isIdleLightContrast;
+  const effectiveIsLight =
+    optIdleColorEnabled && isIdle
+      ? getPerceivedLuminance(optIdleColor) >= 0.55
+      : isLightMode;
 
   const notchGlassCssVars = useMemo(
     () =>
@@ -6505,11 +6543,23 @@ export default function App({ isSecondaryWindow = false }: { isSecondaryWindow?:
                 }}
                 className={`absolute inset-0 flex items-center justify-center cursor-pointer overflow-hidden ${isSideCenter
                   ? "px-1.5 py-2"
-                  : effectiveIdleSize === "compact"
-                    ? "px-[14px]"
-                    : effectiveIdleSize === "large"
-                      ? "px-5"
-                      : "px-4"
+                  : optIdleStyle === "split_wing"
+                    ? effectiveIdleSize === "compact"
+                      ? "px-2"
+                      : effectiveIdleSize === "large"
+                        ? "px-3"
+                        : "px-2.5"
+                    : optIdleStyle === "compact_badge"
+                      ? effectiveIdleSize === "compact"
+                        ? "px-[11px]"
+                        : effectiveIdleSize === "large"
+                          ? "px-4"
+                          : "px-[13px]"
+                      : effectiveIdleSize === "compact"
+                        ? "px-[14px]"
+                        : effectiveIdleSize === "large"
+                          ? "px-5"
+                          : "px-4"
                   }`}
                 onClick={() => openLastOrPreferredTab(undefined, { bypassCloseGrace: true })}
               >
@@ -6523,24 +6573,60 @@ export default function App({ isSecondaryWindow = false }: { isSecondaryWindow?:
                   </React.Suspense>
                 )}
                 <div
-                  className={`flex ${isSideCenter ? "flex-col gap-1" : effectiveIdleSize === "compact" ? "gap-2" : effectiveIdleSize === "large" ? "gap-3" : "gap-2.5"
+                  className={`flex ${isSideCenter
+                    ? "flex-col gap-1"
+                    : optIdleStyle === "split_wing"
+                      ? effectiveIdleSize === "compact"
+                        ? "gap-[7px]"
+                        : effectiveIdleSize === "large"
+                          ? "gap-[11px]"
+                          : "gap-[9px]"
+                      : optIdleStyle === "compact_badge"
+                        ? effectiveIdleSize === "compact"
+                          ? "gap-2"
+                          : effectiveIdleSize === "large"
+                            ? "gap-[13px]"
+                            : "gap-[10px]"
+                        : effectiveIdleSize === "compact"
+                          ? "gap-[10px]"
+                          : effectiveIdleSize === "large"
+                            ? "gap-4"
+                            : "gap-[13px]"
                     } items-center justify-center w-full relative z-10`}
                 >
                   {idleLayout.left !== "none" && (
                     <motion.div key={`idle-left-${idleLayout.left}`} layout transition={smoothSpring} className="flex items-center shrink-0">
-                      <IdleSlotView item={idleLayout.left} data={idleRuntimeData} />
+                      <IdleSlotView
+                        item={idleLayout.left}
+                        data={idleRuntimeData}
+                        slotPosition="left"
+                        isSideCenter={isSideCenter}
+                        activeSlotCount={activeIdleSlotCount}
+                      />
                     </motion.div>
                   )}
 
                   {idleLayout.center !== "none" && (
                     <motion.div key={`idle-center-${idleLayout.center}`} layout transition={smoothSpring} className="flex items-center shrink-0">
-                      <IdleSlotView item={idleLayout.center} data={idleRuntimeData} />
+                      <IdleSlotView
+                        item={idleLayout.center}
+                        data={idleRuntimeData}
+                        slotPosition="center"
+                        isSideCenter={isSideCenter}
+                        activeSlotCount={activeIdleSlotCount}
+                      />
                     </motion.div>
                   )}
 
                   {idleLayout.right !== "none" && (
                     <motion.div key={`idle-right-${idleLayout.right}`} layout transition={smoothSpring} className="flex items-center shrink-0">
-                      <IdleSlotView item={idleLayout.right} data={idleRuntimeData} />
+                      <IdleSlotView
+                        item={idleLayout.right}
+                        data={idleRuntimeData}
+                        slotPosition="right"
+                        isSideCenter={isSideCenter}
+                        activeSlotCount={activeIdleSlotCount}
+                      />
                     </motion.div>
                   )}
 

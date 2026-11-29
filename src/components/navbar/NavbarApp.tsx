@@ -134,6 +134,8 @@ export const NavbarApp: React.FC = () => {
     pos: string;
     mon: string;
     isAnchored: boolean;
+    isFullWidth: boolean;
+    fullWidthAlign: string;
     dist: number;
     style: string;
     opacity: number;
@@ -146,6 +148,8 @@ export const NavbarApp: React.FC = () => {
     pos: "",
     mon: "",
     isAnchored: false,
+    isFullWidth: false,
+    fullWidthAlign: "center",
     dist: 0,
     style: "",
     opacity: -1,
@@ -434,6 +438,8 @@ export const NavbarApp: React.FC = () => {
         pos: "",
         mon: "",
         isAnchored: false,
+        isFullWidth: false,
+        fullWidthAlign: "center",
         dist: 0,
         style: "",
         opacity: -1,
@@ -526,7 +532,9 @@ export const NavbarApp: React.FC = () => {
       if (!config.enabled || width <= 0 || height <= 0) return;
       const pos = config.position || "bottom";
       const mon = config.monitorId || "all";
-      const isAnchoredBool = config.shape === "anchored";
+      const isFullWidthBool = config.shape === "fullWidth";
+      const fullWidthAlignVal = config.fullWidthAlign === "left" ? "left" : "center";
+      const isAnchoredBool = config.shape === "anchored" || isFullWidthBool;
       const currentDist = isAnchoredBool ? 0 : config.distanceFromEdge ?? 14;
       const styleVal = resolvedSurfaceTheme
         ? resolvedSurfaceTheme.isTranslucent
@@ -536,7 +544,7 @@ export const NavbarApp: React.FC = () => {
       const opacityVal = resolvedSurfaceTheme
         ? resolvedSurfaceTheme.opacityPct
         : config.opacity ?? 100;
-      const radiusVal = config.cornerRadius ?? 15;
+      const radiusVal = isFullWidthBool ? 0 : config.cornerRadius ?? 15;
 
       const isPositionOrMonitorChange =
         pos !== lastSyncRef.current.pos || mon !== lastSyncRef.current.mon;
@@ -544,7 +552,10 @@ export const NavbarApp: React.FC = () => {
         Math.abs(width - lastSyncRef.current.w) >= 1 ||
         Math.abs(height - lastSyncRef.current.h) >= 1 ||
         Math.abs(overhead - lastSyncRef.current.overhead) >= 8;
-      const isAnchoredChange = isAnchoredBool !== lastSyncRef.current.isAnchored;
+      const isAnchoredChange =
+        isAnchoredBool !== lastSyncRef.current.isAnchored ||
+        isFullWidthBool !== lastSyncRef.current.isFullWidth ||
+        fullWidthAlignVal !== lastSyncRef.current.fullWidthAlign;
       const isDistChange = currentDist !== lastSyncRef.current.dist;
       const isLookChange =
         styleVal !== lastSyncRef.current.style ||
@@ -567,6 +578,8 @@ export const NavbarApp: React.FC = () => {
           pos,
           mon,
           isAnchored: isAnchoredBool,
+          isFullWidth: isFullWidthBool,
+          fullWidthAlign: fullWidthAlignVal,
           dist: currentDist,
           style: styleVal,
           opacity: opacityVal,
@@ -580,6 +593,8 @@ export const NavbarApp: React.FC = () => {
             position: pos,
             distanceFromEdge: currentDist,
             isAnchored: isAnchoredBool,
+            isFullWidth: isFullWidthBool,
+            fullWidthAlign: fullWidthAlignVal,
             overhead,
             extraWidth,
             monitorId: mon,
@@ -605,6 +620,7 @@ export const NavbarApp: React.FC = () => {
     [
       config.position,
       config.shape,
+      config.fullWidthAlign,
       config.distanceFromEdge,
       config.monitorId,
       config.enabled,
@@ -637,26 +653,34 @@ export const NavbarApp: React.FC = () => {
       const maxScreenW = Math.max(600, monitorBoundsRef.current.w - 48);
       const maxScreenH = Math.max(400, monitorBoundsRef.current.h - 48);
       const isVert = config.position === "left" || config.position === "right";
+      const isFullWidth = config.shape === "fullWidth";
 
+      // Full-Width intentionally fills 100% of the screen edge, so never shrink it to leave side margins.
       let nextScale = 1;
-      if (!isVert && naturalW > maxScreenW) {
-        nextScale = Math.max(0.65, Number((maxScreenW / naturalW).toFixed(3)));
-      } else if (isVert && naturalH > maxScreenH) {
-        nextScale = Math.max(0.65, Number((maxScreenH / naturalH).toFixed(3)));
+      if (!isFullWidth) {
+        if (!isVert && naturalW > maxScreenW) {
+          nextScale = Math.max(0.65, Number((maxScreenW / naturalW).toFixed(3)));
+        } else if (isVert && naturalH > maxScreenH) {
+          nextScale = Math.max(0.65, Number((maxScreenH / naturalH).toFixed(3)));
+        }
       }
       setViewportScale((prev) =>
         Math.abs(prev - nextScale) > 0.005 ? nextScale : prev
       );
 
-      const effectiveW = Math.ceil(naturalW * nextScale);
-      const effectiveH = Math.ceil(naturalH * nextScale);
+      const effectiveW = isFullWidth && !isVert
+        ? Math.ceil(monitorBoundsRef.current.w)
+        : Math.ceil(naturalW * nextScale);
+      const effectiveH = isFullWidth && isVert
+        ? Math.ceil(monitorBoundsRef.current.h)
+        : Math.ceil(naturalH * nextScale);
       const fullSpan = Math.max(
         1200,
         isVert ? monitorBoundsRef.current.h : monitorBoundsRef.current.w,
       );
       void syncBounds(effectiveW, effectiveH, isVert ? 420 : 380, fullSpan, force);
     },
-    [config.enabled, config.position, syncBounds]
+    [config.enabled, config.position, config.shape, syncBounds]
   );
 
   useEffect(() => {
@@ -694,6 +718,7 @@ export const NavbarApp: React.FC = () => {
   }, [
     measureAndSync,
     config.shape,
+    config.fullWidthAlign,
     config.distanceFromEdge,
     config.style,
     config.opacity,
@@ -823,26 +848,34 @@ export const NavbarApp: React.FC = () => {
   }, []);
 
   const pos = config.position || "bottom";
-  const positionContainerClass =
+  const isFullWidth = config.shape === "fullWidth";
+  const isVertPos = pos === "left" || pos === "right";
+  // Separate flex edge/center layout from auto-hide transform so toggling between
+  // floating/anchored and fullWidth never animates a stale -50% translate off-screen.
+  const viewportFlexAlignClass =
     pos === "top"
-      ? `top-0 left-1/2 -translate-x-1/2 ${shouldSlideOut
+      ? "items-start justify-center"
+      : pos === "left"
+        ? "items-center justify-start"
+        : pos === "right"
+          ? "items-center justify-end"
+          : "items-end justify-center";
+  const slideTransformClass =
+    pos === "top"
+      ? shouldSlideOut
         ? "-translate-y-[calc(100%+24px)] opacity-0"
         : "translate-y-0 opacity-100"
-      }`
       : pos === "left"
-        ? `left-0 top-1/2 -translate-y-1/2 ${shouldSlideOut
+        ? shouldSlideOut
           ? "-translate-x-[calc(100%+24px)] opacity-0"
           : "translate-x-0 opacity-100"
-        }`
         : pos === "right"
-          ? `right-0 top-1/2 -translate-y-1/2 ${shouldSlideOut
+          ? shouldSlideOut
             ? "translate-x-[calc(100%+24px)] opacity-0"
             : "translate-x-0 opacity-100"
-          }`
-          : `bottom-0 left-1/2 -translate-x-1/2 ${shouldSlideOut
+          : shouldSlideOut
             ? "translate-y-[calc(100%+24px)] opacity-0"
-            : "translate-y-0 opacity-100"
-          }`;
+            : "translate-y-0 opacity-100";
 
   if (!config.enabled) {
     return null;
@@ -850,18 +883,21 @@ export const NavbarApp: React.FC = () => {
 
   return (
     <div
-      className={`fixed inset-0 w-full h-full select-none overflow-visible bg-transparent pointer-events-none transition-opacity duration-200 ${isFullscreenCovered ? "opacity-0" : "opacity-100"
+      className={`fixed inset-0 w-full h-full flex ${viewportFlexAlignClass} select-none overflow-visible bg-transparent pointer-events-none transition-opacity duration-200 ${isFullscreenCovered ? "opacity-0" : "opacity-100"
         }`}
     >
       <div
         style={{
           transitionTimingFunction: "cubic-bezier(0.22, 1, 0.36, 1)",
         }}
-        className={`absolute ${positionContainerClass} w-max h-max shrink-0 pointer-events-auto transition-[transform,opacity] duration-500`}
+        className={`${slideTransformClass} ${
+          isFullWidth ? (isVertPos ? "w-max h-full" : "w-full h-max") : "w-max h-max"
+        } shrink-0 pointer-events-auto transition-[transform,opacity] duration-500`}
       >
         <div
+          className={isFullWidth ? (isVertPos ? "h-full" : "w-full") : undefined}
           style={
-            viewportScale < 1
+            !isFullWidth && viewportScale < 1
               ? {
                 transform: `scale(${viewportScale})`,
                 transformOrigin:

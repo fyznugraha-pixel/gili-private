@@ -16,10 +16,14 @@ import {
   ShortcutStatus,
 } from "../../services/shortcuts";
 import {
+  IdleContentStyle,
   IdleLayoutConfig,
   IdleRuntimeData,
+  getSavedIdleContentStyle,
   getSavedIdleLayout,
+  parseIdleContentStyle,
   parseIdleLayout,
+  saveIdleContentStyleLocal,
 } from "../ui/IdleLayoutSetting";
 import {
   NotchTabsPreferences,
@@ -146,7 +150,7 @@ export const SettingsWindowApp: React.FC = () => {
   }, []);
 
   const [store, setStore] = useState<Store | null>(null);
-  const [currentAppVersion, setCurrentAppVersion] = useState("5.2.3");
+  const [currentAppVersion, setCurrentAppVersion] = useState("5.3.0");
 
   // Preferences State
   const [tabsPrefs, setTabsPrefs] = useState<NotchTabsPreferences>(() => loadTabsPreferences());
@@ -294,6 +298,9 @@ export const SettingsWindowApp: React.FC = () => {
 
   // Idle Layout State
   const [idleLayout, setIdleLayout] = useState<IdleLayoutConfig>(() => getSavedIdleLayout());
+  const [optIdleStyle, setOptIdleStyle] = useState<IdleContentStyle>(() =>
+    getSavedIdleContentStyle()
+  );
   const [battery, setBattery] = useState<{ is_charging: boolean; percent: number } | null>({
     is_charging: true,
     percent: 88,
@@ -513,6 +520,13 @@ export const SettingsWindowApp: React.FC = () => {
         const savedLayout = await s.get("opt_idle_layout");
         if (savedLayout) setIdleLayout(parseIdleLayout(savedLayout));
 
+        const savedIdleStyle = await s.get("opt_idle_style");
+        if (typeof savedIdleStyle === "string") {
+          const parsed = parseIdleContentStyle(savedIdleStyle);
+          setOptIdleStyle(parsed);
+          saveIdleContentStyleLocal(parsed);
+        }
+
         const isz = await s.get("opt_idle_size");
         if (isz === "compact" || isz === "default" || isz === "large") setOptIdleSize(isz);
 
@@ -657,6 +671,15 @@ export const SettingsWindowApp: React.FC = () => {
           case "opt_idle_size":
             setOptIdleSize(value);
             break;
+          case "opt_idle_layout":
+            setIdleLayout(parseIdleLayout(value));
+            break;
+          case "opt_idle_style": {
+            const parsed = parseIdleContentStyle(value);
+            setOptIdleStyle(parsed);
+            saveIdleContentStyleLocal(parsed);
+            break;
+          }
           case "opt_tab_size":
             setOptTabSize(value);
             break;
@@ -1004,6 +1027,14 @@ export const SettingsWindowApp: React.FC = () => {
     broadcastSetting("opt_idle_layout", nextLayout);
   };
 
+  const handleChangeIdleStyle = async (nextStyle: IdleContentStyle) => {
+    const parsed = parseIdleContentStyle(nextStyle);
+    setOptIdleStyle(parsed);
+    saveIdleContentStyleLocal(parsed);
+    if (store) await store.set("opt_idle_style", parsed);
+    broadcastSetting("opt_idle_style", parsed);
+  };
+
   const handleToggleVolume = async () => {
     const next = !optVolume;
     setOptVolume(next);
@@ -1195,8 +1226,9 @@ export const SettingsWindowApp: React.FC = () => {
       focusMode: "Normal",
       optLanguage,
       isLightMode,
+      idleStyle: optIdleStyle,
     };
-  }, [battery, optLanguage, isLightMode, temperatureUnit]);
+  }, [battery, optLanguage, isLightMode, temperatureUnit, optIdleStyle]);
 
   const currentSectionMeta =
     SIDEBAR_SECTIONS.find((s) => s.id === activeSection) || SIDEBAR_SECTIONS[0];
@@ -1427,6 +1459,7 @@ export const SettingsWindowApp: React.FC = () => {
                 >
                   <SearchResults
                     searchQuery={searchQuery}
+                    isTaskbarProLocked={taskbarProLocked}
                     onNavigateTab={(subtab) => {
                       setSearchQuery("");
                       if (subtab === "general") setActiveSection("general");
@@ -1434,6 +1467,7 @@ export const SettingsWindowApp: React.FC = () => {
                       else if (subtab === "idle") setActiveSection("idle");
                       else if (subtab === "modules") setActiveSection("notifications");
                       else if (subtab === "advanced") setActiveSection("system");
+                      else if (subtab === "navbar") setActiveSection("navbar");
                     }}
                     optLanguage={optLanguage}
                     onChangeLanguage={handleChangeLanguage}
@@ -1468,6 +1502,8 @@ export const SettingsWindowApp: React.FC = () => {
                     onChangeFontSize={handleChangeFontSize}
                     optIdleSize={optIdleSize}
                     onChangeIdleSize={handleChangeIdleSize}
+                    optIdleStyle={optIdleStyle}
+                    onChangeIdleStyle={handleChangeIdleStyle}
                     optTabSize={optTabSize}
                     onChangeTabSize={handleChangeTabSize}
                     optEars={optEars}
@@ -1580,6 +1616,8 @@ export const SettingsWindowApp: React.FC = () => {
                     <IdleTab
                       layout={idleLayout}
                       onChangeLayout={handleChangeIdleLayout}
+                      idleStyle={optIdleStyle}
+                      onChangeIdleStyle={handleChangeIdleStyle}
                       runtimeData={idleRuntimeData}
                     />
                   )}

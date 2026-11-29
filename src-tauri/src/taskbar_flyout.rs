@@ -289,42 +289,28 @@ pub fn get_flyout_dimensions_for_target(target: &str) -> (f64, f64) {
     }
 }
 
-fn resolve_navbar_anchor_for_target(
-    app: &AppHandle,
+fn compute_fallback_trigger_rect_for_geom(
+    nav_w: f64,
+    nav_h: f64,
+    geom: &crate::navbar_window::NavbarHitGeometry,
     target: &str,
-) -> (Option<FlyoutTriggerRect>, Option<String>) {
-    let Some(navbar_win) = crate::navbar_window::get_active_navbar_window(app) else {
-        return (None, None);
-    };
-    let n_scale = crate::effective_webview_scale(navbar_win.scale_factor().unwrap_or(1.0));
-    let Ok(raw_hwnd) = navbar_win.hwnd() else {
-        return (None, None);
-    };
-    let mut r = RECT::default();
-    if unsafe { GetWindowRect(HWND(raw_hwnd.0), &mut r).is_err() } {
-        return (None, None);
-    }
-    if r.right <= r.left || r.bottom <= r.top || r.left <= -5000 || r.top <= -5000 {
-        return (None, None);
-    }
-
-    let nav_w = (r.right - r.left) as f64 / n_scale;
-    let nav_h = (r.bottom - r.top) as f64 / n_scale;
-
-    let geom = crate::navbar_window::get_navbar_dock_geometry();
+) -> (Option<FlyoutTriggerRect>, String) {
     let pos_str = if geom.position.is_empty() {
         "bottom".to_string()
     } else {
         geom.position.clone()
     };
     let is_horizontal = pos_str != "left" && pos_str != "right";
-    let dock_w = geom.dock_width.clamp(80.0, nav_w);
-    let dock_h = geom.dock_height.clamp(36.0, nav_h);
+    let min_w = if is_horizontal { 80.0 } else { 24.0 };
+    let min_h = if is_horizontal { 24.0 } else { 80.0 };
+    let dock_w = geom.dock_width.clamp(min_w, nav_w.max(min_w));
+    let dock_h = geom.dock_height.clamp(min_h, nav_h.max(min_h));
     let edge_dist = if geom.is_anchored {
         0.0
     } else {
         geom.distance_from_edge.max(0.0)
     };
+    let is_fw_center = geom.is_full_width && geom.full_width_align != "left";
 
     let (pill_x, pill_y) = match pos_str.as_str() {
         "top" => (((nav_w - dock_w) / 2.0).max(0.0), edge_dist),
@@ -340,15 +326,16 @@ fn resolve_navbar_anchor_for_target(
     };
 
     let trigger_rect = if is_horizontal {
+        let center_x = (nav_w / 2.0 - 18.0).max(0.0);
         match target {
             "start" => Some(FlyoutTriggerRect {
-                x: pill_x + 14.0,
+                x: if is_fw_center { center_x } else { pill_x + 14.0 },
                 y: pill_y,
                 width: 36.0,
                 height: dock_h,
             }),
             "search" => Some(FlyoutTriggerRect {
-                x: pill_x + 52.0,
+                x: if is_fw_center { center_x } else { pill_x + 52.0 },
                 y: pill_y,
                 width: 36.0,
                 height: dock_h,
@@ -374,16 +361,17 @@ fn resolve_navbar_anchor_for_target(
             _ => None,
         }
     } else {
+        let center_y = (nav_h / 2.0 - 18.0).max(0.0);
         match target {
             "start" => Some(FlyoutTriggerRect {
                 x: pill_x,
-                y: pill_y + 14.0,
+                y: if is_fw_center { center_y } else { pill_y + 14.0 },
                 width: dock_w,
                 height: 36.0,
             }),
             "search" => Some(FlyoutTriggerRect {
                 x: pill_x,
-                y: pill_y + 52.0,
+                y: if is_fw_center { center_y } else { pill_y + 52.0 },
                 width: dock_w,
                 height: 36.0,
             }),
@@ -409,6 +397,40 @@ fn resolve_navbar_anchor_for_target(
         }
     };
 
+    (trigger_rect, pos_str)
+}
+
+fn resolve_navbar_anchor_for_target(
+    app: &AppHandle,
+    target: &str,
+) -> (Option<FlyoutTriggerRect>, Option<String>) {
+    let Some(navbar_win) = crate::navbar_window::get_active_navbar_window(app) else {
+        return (None, None);
+    };
+    let n_scale = crate::effective_webview_scale(navbar_win.scale_factor().unwrap_or(1.0));
+    let Ok(raw_hwnd) = navbar_win.hwnd() else {
+        return (None, None);
+    };
+    let mut r = RECT::default();
+    if unsafe { GetWindowRect(HWND(raw_hwnd.0), &mut r).is_err() } {
+        return (None, None);
+    }
+    if r.right <= r.left || r.bottom <= r.top || r.left <= -5000 || r.top <= -5000 {
+        return (None, None);
+    }
+
+    let nav_w = (r.right - r.left) as f64 / n_scale;
+    let nav_h = (r.bottom - r.top) as f64 / n_scale;
+
+    let win_geom = crate::navbar_window::get_window_hit_geom(navbar_win.label());
+    let geom = if win_geom.mon_rect.2 > win_geom.mon_rect.0 {
+        win_geom
+    } else {
+        crate::navbar_window::get_navbar_dock_geometry()
+    };
+
+    let (trigger_rect, pos_str) =
+        compute_fallback_trigger_rect_for_geom(nav_w, nav_h, &geom, target);
     (trigger_rect, Some(pos_str))
 }
 
@@ -1666,5 +1688,50 @@ mod tests {
         assert!(placed.phys_x >= 0, "phys_x {} went negative", placed.phys_x);
         assert!(placed.phys_y >= 0, "phys_y {} went negative", placed.phys_y);
         assert_eq!(placed.nav_scale, 1.75);
+    }
+
+    #[test]
+    fn test_fallback_trigger_rect_full_width_alignment_and_vertical_thickness() {
+        let mut geom = crate::navbar_window::NavbarHitGeometry {
+            dock_width: 1920.0,
+            dock_height: 48.0,
+            position: "bottom".to_string(),
+            distance_from_edge: 0.0,
+            is_anchored: true,
+            is_full_width: true,
+            full_width_align: "center".to_string(),
+            ..Default::default()
+        };
+
+        // Full-Width Center anchors Start/Search dead-center horizontally
+        let (start_center, _) = compute_fallback_trigger_rect_for_geom(1920.0, 460.0, &geom, "start");
+        let start_center = start_center.expect("start trigger");
+        assert!((start_center.x + start_center.width / 2.0 - 960.0).abs() < 0.01);
+
+        // Full-Width Left anchors Start near far-left edge
+        geom.full_width_align = "left".to_string();
+        let (start_left, _) = compute_fallback_trigger_rect_for_geom(1920.0, 460.0, &geom, "start");
+        let start_left = start_left.expect("start trigger");
+        assert!((start_left.x - 14.0).abs() < 0.01);
+
+        // Vertical 48px dock preserves 48px thickness instead of inflating to 80px
+        let vert_geom = crate::navbar_window::NavbarHitGeometry {
+            dock_width: 48.0,
+            dock_height: 1080.0,
+            position: "left".to_string(),
+            distance_from_edge: 0.0,
+            is_anchored: true,
+            is_full_width: true,
+            full_width_align: "center".to_string(),
+            ..Default::default()
+        };
+        let (vert_start, _) = compute_fallback_trigger_rect_for_geom(468.0, 1080.0, &vert_geom, "start");
+        let vert_start = vert_start.expect("vertical start trigger");
+        assert!((vert_start.width - 48.0).abs() < 0.01);
+        assert!((vert_start.y + vert_start.height / 2.0 - 540.0).abs() < 0.01);
+
+        // Transient tiny window sizes must never panic during clamp
+        let (tiny_res, _) = compute_fallback_trigger_rect_for_geom(10.0, 10.0, &vert_geom, "start");
+        assert!(tiny_res.is_some());
     }
 }

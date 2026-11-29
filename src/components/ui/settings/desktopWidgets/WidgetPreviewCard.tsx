@@ -9,7 +9,16 @@ import {
   Flame,
   LayoutGrid,
 } from "lucide-react";
-import { WidgetCatalogEntry, WidgetSize } from "../../../../services/desktopWidgetsService";
+import {
+  RgbaColor,
+  WidgetCatalogEntry,
+  WidgetSize,
+  WidgetStyleConfig,
+} from "../../../../services/desktopWidgetsService";
+import {
+  getThemedPreviewPresentation,
+  resolveVisualStyle,
+} from "./widgetVisualThemes";
 import { renderExtraWidgetPreviewBody } from "./WidgetPreviewExtraBodies";
 import { useTemperatureUnit } from "../../../../hooks/useTemperatureUnit";
 import { formatTemperature } from "../../../../utils/temperatureUnit";
@@ -19,6 +28,7 @@ interface WidgetPreviewCardProps {
   size: WidgetSize;
   lightWallpaper: boolean;
   isId?: boolean;
+  styleConfig?: WidgetStyleConfig;
 }
 
 export const WidgetPreviewCard: React.FC<WidgetPreviewCardProps> = ({
@@ -26,14 +36,36 @@ export const WidgetPreviewCard: React.FC<WidgetPreviewCardProps> = ({
   size,
   lightWallpaper,
   isId = true,
+  styleConfig,
 }) => {
   const [tempUnit] = useTemperatureUnit();
   const tr = (idText: string, enText: string) => (isId ? idText : enText);
-  const fg = lightWallpaper ? "text-slate-900" : "text-white";
-  const sub = lightWallpaper ? "text-slate-600" : "text-white/60";
-  const chip = lightWallpaper ? "bg-slate-900/[0.08]" : "bg-white/[0.11]";
-  const accentBar = lightWallpaper ? "bg-slate-900" : "bg-white";
-  const accentLabel = lightWallpaper ? "text-slate-700" : "text-white/85";
+  const hasOpaqueOrGlassCard = Boolean(
+    styleConfig &&
+      styleConfig.card_color.mode === "custom" &&
+      (styleConfig.background_mode === "solid" || styleConfig.background_mode === "glass")
+  );
+  const effectiveLight = (() => {
+    if (!hasOpaqueOrGlassCard || !styleConfig || styleConfig.card_color.mode !== "custom") {
+      return lightWallpaper;
+    }
+    const c = styleConfig.card_color.color;
+    const srgb = (ch: number) => {
+      const v = ch / 255;
+      return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+    };
+    const cardLum = 0.2126 * srgb(c.r) + 0.7152 * srgb(c.g) + 0.0722 * srgb(c.b);
+    const wpLum = lightWallpaper ? 0.85 : 0.08;
+    const blended =
+      styleConfig.background_mode === "solid" ? cardLum : cardLum * 0.54 + wpLum * 0.46;
+    return blended > 0.52;
+  })();
+  const trackBg = effectiveLight ? "bg-slate-900/12" : "bg-white/15";
+  const fg = effectiveLight ? "text-slate-900" : "text-white";
+  const sub = effectiveLight ? "text-slate-600" : "text-white/60";
+  const chip = effectiveLight ? "bg-slate-900/[0.08]" : "bg-white/[0.11]";
+  const accentBar = effectiveLight ? "bg-slate-900" : "bg-white";
+  const accentLabel = effectiveLight ? "text-slate-700" : "text-white/85";
   const dim =
     size === "small"
       ? { width: 158, height: 158 }
@@ -89,7 +121,7 @@ export const WidgetPreviewCard: React.FC<WidgetPreviewCardProps> = ({
               {headers.map((h, i) => (
                 <div
                   key={i}
-                  className={i === 0 ? (lightWallpaper ? "text-red-600" : "text-red-400") : ""}
+                  className={i === 0 ? (effectiveLight ? "text-red-600" : "text-red-400") : ""}
                 >
                   {h}
                 </div>
@@ -105,7 +137,7 @@ export const WidgetPreviewCard: React.FC<WidgetPreviewCardProps> = ({
                       d === 20
                         ? "font-extrabold scale-110 opacity-100"
                         : isSunday
-                          ? lightWallpaper
+                          ? effectiveLight
                             ? "font-semibold text-red-600 opacity-95"
                             : "font-semibold text-red-400 opacity-95"
                           : "font-normal opacity-75"
@@ -146,7 +178,7 @@ export const WidgetPreviewCard: React.FC<WidgetPreviewCardProps> = ({
             </div>
             <div className="flex items-center gap-2.5">
               {[
-                { label: "CPU", val: "18%", pct: 18, color: lightWallpaper ? "#0f172a" : "#ffffff" },
+                { label: "CPU", val: "18%", pct: 18, color: effectiveLight ? "#0f172a" : "#ffffff" },
                 { label: "RAM", val: "48%", pct: 48, color: "#34d399" },
               ].map((ring) => (
                 <div key={ring.label} className="flex flex-col items-center">
@@ -157,7 +189,7 @@ export const WidgetPreviewCard: React.FC<WidgetPreviewCardProps> = ({
                         cy="18"
                         r="14.5"
                         fill="none"
-                        stroke={lightWallpaper ? "rgba(15,23,42,0.12)" : "rgba(255,255,255,0.14)"}
+                        stroke={effectiveLight ? "rgba(15,23,42,0.14)" : "rgba(255,255,255,0.14)"}
                         strokeWidth="3.5"
                       />
                       <circle
@@ -209,7 +241,7 @@ export const WidgetPreviewCard: React.FC<WidgetPreviewCardProps> = ({
             <div className="text-[12.5px] font-semibold leading-snug">
               Give me reasons we should be complete
             </div>
-            <div className="h-1 w-full rounded-full bg-white/15 overflow-hidden">
+            <div className={`h-1 w-full rounded-full ${trackBg} overflow-hidden`}>
               <div className={`h-full w-[62%] rounded-full ${accentBar}`} />
             </div>
           </div>
@@ -258,7 +290,7 @@ export const WidgetPreviewCard: React.FC<WidgetPreviewCardProps> = ({
                   <div key={day} className="flex items-center gap-2 text-[10.5px]">
                     <span className="w-12 truncate font-medium">{day}</span>
                     <span className={`tabular-nums ${sub}`}>{lo}</span>
-                    <div className={`flex-1 h-1 rounded-full ${lightWallpaper ? "bg-slate-900/12" : "bg-white/15"}`}>
+                    <div className={`flex-1 h-1 rounded-full ${trackBg}`}>
                       <div className={`h-full rounded-full bg-amber-400 ${barW}`} />
                     </div>
                     <span className="tabular-nums font-semibold">{hi}</span>
@@ -360,7 +392,7 @@ export const WidgetPreviewCard: React.FC<WidgetPreviewCardProps> = ({
                         ? "rgba(52,195,160,0.95)"
                         : i % 3 === 0
                         ? "rgba(52,195,160,0.5)"
-                        : lightWallpaper
+                        : effectiveLight
                         ? "rgba(15,23,42,0.1)"
                         : "rgba(255,255,255,0.1)",
                   }}
@@ -406,7 +438,7 @@ export const WidgetPreviewCard: React.FC<WidgetPreviewCardProps> = ({
               </span>
               <span className={`text-[11px] tabular-nums ${sub}`}>56%</span>
             </div>
-            <div className="h-1.5 w-full rounded-full bg-white/15 overflow-hidden">
+            <div className={`h-1.5 w-full rounded-full ${trackBg} overflow-hidden`}>
               <div className={`h-full w-[56%] rounded-full ${accentBar}`} />
             </div>
           </div>
@@ -466,8 +498,8 @@ export const WidgetPreviewCard: React.FC<WidgetPreviewCardProps> = ({
                       cx="18"
                       cy="18"
                       r="15"
-                      fill={lightWallpaper ? "rgba(15,23,42,0.06)" : "rgba(255,255,255,0.08)"}
-                      stroke={lightWallpaper ? "rgba(15,23,42,0.45)" : "rgba(255,255,255,0.55)"}
+                      fill={effectiveLight ? "rgba(15,23,42,0.06)" : "rgba(255,255,255,0.08)"}
+                      stroke={effectiveLight ? "rgba(15,23,42,0.45)" : "rgba(255,255,255,0.55)"}
                       strokeWidth="1.3"
                     />
                     <line
@@ -544,7 +576,7 @@ export const WidgetPreviewCard: React.FC<WidgetPreviewCardProps> = ({
                 </div>
               )}
             </div>
-            <div className="h-1.5 w-full rounded-full bg-white/15 overflow-hidden">
+            <div className={`h-1.5 w-full rounded-full ${trackBg} overflow-hidden`}>
               <div className="h-full w-[38%] rounded-full bg-amber-400" />
             </div>
           </div>
@@ -580,7 +612,7 @@ export const WidgetPreviewCard: React.FC<WidgetPreviewCardProps> = ({
         const extraBody = renderExtraWidgetPreviewBody({
           entry,
           size,
-          lightWallpaper,
+          lightWallpaper: effectiveLight,
           isId,
           fg,
           sub,
@@ -622,6 +654,65 @@ export const WidgetPreviewCard: React.FC<WidgetPreviewCardProps> = ({
       ? "-top-2.5 w-16 h-4"
       : "-top-3 w-20 h-5";
   const stickyPadCls = size === "small" ? "p-3.5" : size === "medium" ? "p-5" : "p-6";
+  const activeVisualStyle = styleConfig ? resolveVisualStyle(styleConfig) : "modern";
+  const resolvedBaseCard: RgbaColor =
+    styleConfig?.card_color.mode === "custom"
+      ? styleConfig.card_color.color
+      : lightWallpaper
+        ? { r: 244, g: 246, b: 250, a: 0.9 }
+        : { r: 22, g: 24, b: 32, a: 0.88 };
+  const resolvedAccentCss =
+    styleConfig?.accent.mode === "custom"
+      ? `rgba(${styleConfig.accent.color.r}, ${styleConfig.accent.color.g}, ${styleConfig.accent.color.b}, ${styleConfig.accent.color.a})`
+      : effectiveLight
+        ? "#0f172a"
+        : "#ffffff";
+  const resolvedPrimaryCss =
+    styleConfig?.text_primary.mode === "custom"
+      ? `rgba(${styleConfig.text_primary.color.r}, ${styleConfig.text_primary.color.g}, ${styleConfig.text_primary.color.b}, ${styleConfig.text_primary.color.a})`
+      : undefined;
+  const themedPres =
+    styleConfig && !isPaperSticky
+      ? getThemedPreviewPresentation(styleConfig, resolvedBaseCard, resolvedAccentCss)
+      : null;
+
+  if (themedPres && !isPaperSticky) {
+    const isPhoto = entry.widget_type === "photo_frame";
+    const boxSize = isPhoto ? { width: dim.height, height: dim.height } : dim;
+    const innerSurface: React.CSSProperties = isPhoto
+      ? {
+          width: "100%",
+          height: "100%",
+          ...themedPres.surfaceStyle,
+          backgroundColor: undefined,
+          background: undefined,
+        }
+      : {
+          width: "100%",
+          height: "100%",
+          ...themedPres.surfaceStyle,
+          fontFamily: styleConfig?.font_family,
+          color: resolvedPrimaryCss,
+        };
+    return (
+      <div style={{ ...boxSize, ...themedPres.outerStyle }} className="relative transition-all">
+        <div
+          style={innerSurface}
+          className={`relative ${isPhoto ? "p-0" : "p-4"} ${fg} overflow-hidden transition-all`}
+        >
+          {activeVisualStyle === "retro" && styleConfig?.background_mode !== "none" && (
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute left-[3px] right-[3px] top-[3px] h-[4px]"
+              style={{ backgroundColor: resolvedAccentCss }}
+            />
+          )}
+          {renderInner()}
+        </div>
+      </div>
+    );
+  }
+
   const surfaceStyle: React.CSSProperties =
     entry.widget_type === "photo_frame"
       ? {
@@ -651,7 +742,11 @@ export const WidgetPreviewCard: React.FC<WidgetPreviewCardProps> = ({
   return (
     <div
       style={surfaceStyle}
-      className={`${isPaperSticky ? `relative ${stickyPadCls} border border-[#d6c24a]/70 text-[#1c1914]` : `rounded-[26px] ${entry.widget_type === "photo_frame" ? "p-0" : "p-4"} border ${fg} ${lightWallpaper ? "border-slate-900/12" : "border-white/22"}`} transition-all`}
+      className={`${
+        isPaperSticky
+          ? `relative ${stickyPadCls} border border-[#d6c24a]/70 text-[#1c1914]`
+          : `rounded-[26px] ${entry.widget_type === "photo_frame" ? "p-0" : "p-4"} border ${fg} ${lightWallpaper ? "border-slate-900/12" : "border-white/22"}`
+      } transition-all`}
     >
       {isPaperSticky && (
         <span

@@ -4,11 +4,33 @@ import { getSecureApiKey } from "./aiCredentialService";
 import { HABIT_STREAK_STORAGE_KEY, parseHabitStreakRecord } from "./habitHistoryService";
 import { getLanguage } from "./languageStore";
 import { loadMiniNotes } from "./noteUtils";
-import { getTemperatureUnit } from "../utils/temperatureUnit";
+import {
+  getSystemTemperatureUnit,
+  getTemperatureUnit,
+} from "../utils/temperatureUnit";
 
 export type WidgetSize = "small" | "medium" | "large";
 export type BackgroundMode = "none" | "subtle_tint" | "glass" | "solid";
 export type DisplayMode = "desktop_attached" | "widget_board";
+export type WidgetVisualStyle =
+  | "modern"
+  | "cartoon"
+  | "comic"
+  | "tech"
+  | "retro"
+  | "paper"
+  | "pixel"
+  | "sketch"
+  | "crt"
+  | "blueprint"
+  | "chalkboard"
+  | "newspaper"
+  | "clay"
+  | "synthwave"
+  | "origami"
+  | "stained_glass"
+  | "woodcraft"
+  | "cassette";
 
 export interface RgbaColor {
   r: number;
@@ -23,6 +45,7 @@ export type ColorRoleSource =
   | { mode: "custom"; color: RgbaColor };
 
 export interface WidgetStyleConfig {
+  visual_style?: WidgetVisualStyle;
   background_mode: BackgroundMode;
   tint_opacity: number;
   text_primary: ColorRoleSource;
@@ -501,6 +524,7 @@ export async function syncFrontendWidgetMirror(): Promise<void> {
       custom_lon: typeof rawCity?.longitude === "number" ? rawCity.longitude : null,
       language: lang,
       temperature_unit: getTemperatureUnit(),
+      system_temperature_unit: getSystemTemperatureUnit(),
     };
 
     await invoke("sync_frontend_widget_mirror", { mirror });

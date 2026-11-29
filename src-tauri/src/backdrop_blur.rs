@@ -322,29 +322,40 @@ impl CompositionUnderlay {
         force_revalidate: bool,
     ) -> bool {
         self.opacity_phase = !self.opacity_phase;
-        let eps: f32 = if self.opacity_phase { 0.25 } else { 0.0 };
         let _ = self
             .visual
             .SetOpacity(if self.opacity_phase { 0.996 } else { 1.0 });
 
+        // Skip spatial 0.25px jitter on sharp 0px-radius full-width bars (SetOpacity + brush swap
+        // already invalidates HostBackdrop without clipping x = 0 on dual-monitor seams), and never
+        // stack the jitter onto both visual and rounded_rect simultaneously.
+        let use_jitter = self.use_path_clip || self.cr > 0.0;
+        let eps: f32 = if use_jitter && self.opacity_phase {
+            0.25
+        } else {
+            0.0
+        };
+        let visual_eps = if self.use_path_clip { eps } else { 0.0 };
+        let clip_eps = if !self.use_path_clip { eps } else { 0.0 };
+
         if self.phys_w > 0 && self.phys_h > 0 {
             let _ = self.visual.SetOffset(Vector3 {
-                X: eps,
+                X: visual_eps,
                 Y: 0.0,
                 Z: 0.0,
             });
             let _ = self.visual.SetSize(Vector2 {
-                X: (self.phys_w as f32 - eps).max(1.0),
+                X: (self.phys_w as f32 - visual_eps).max(1.0),
                 Y: self.phys_h as f32,
             });
         }
         if !self.use_path_clip && self.sw > 0.0 && self.sh > 0.0 {
             let _ = self.rounded_rect.SetOffset(Vector2 {
-                X: self.ox + eps,
+                X: self.ox + clip_eps,
                 Y: self.oy,
             });
             let _ = self.rounded_rect.SetSize(Vector2 {
-                X: (self.sw - eps).max(1.0),
+                X: (self.sw - clip_eps).max(1.0),
                 Y: self.sh,
             });
             let _ = self.rounded_rect.SetCornerRadius(Vector2 {
@@ -1379,6 +1390,11 @@ unsafe fn apply_acrylic_sync(
         if let Some(ref mut comp) = slot.comp {
             comp.phys_w = phys_w;
             comp.phys_h = phys_h;
+            let _ = comp.visual.SetOffset(Vector3 {
+                X: 0.0,
+                Y: 0.0,
+                Z: 0.0,
+            });
             let _ = comp.visual.SetSize(Vector2 {
                 X: phys_w as f32,
                 Y: phys_h as f32,

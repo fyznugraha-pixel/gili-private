@@ -4,6 +4,8 @@ export type TemperatureUnit = "celsius" | "fahrenheit";
 
 export const TEMPERATURE_UNIT_STORAGE_KEY = "island_temperature_unit";
 export const TEMPERATURE_UNIT_EVENT = "island_temperature_unit_changed";
+export const SYSTEM_TEMPERATURE_UNIT_STORAGE_KEY = "island_system_temperature_unit";
+export const SYSTEM_TEMPERATURE_UNIT_EVENT = "island_system_temperature_unit_changed";
 
 export function normalizeTemperatureUnit(raw: unknown): TemperatureUnit {
   if (typeof raw === "string") {
@@ -91,6 +93,50 @@ export function subscribeTemperatureUnit(
   const onStorage = (e: StorageEvent) => {
     if (e.key === TEMPERATURE_UNIT_STORAGE_KEY || e.key === null) {
       callback(getTemperatureUnit());
+    }
+  };
+  window.addEventListener("storage", onStorage);
+  return () => {
+    unsubCrossWindow();
+    window.removeEventListener("storage", onStorage);
+  };
+}
+
+export function getSystemTemperatureUnit(): TemperatureUnit {
+  try {
+    if (typeof localStorage === "undefined") return "celsius";
+    return normalizeTemperatureUnit(
+      localStorage.getItem(SYSTEM_TEMPERATURE_UNIT_STORAGE_KEY)
+    );
+  } catch {
+    return "celsius";
+  }
+}
+
+export function setSystemTemperatureUnit(unit: TemperatureUnit): void {
+  const normalized = normalizeTemperatureUnit(unit);
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(SYSTEM_TEMPERATURE_UNIT_STORAGE_KEY, normalized);
+    }
+  } catch {}
+  emitCrossWindowEvent(SYSTEM_TEMPERATURE_UNIT_EVENT, normalized);
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("gili_widget_mirror_sync"));
+  }
+}
+
+export function subscribeSystemTemperatureUnit(
+  callback: (unit: TemperatureUnit) => void
+): () => void {
+  if (typeof window === "undefined") return () => {};
+  const unsubCrossWindow = listenCrossWindowEvent<TemperatureUnit>(
+    SYSTEM_TEMPERATURE_UNIT_EVENT,
+    () => callback(getSystemTemperatureUnit())
+  );
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === SYSTEM_TEMPERATURE_UNIT_STORAGE_KEY || e.key === null) {
+      callback(getSystemTemperatureUnit());
     }
   };
   window.addEventListener("storage", onStorage);

@@ -499,24 +499,14 @@ pub fn build_styled_clock(ctx: &WidgetBuildCtx<'_>) -> Vec<SceneNode> {
 pub fn build_photo_frame(ctx: &WidgetBuildCtx<'_>) -> Vec<SceneNode> {
     let pf = &ctx.hub.photo_frame;
     if pf.photos.is_empty() {
+        let frameless = ctx.pal.card_fill.is_none();
         return vec![
             SceneNode::RoundedRect {
                 rect: ctx.frame,
                 radius: 24.0,
                 smoothing: 0.65,
-                fill: Some(
-                    ctx.pal
-                        .card_fill
-                        .map(|c| c.with_alpha(0.28))
-                        .unwrap_or_else(|| ctx.pal.secondary.with_alpha(0.16)),
-                ),
-                stroke: Some((
-                    ctx.pal
-                        .inner_border
-                        .map(|c| c.with_alpha(0.65))
-                        .unwrap_or_else(|| ctx.pal.secondary.with_alpha(0.38)),
-                    1.2,
-                )),
+                fill: frameless.then(|| ctx.pal.secondary.with_alpha(0.16)),
+                stroke: frameless.then(|| (ctx.pal.secondary.with_alpha(0.38), 1.2)),
                 interactive_action: Some("open_widget_settings".into()),
             },
             text_node(

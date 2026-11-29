@@ -112,6 +112,8 @@ pub struct FrontendMirrorSnapshot {
     pub language: String,
     #[serde(default)]
     pub temperature_unit: String,
+    #[serde(default)]
+    pub system_temperature_unit: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

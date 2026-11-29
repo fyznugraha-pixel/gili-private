@@ -1740,10 +1740,19 @@ function registerTemperatureUnitSuite(getLoader) {
 
       tempMod.setTemperatureUnit("fahrenheit");
       assert.equal(tempMod.getTemperatureUnit(), "fahrenheit");
+      assert.equal(tempMod.getSystemTemperatureUnit(), "celsius");
       assert.equal(weatherMod.getCachedWeather()?.temp, "82°F");
+
+      tempMod.setSystemTemperatureUnit("fahrenheit");
+      assert.equal(tempMod.getSystemTemperatureUnit(), "fahrenheit");
+      assert.equal(tempMod.getTemperatureUnit(), "fahrenheit");
 
       tempMod.setTemperatureUnit("celsius");
       assert.equal(weatherMod.getCachedWeather()?.temp, "28°C");
+      assert.equal(tempMod.getSystemTemperatureUnit(), "fahrenheit");
+
+      tempMod.setSystemTemperatureUnit("celsius");
+      assert.equal(tempMod.getSystemTemperatureUnit(), "celsius");
     });
   });
 }

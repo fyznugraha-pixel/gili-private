@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { ExternalLink, ChevronDown, ChevronUp, Repeat, ScanText, Maximize2, Bug, Zap, MessageSquare, CheckSquare, SlidersHorizontal, Music, Eye, Cpu, LayoutGrid, Monitor, Smartphone, Palette, Layers, Minimize2, Smile, Bell, FolderDown, Gamepad2, MousePointerClick, Moon, MapPin, BellOff, AppWindow, Bot, BarChart2, Volume2, ShieldCheck, History } from "lucide-react";
+import { ExternalLink, ChevronDown, ChevronUp, Repeat, ScanText, Maximize2, Bug, Zap, MessageSquare, CheckSquare, SlidersHorizontal, Music, Eye, Cpu, LayoutGrid, Monitor, Smartphone, Palette, Layers, Minimize2, Smile, Bell, FolderDown, Gamepad2, MousePointerClick, Moon, MapPin, BellOff, AppWindow, Bot, BarChart2, Volume2, ShieldCheck, History, Thermometer, PanelBottom } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { Language } from "../../services/i18n";
 
@@ -18,6 +18,60 @@ interface ChangelogEntry {
 
 const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "5.3.0",
+    date: "29 Nov 2026",
+    highlights: [
+      {
+        icon: <PanelBottom size={14} />,
+        titleId: "Opsi Taskbar Lebar Penuh (Full Width) Ala Windows & Pencarian Pengaturan Taskbar",
+        titleEn: "Full-Width Edge-to-Edge Taskbar Mode & Global Settings Search",
+        descId: "Menambahkan bentuk bingkai ketiga Penuh (Full Width) pada Gili Taskbar yang membentang ujung-ke-ujung dengan sudut 0px dan tanpa celah tepi di samping opsi Nempel dan Melayang. Dilengkapi pilihan Posisi Ikon Aplikasi Tengah (gaya Windows 11) atau Kiri/Atas (gaya Windows 10) dengan System Tray dan jam tetap terkunci di ujung layar, dukungan penuh keempat sisi layar, multi-monitor beda DPI, Live Preview, preset, dan kode bagikan GILI-STYLE1. Pengaturan utama Taskbar kini juga langsung muncul dan dapat diubah dari kotak Pencarian Pengaturan global.",
+        descEn: "Adds Full Width as a third Gili Taskbar frame shape alongside Anchored and Floating, spanning edge-to-edge with 0px corner radius and zero edge gap. Includes Center (Windows 11 style) and Left/Top (Windows 10 style) app alignment with System Tray and clock anchored to the far edge, support for all four screen edges, mixed-DPI multi-monitor setups, Live Preview, saved presets, and GILI-STYLE1 style sharing. Core Taskbar controls are now also indexed and directly adjustable from global Settings Search.",
+        badge: "new",
+      },
+      {
+        icon: <Layers size={14} />,
+        titleId: "7 Gaya Tampilan Idle Notch & Floating Island Tanpa Garis Pembatas",
+        titleEn: "7 Divider-Free Idle Notch & Floating Island Visual Styles",
+        descId: "Menghadirkan 7 gaya visual baru untuk tampilan Idle Notch yang bisa diganti kapan saja sesuai mood di Pengaturan > Idle maupun lewat Pencarian Pengaturan: SF Duotone (Apple Native), Swiss Geometric (Ultra Minimal), Luminous Jewels (Fancy · Glossy), Split-Wing (Dual Capsule), Pixel 8-Bit (Arcade dengan font Silkscreen), Dot Matrix (Nothing LED dengan aksen titik dua merah), dan Inside-Icon (Ultra Slim dengan persentase baterai di dalam kapsul). Lengkap dengan pratinjau interaktif langsung, kalkulasi lebar anti-terpotong, dukungan Light Mode & warna kustom, serta sinkronisasi ke monitor sekunder.",
+        descEn: "Introduces 7 selectable visual styles for the Idle Notch in Settings > Idle and Settings Search with zero separator lines: SF Duotone (Apple Native), Swiss Geometric (Ultra Minimal), Luminous Jewels (Fancy · Glossy), Split-Wing (Dual Capsule), Pixel 8-Bit (Arcade with bundled Silkscreen font), Dot Matrix (Nothing LED with signature red colon), and Inside-Icon (Ultra Slim with in-capsule battery percentage). Includes live interactive previews, style-aware width sizing, full Light Mode and custom color support, and secondary monitor sync.",
+        badge: "new",
+      },
+      {
+        icon: <Palette size={14} />,
+        titleId: "18 Gaya Visual Widget Desktop",
+        titleEn: "18 Desktop Widget Visual Themes",
+        descId: "Menambahkan 17 gaya visual baru (total 18 tema) dengan geometri kartu, tekstur permukaan, border, grafik, jam analog, dan bingkai foto khusus untuk setiap widget: Kartun Pop, Panel Komik, Sketsa Pulpen, Pixel 8-Bit, Tech HUD, CRT Terminal, Synthwave Neon, Retro 90-an, Blueprint Arsitek, Kaset Lo-Fi, Jurnal Kertas, Koran Editorial, Origami Lipat, Soft Clay, Papan Kapur, Kaca Patri, dan Kayu & Bambu. Dilengkapi 4 font pixel bawaan (Silkscreen, VT323, Press Start 2P, Pixelify Sans) yang langsung aktif tanpa instalasi manual.",
+        descEn: "Adds 17 new visual styles (18 themes total) with custom card geometry, surface textures, borders, charts, analog clocks, and photo frames for every widget: Cartoon Pop, Comic Panel, Pen Sketch, Pixel 8-Bit, Tech HUD, CRT Terminal, Synthwave Neon, Retro 90s, Architect Blueprint, Lo-Fi Cassette, Paper Journal, Editorial Press, Origami Fold, Soft Clay, Chalkboard, Stained Glass, and Warm Woodcraft. Includes 4 bundled pixel fonts (Silkscreen, VT323, Press Start 2P, Pixelify Sans) ready to use with no manual font setup.",
+        badge: "new",
+      },
+      {
+        icon: <SlidersHorizontal size={14} />,
+        titleId: "Tema Berbeda Per Widget & Pratinjau Tema Langsung di Galeri",
+        titleEn: "Per-Widget Visual Themes & Live Themed Previews",
+        descId: "Setiap widget desktop kini dapat menggunakan gaya visual, palet warna, latar, dan font tersendiri yang berbeda dari tema global lewat tombol Gaya di daftar Widget Aktif, dengan opsi menerapkan palet bawaan tema atau mempertahankan warna kustom. Thumbnail Widget Aktif dan Galeri Widget kini langsung menampilkan pratinjau sesuai tema yang dipilih.",
+        descEn: "Each desktop widget can now use its own visual theme, color palette, background mode, and font independent of the global theme via the Style button in Active Widgets, with a toggle to apply the theme's curated palette or keep custom colors. Active Widgets thumbnails and the Widget Gallery now preview the selected theme live.",
+        badge: "new",
+      },
+      {
+        icon: <Thermometer size={14} />,
+        titleId: "Pemisahan Satuan Suhu Cuaca & System Monitor (°C / °F Terpisah)",
+        titleEn: "Independent Weather & System Monitor Temperature Units (°C / °F)",
+        descId: "Memisahkan pengaturan satuan suhu menjadi dua sakelar independen di Pengaturan > Umum dan Pencarian Pengaturan: Satuan Suhu Cuaca serta Satuan Suhu System Monitor (default °C). Suhu CPU dan GPU di Monitor Sistem Notch, modul GPU Temp Taskbar, dan widget System Performance kini bisa diatur terpisah dari satuan suhu cuaca.",
+        descEn: "Splits temperature settings into two independent toggles in Settings > General and Settings Search: Weather Temperature Unit and System Monitor Temperature (defaults to °C). CPU and GPU temperatures in the Notch System Monitor, Taskbar GPU Temp module, and Desktop System Performance widget can now be configured separately from weather.",
+        badge: "improve",
+      },
+      {
+        icon: <ExternalLink size={14} />,
+        titleId: "Pembaruan Tautan Undangan Komunitas Discord",
+        titleEn: "Updated Discord Community Invite Link",
+        descId: "Memperbarui tautan undangan server Discord komunitas Gili pada halaman Tentang dan banner Gili Pro ke tautan permanen terbaru.",
+        descEn: "Updates the Gili Discord community server invite link in the About page and Gili Pro banner to the latest permanent link.",
+        badge: "fix",
+      },
+    ],
+  },
+  {
     version: "5.2.3",
     date: "27 Nov 2026",
     highlights: [
@@ -31,10 +85,10 @@ const CHANGELOG: ChangelogEntry[] = [
       },
       {
         icon: <MessageSquare size={14} />,
-        titleId: "Widget Sticky Note Kertas Native dengan Ketik Langsung & Multi-Catatan",
-        titleEn: "Native Paper Sticky Note Widget with Direct In-Paper Typing & Multi-Note",
-        descId: "Menambahkan widget Sticky Note kertas native Direct2D dengan ketik judul dan isi langsung di dalam kertas tanpa jendela tambahan, tombol cepat + untuk membuat banyak catatan, ukuran persegi proporsional (S / M / L), pilihan warna bebas dengan kontras tinta otomatis, serta gaya tempelan Selotip (default), Sudut Lipat, dan Pin.",
-        descEn: "Adds a native Direct2D Paper Sticky Note widget supporting direct in-paper title and body typing without extra popup windows, a quick + button for spawning multiple notes, proportional square S / M / L sizing, free custom paper colors with automatic ink contrast, and Tape (default), Curled, and Pin attachment styles.",
+        titleId: "Widget Sticky Note Kertas dengan Ketik Langsung & Multi-Catatan",
+        titleEn: "Paper Sticky Note Widget with Direct In-Paper Typing & Multi-Note",
+        descId: "Menambahkan widget Sticky Note kertas dengan ketik judul dan isi langsung di dalam kertas tanpa jendela tambahan, tombol cepat + untuk membuat banyak catatan, ukuran persegi proporsional (S / M / L), pilihan warna bebas dengan kontras tinta otomatis, serta gaya tempelan Selotip (default), Sudut Lipat, dan Pin.",
+        descEn: "Adds a Paper Sticky Note widget supporting direct in-paper title and body typing without extra popup windows, a quick + button for spawning multiple notes, proportional square S / M / L sizing, free custom paper colors with automatic ink contrast, and Tape (default), Curled, and Pin attachment styles.",
         badge: "new",
       },
       {
@@ -137,10 +191,10 @@ const CHANGELOG: ChangelogEntry[] = [
     highlights: [
       {
         icon: <LayoutGrid size={14} />,
-        titleId: "34 Widget Desktop Native Direct2D",
-        titleEn: "34 Native Direct2D Desktop Widgets",
-        descId: "Widget desktop native dengan rendering Direct2D langsung di wallpaper: jam 8 gaya, kalender & sinkron iCal (Google/Outlook/iCloud), cuaca & AQI, kurs mata uang + spot emas publik, performa CPU/RAM/GPU, proses teratas, audio visualizer WASAPI, Now Playing & lirik, Polaroid berbasis folder, jadwal sholat, dan Mini Note tersinkron dengan Notch.",
-        descEn: "Native Direct2D widgets rendered directly on the Windows desktop: 8-style clocks, calendar with read-only iCal sync (Google/Outlook/iCloud), weather & AQI, currency and public spot gold rates, CPU/RAM/GPU performance, top processes, WASAPI audio visualizer, Now Playing lyrics, folder-based Polaroid frame, prayer times, and Mini Note synced with the Notch.",
+        titleId: "34 Widget Desktop",
+        titleEn: "34 Desktop Widgets",
+        descId: "Widget desktop ringan langsung di wallpaper: jam 8 gaya, kalender & sinkron iCal (Google/Outlook/iCloud), cuaca & AQI, kurs mata uang + spot emas publik, performa CPU/RAM/GPU, proses teratas, audio visualizer WASAPI, Now Playing & lirik, Polaroid berbasis folder, jadwal sholat, dan Mini Note tersinkron dengan Notch.",
+        descEn: "Lightweight desktop widgets rendered directly on the Windows desktop: 8-style clocks, calendar with read-only iCal sync (Google/Outlook/iCloud), weather & AQI, currency and public spot gold rates, CPU/RAM/GPU performance, top processes, WASAPI audio visualizer, Now Playing lyrics, folder-based Polaroid frame, prayer times, and Mini Note synced with the Notch.",
         badge: "new",
       },
       {
@@ -161,8 +215,8 @@ const CHANGELOG: ChangelogEntry[] = [
       },
       {
         icon: <Cpu size={14} />,
-        titleId: "Optimasi CPU & GPU Direct2D (Per-Slot Cache & Audio Fast Path)",
-        titleEn: "Direct2D CPU & GPU Optimization (Per-Slot Cache & Audio Fast Path)",
+        titleId: "Optimasi CPU & GPU Widget Desktop (Per-Slot Cache & Audio Fast Path)",
+        titleEn: "Desktop Widgets CPU & GPU Optimization (Per-Slot Cache & Audio Fast Path)",
         descId: "Menambahkan cache bitmap GPU per slot untuk widget statis, hashing scene tanpa alokasi, fast path audio 64-byte pada 30 FPS adaptif, serta memangkas polling WinRT, disk, dan NVML agar pemakaian CPU dan RAM tetap rendah saat banyak widget aktif.",
         descEn: "Adds per-slot GPU offscreen bitmap caching for static widgets, zero-allocation scene hashing, a 64-byte audio fast path at adaptive 30 FPS, and throttled WinRT, disk, and NVML polling to keep CPU and memory low with multiple active widgets.",
         badge: "improve",
@@ -1370,7 +1424,7 @@ export const AboutView: React.FC<AboutViewProps> = ({ appVersion, optLanguage, i
           </div>
           <button
             type="button"
-            onClick={() => openUrl("https://discord.gg/tCtQSa5H").catch(() => {})}
+            onClick={() => openUrl("https://discord.gg/RJuTNnGFzc").catch(() => {})}
             className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-[10px] text-[12px] font-semibold transition-colors cursor-pointer shrink-0 bg-[#5865F2] hover:bg-[#4752C4] text-white shadow-sm"
           >
             <span>{isId ? "Gabung Discord" : "Join Discord"}</span>

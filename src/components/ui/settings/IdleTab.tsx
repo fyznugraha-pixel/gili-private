@@ -1,46 +1,29 @@
 import React, { useState } from "react";
+import { ArrowLeftRight, RotateCcw } from "lucide-react";
 import {
-  ArrowLeftRight,
-  RotateCcw,
-  BatteryCharging,
-  Clock,
-  Calendar,
-  Layers,
-  Activity,
-  Sun,
-  ListTodo,
-  Gauge,
-  EyeOff,
-  Cpu,
-  MemoryStick,
-  ArrowDown,
-  ArrowDownUp,
-  Bell,
-  FolderDown,
-  Moon,
-} from "lucide-react";
-import {
+  IdleContentStyle,
   IdleLayoutConfig,
   IdleSlotItem,
   IdleSlotPosition,
   IdleRuntimeData,
+  DEFAULT_IDLE_CONTENT_STYLE,
   DEFAULT_IDLE_LAYOUT,
+  IdleSlotView,
   getItemLabel,
-  formatNetSpeed,
+  measureIdleLayoutWidth,
+  splitDateDisplay,
 } from "../IdleLayoutSetting";
-import { formatTemperature, getTemperatureUnit } from "../../../utils/temperatureUnit";
+import { IdleOptionGlyph } from "../idle/IdleOptionGlyph";
+import { IdleStylePicker } from "./IdleStylePicker";
 import { IdleMascot } from "../IdleMascot";
 import { Tooltip } from "../Tooltip";
 import { t } from "../../../services/i18n";
-import {
-  getImmediatePrayerSchedule,
-  getNextPrayerStatus,
-  getPrayerShortName,
-} from "../../../services/prayerService";
 
 export interface IdleTabProps {
   layout: IdleLayoutConfig;
   onChangeLayout: (next: IdleLayoutConfig) => void;
+  idleStyle?: IdleContentStyle;
+  onChangeIdleStyle?: (next: IdleContentStyle) => void;
   runtimeData: IdleRuntimeData;
 }
 
@@ -61,157 +44,6 @@ const ALL_IDLE_ITEMS: IdleSlotItem[] = [
   "fps",
   "none",
 ];
-
-const renderOptionIcon = (
-  id: IdleSlotItem,
-  isSelected: boolean,
-  isLightMode: boolean
-) => {
-  if (isSelected) {
-    if (isLightMode) {
-      // In light mode, selected item has white tile and crisp blue icon
-      switch (id) {
-        case "battery":
-          return <BatteryCharging size={14} className="!text-[#007aff]" />;
-        case "clock":
-          return <Clock size={14} className="!text-[#007aff]" />;
-        case "date":
-          return <Calendar size={14} className="!text-[#007aff]" />;
-        case "cpu":
-          return <Cpu size={14} className="!text-[#007aff]" />;
-        case "ram":
-          return <MemoryStick size={14} className="!text-[#007aff]" />;
-        case "netspeed":
-          return <ArrowDownUp size={14} className="!text-[#007aff]" />;
-        case "smart":
-          return <Layers size={14} className="!text-[#007aff]" />;
-        case "ping":
-          return <Activity size={14} className="!text-[#007aff]" />;
-        case "weather":
-          return <Sun size={14} className="!text-[#007aff]" />;
-        case "todo":
-          return <ListTodo size={14} className="!text-[#007aff]" />;
-        case "prayer":
-          return <Moon size={14} className="!text-[#007aff]" />;
-        case "fps":
-          return <Gauge size={14} className="!text-[#007aff]" />;
-        case "notifications":
-          return <Bell size={14} className="!text-[#007aff]" />;
-        case "shelf":
-          return <FolderDown size={14} className="!text-[#007aff]" />;
-        case "none":
-        default:
-          return <EyeOff size={14} className="!text-[#007aff]" />;
-      }
-    }
-
-    // When selected in dark mode, icons are pure white against translucent tile
-    switch (id) {
-      case "battery":
-        return <BatteryCharging size={14} className="text-white" />;
-      case "clock":
-        return <Clock size={14} className="text-white" />;
-      case "date":
-        return <Calendar size={14} className="text-white" />;
-      case "cpu":
-        return <Cpu size={14} className="text-white" />;
-      case "ram":
-        return <MemoryStick size={14} className="text-white" />;
-      case "netspeed":
-        return <ArrowDownUp size={14} className="text-white" />;
-      case "smart":
-        return <Layers size={14} className="text-white" />;
-      case "ping":
-        return <Activity size={14} className="text-white" />;
-      case "weather":
-        return <Sun size={14} className="text-white" />;
-      case "todo":
-        return <ListTodo size={14} className="text-white" />;
-      case "prayer":
-        return <Moon size={14} className="text-white" />;
-      case "fps":
-        return <Gauge size={14} className="text-white" />;
-      case "notifications":
-        return <Bell size={14} className="text-white" />;
-      case "shelf":
-        return <FolderDown size={14} className="text-white" />;
-      case "none":
-      default:
-        return <EyeOff size={14} className="text-white" />;
-    }
-  }
-
-  if (isLightMode) {
-    switch (id) {
-      case "battery":
-        return <BatteryCharging size={14} className="text-emerald-700" />;
-      case "clock":
-        return <Clock size={14} className="text-blue-600" />;
-      case "date":
-        return <Calendar size={14} className="text-sky-600" />;
-      case "cpu":
-        return <Cpu size={14} className="text-violet-700" />;
-      case "ram":
-        return <MemoryStick size={14} className="text-purple-700" />;
-      case "netspeed":
-        return <ArrowDownUp size={14} className="text-sky-700" />;
-      case "smart":
-        return <Layers size={14} className="text-purple-600" />;
-      case "ping":
-        return <Activity size={14} className="text-green-700" />;
-      case "weather":
-        return <Sun size={14} className="text-amber-600" />;
-      case "todo":
-        return <ListTodo size={14} className="text-orange-600" />;
-      case "prayer":
-        return <Moon size={14} className="text-emerald-700" />;
-      case "fps":
-        return <Gauge size={14} className="text-teal-700" />;
-      case "notifications":
-        return <Bell size={14} className="text-indigo-700" />;
-      case "shelf":
-        return <FolderDown size={14} className="text-cyan-700" />;
-      case "none":
-      default:
-        return <EyeOff size={14} className="text-neutral-500" />;
-    }
-  }
-
-  // Dark mode unselected
-  switch (id) {
-    case "battery":
-      return <BatteryCharging size={14} className="text-[#34c759]" />;
-    case "clock":
-      return <Clock size={14} className="text-[#0a84ff]" />;
-    case "date":
-      return <Calendar size={14} className="text-[#0a84ff]" />;
-    case "cpu":
-      return <Cpu size={14} className="text-[#a78bfa]" />;
-    case "ram":
-      return <MemoryStick size={14} className="text-[#c084fc]" />;
-    case "netspeed":
-      return <ArrowDownUp size={14} className="text-[#38bdf8]" />;
-    case "smart":
-      return <Layers size={14} className="text-[#af52de]" />;
-    case "ping":
-      return <Activity size={14} className="text-[#30d158]" />;
-    case "weather":
-      return <Sun size={14} className="text-[#ff9f0a]" />;
-    case "todo":
-      return <ListTodo size={14} className="text-[#ff9f0a]" />;
-    case "prayer":
-      return <Moon size={14} className="text-[#34d399]" />;
-    case "fps":
-      return <Gauge size={14} className="text-[#40c8ae]" />;
-    case "notifications":
-      return <Bell size={14} className="text-[#818cf8]" />;
-    case "shelf":
-      return <FolderDown size={14} className="text-[#38bdf8]" />;
-    case "none":
-    default:
-      return <EyeOff size={14} className="text-[#71717a]" />;
-  }
-};
 
 const getOptionBgClass = (
   id: IdleSlotItem,
@@ -297,9 +129,13 @@ const getOptionBgClass = (
 export const IdleTab: React.FC<IdleTabProps> = ({
   layout,
   onChangeLayout,
+  idleStyle,
+  onChangeIdleStyle,
   runtimeData,
 }) => {
   const [activeSlot, setActiveSlot] = useState<IdleSlotPosition>("right");
+  const activeStyle: IdleContentStyle =
+    idleStyle ?? runtimeData.idleStyle ?? DEFAULT_IDLE_CONTENT_STYLE;
 
   const isLightMode =
     runtimeData.isLightMode ??
@@ -331,6 +167,7 @@ export const IdleTab: React.FC<IdleTabProps> = ({
 
   const handleReset = () => {
     onChangeLayout({ ...DEFAULT_IDLE_LAYOUT });
+    onChangeIdleStyle?.(DEFAULT_IDLE_CONTENT_STYLE);
   };
 
   const activeSlotName =
@@ -340,175 +177,36 @@ export const IdleTab: React.FC<IdleTabProps> = ({
       ? t("settings_idle_pos_center")
       : t("settings_idle_pos_right");
 
-  const renderPreviewItem = (item: IdleSlotItem) => {
-    switch (item) {
-      case "battery":
-        return (
-          <div
-            className={`flex items-center gap-1.5 text-[12px] font-semibold tabular-nums ${
-              isLightMode ? "text-emerald-700" : "text-[#34c759]"
-            }`}
-          >
-            <BatteryCharging size={13} />
-            <span>{runtimeData.battery?.percent ?? 100}%</span>
-          </div>
-        );
-      case "clock": {
-        const timeStr = runtimeData.time.toLocaleTimeString([], {
-          hour: "2-digit",
-          minute: "2-digit",
-          hour12: false,
-        });
-        return (
-          <span
-            className={`text-[13px] font-bold tabular-nums tracking-tight ${
-              isLightMode ? "text-[#1d1d1f]" : "text-white"
-            }`}
-          >
-            {timeStr}
-          </span>
-        );
-      }
-      case "date":
-        return (
-          <span
-            className={`px-2 py-0.5 rounded-full text-[11px] font-medium tabular-nums idle-preview-date ${
-              isLightMode
-                ? "bg-black/[0.06] border border-black/10 text-[#1d1d1f]"
-                : "bg-white/[0.08] border border-white/10 text-white"
-            }`}
-          >
-            {runtimeData.dateDisplay || (runtimeData.optLanguage === "id" ? "Sab, 24" : "Wed, 24")}
-          </span>
-        );
-      case "smart":
-        return (
-          <div className="flex items-center gap-1 text-[11px] font-medium text-[#af52de]">
-            <Layers size={11} />
-            <span>{t("settings_slot_smart")}</span>
-          </div>
-        );
-      case "ping":
-        return (
-          <div
-            className={`flex items-center gap-1 text-[11px] font-semibold tabular-nums ${
-              isLightMode ? "text-green-700" : "text-[#30d158]"
-            }`}
-          >
-            <Activity size={11} />
-            <span>{runtimeData.networkPing ?? 24}ms</span>
-          </div>
-        );
-      case "weather":
-        return (
-          <div
-            className={`flex items-center gap-1 text-[11px] font-semibold tabular-nums ${
-              isLightMode ? "text-amber-600" : "text-[#ff9f0a]"
-            }`}
-          >
-            <Sun size={11} />
-            <span>
-              {runtimeData.weather?.temp ?? formatTemperature(27, getTemperatureUnit())}
-            </span>
-          </div>
-        );
-      case "todo":
-        return (
-          <div
-            className={`flex items-center gap-1 text-[11px] font-semibold tabular-nums ${
-              isLightMode ? "text-orange-600" : "text-[#ff9f0a]"
-            }`}
-          >
-            <ListTodo size={11} />
-            <span>{runtimeData.pendingTodosCount}</span>
-          </div>
-        );
-      case "prayer": {
-        const next = getNextPrayerStatus(getImmediatePrayerSchedule(), runtimeData.time);
-        const shortName = getPrayerShortName(next.nextPrayer, runtimeData.optLanguage);
-        return (
-          <div
-            className={`flex items-center gap-1 text-[11px] font-semibold tabular-nums ${
-              isLightMode ? "text-emerald-700" : "text-emerald-400"
-            }`}
-          >
-            <Moon size={11} />
-            <span>
-              {shortName} {next.nextPrayerTime}
-            </span>
-          </div>
-        );
-      }
-      case "fps":
-        return (
-          <span
-            className={`text-[11px] font-semibold tabular-nums ${
-              isLightMode ? "text-teal-700" : "text-[#40c8ae]"
-            }`}
-          >
-            {runtimeData.fps ?? 60} FPS
-          </span>
-        );
-      case "cpu":
-        return (
-          <div
-            className={`flex items-center gap-1 text-[11px] font-semibold tabular-nums ${
-              isLightMode ? "text-violet-700" : "text-[#a78bfa]"
-            }`}
-          >
-            <Cpu size={11} />
-            <span>{Math.round(runtimeData.cpuUsage ?? 24)}%</span>
-          </div>
-        );
-      case "ram":
-        return (
-          <div
-            className={`flex items-center gap-1 text-[11px] font-semibold tabular-nums ${
-              isLightMode ? "text-purple-700" : "text-[#c084fc]"
-            }`}
-          >
-            <MemoryStick size={11} />
-            <span>{Math.round(runtimeData.ramUsage ?? 52)}%</span>
-          </div>
-        );
-      case "netspeed":
-        return (
-          <div
-            className={`flex items-center gap-1 text-[11px] font-semibold tabular-nums ${
-              isLightMode ? "text-sky-700" : "text-[#38bdf8]"
-            }`}
-          >
-            <ArrowDown size={11} />
-            <span>{formatNetSpeed(runtimeData.netDownMbps ?? 1.2 * 8)}</span>
-          </div>
-        );
-      case "notifications":
-        return (
-          <div
-            className={`flex items-center gap-1 text-[11px] font-semibold tabular-nums ${
-              isLightMode ? "text-indigo-700" : "text-indigo-300"
-            }`}
-          >
-            <Bell size={11} />
-            <span>{runtimeData.unreadNotifCount ?? 3}</span>
-          </div>
-        );
-      case "shelf":
-        return (
-          <div
-            className={`flex items-center gap-1 text-[11px] font-semibold tabular-nums ${
-              isLightMode ? "text-cyan-700" : "text-cyan-300"
-            }`}
-          >
-            <FolderDown size={11} />
-            <span>{runtimeData.stashedFilesCount ?? 2}</span>
-          </div>
-        );
-      case "none":
-      default:
-        return null;
-    }
+  const previewData: IdleRuntimeData = {
+    ...runtimeData,
+    battery: runtimeData.battery ?? { percent: 86, is_charging: true },
+    pendingTodosCount: runtimeData.pendingTodosCount || 3,
+    unreadNotifCount: (runtimeData.unreadNotifCount ?? 0) || 4,
+    stashedFilesCount: (runtimeData.stashedFilesCount ?? 0) || 2,
+    cpuUsage: runtimeData.cpuUsage ?? 24,
+    ramUsage: runtimeData.ramUsage ?? 52,
+    netDownMbps: runtimeData.netDownMbps ?? 6.4 * 8,
+    isLightMode,
+    idleStyle: activeStyle,
+    customTextColor: null,
   };
+  const activeCount =
+    (layout.left !== "none" ? 1 : 0) +
+    (layout.center !== "none" ? 1 : 0) +
+    (layout.right !== "none" ? 1 : 0);
+  const topPreviewEstWidth = measureIdleLayoutWidth(
+    layout,
+    previewData,
+    "600 10.5px 'Inter', sans-serif",
+    false,
+    false,
+    "default",
+    activeStyle
+  );
+  const topPreviewScale =
+    topPreviewEstWidth > 340
+      ? Math.max(0.76, Math.min(1, 340 / topPreviewEstWidth))
+      : 1;
 
   return (
     <div
@@ -556,36 +254,87 @@ export const IdleTab: React.FC<IdleTabProps> = ({
         </div>
       </div>
 
-      {/* Simulated Notch Surface */}
+      {/* Simulated Notch Surface (1:1 parity with live IdleSlotView) */}
       <div
-        className={`w-full h-[64px] rounded-[14px] flex items-center justify-center px-4 select-none ${
+        className={`w-full h-[64px] rounded-[14px] flex items-center justify-center px-4 overflow-hidden select-none ${
           isLightMode ? "bg-neutral-100 border border-black/[0.06]" : "bg-[#0c0c10] border border-white/[0.06]"
         }`}
       >
         <div
-          className={`h-[32px] rounded-full px-4 flex items-center justify-between w-full max-w-[320px] idle-preview-notch relative overflow-hidden ${
+          className={`h-[34px] rounded-full flex items-center justify-center shrink-0 whitespace-nowrap idle-preview-notch relative overflow-hidden ${
+            activeStyle === "split_wing"
+              ? "px-2.5 gap-[9px]"
+              : activeStyle === "compact_badge"
+              ? "px-3 gap-[10px]"
+              : "px-4 gap-[13px]"
+          } ${
             isLightMode
               ? "bg-white border border-black/10 shadow-sm"
-              : "bg-black border border-white/[0.1] shadow-sm"
+              : activeStyle === "jewels"
+              ? "border border-white/[0.16] shadow-sm"
+              : activeStyle === "pixel"
+              ? "bg-[#0d0c16] border border-white/[0.12] shadow-sm"
+              : "bg-[#06070a] border border-white/[0.10] shadow-sm"
           }`}
+          style={{
+            transform: topPreviewScale < 1 ? `scale(${topPreviewScale})` : undefined,
+            transformOrigin: "center",
+            ...(!isLightMode && activeStyle === "jewels"
+              ? {
+                  background: "linear-gradient(180deg, #131620 0%, #06070b 100%)",
+                  boxShadow: "inset 0 1px 0 rgba(255,255,255,0.14)",
+                }
+              : {}),
+          }}
         >
           {layout.left === "none" && layout.center === "none" && layout.right === "none" ? (
-            <IdleMascot idleHeight={30} loop={true} isLightMode={isLightMode} />
+            <div className="w-[140px] h-full relative">
+              <IdleMascot idleHeight={30} loop={true} isLightMode={isLightMode} />
+            </div>
           ) : (
             <>
-              <div className="flex items-center justify-start min-w-[54px]">
-                {renderPreviewItem(layout.left)}
-              </div>
-              <div className="flex items-center justify-center">
-                {renderPreviewItem(layout.center)}
-              </div>
-              <div className="flex items-center justify-end min-w-[54px]">
-                {renderPreviewItem(layout.right)}
-              </div>
+              {layout.left !== "none" && (
+                <IdleSlotView
+                  item={layout.left}
+                  data={previewData}
+                  isPreview={true}
+                  slotPosition="left"
+                  activeSlotCount={activeCount}
+                />
+              )}
+              {layout.center !== "none" && (
+                <IdleSlotView
+                  item={layout.center}
+                  data={previewData}
+                  isPreview={true}
+                  slotPosition="center"
+                  activeSlotCount={activeCount}
+                />
+              )}
+              {layout.right !== "none" && (
+                <IdleSlotView
+                  item={layout.right}
+                  data={previewData}
+                  isPreview={true}
+                  slotPosition="right"
+                  activeSlotCount={activeCount}
+                />
+              )}
             </>
           )}
         </div>
       </div>
+
+      {/* 7 Idle Visual Style Cards */}
+      {onChangeIdleStyle && (
+        <IdleStylePicker
+          value={activeStyle}
+          onChange={onChangeIdleStyle}
+          layout={layout}
+          runtimeData={previewData}
+          isLightMode={isLightMode}
+        />
+      )}
 
       {/* 3 Slot Selector Tabs */}
       <div className="grid grid-cols-3 gap-2">
@@ -647,6 +396,7 @@ export const IdleTab: React.FC<IdleTabProps> = ({
           {ALL_IDLE_ITEMS.map((itemId) => {
             const isSelected = layout[activeSlot] === itemId;
             const label = getItemLabel(itemId);
+            const { dayLabel, dayNum } = splitDateDisplay(previewData.dateDisplay, previewData.time);
 
             return (
               <button
@@ -662,13 +412,20 @@ export const IdleTab: React.FC<IdleTabProps> = ({
                 }`}
               >
                 <div
-                  className={`w-5 h-5 rounded-[6px] flex items-center justify-center shrink-0 idle-option-icon-box ${getOptionBgClass(
+                  className={`w-6 h-5 rounded-[6px] flex items-center justify-center shrink-0 overflow-hidden idle-option-icon-box ${getOptionBgClass(
                     itemId,
                     isSelected,
                     isLightMode
                   )}`}
                 >
-                  {renderOptionIcon(itemId, isSelected, isLightMode)}
+                  <IdleOptionGlyph
+                    item={itemId}
+                    style={activeStyle}
+                    isSelected={isSelected}
+                    isLightMode={isLightMode}
+                    dayNum={dayNum}
+                    dayLabel={dayLabel}
+                  />
                 </div>
                 <span className="truncate">{label}</span>
               </button>

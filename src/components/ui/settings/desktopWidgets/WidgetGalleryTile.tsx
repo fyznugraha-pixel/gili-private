@@ -1,11 +1,16 @@
 import React from "react";
 import { Plus } from "lucide-react";
-import { WidgetCatalogEntry, WidgetSize } from "../../../../services/desktopWidgetsService";
+import {
+  WidgetCatalogEntry,
+  WidgetSize,
+  WidgetStyleConfig,
+} from "../../../../services/desktopWidgetsService";
 import { WidgetPreviewCard } from "./WidgetPreviewCard";
 
 interface WidgetGalleryTileProps {
   entry: WidgetCatalogEntry;
   selectedSize: WidgetSize;
+  styleConfig?: WidgetStyleConfig;
   sampleLightBg: boolean;
   isLightMode: boolean;
   isId: boolean;
@@ -29,6 +34,7 @@ const STICKY_DIM_LABEL: Record<WidgetSize, string> = {
 export const WidgetGalleryTile: React.FC<WidgetGalleryTileProps> = ({
   entry,
   selectedSize,
+  styleConfig,
   sampleLightBg,
   isLightMode,
   isId,
@@ -74,6 +80,7 @@ export const WidgetGalleryTile: React.FC<WidgetGalleryTileProps> = ({
             size={selectedSize}
             lightWallpaper={sampleLightBg}
             isId={isId}
+            styleConfig={styleConfig}
           />
         </div>
       </div>

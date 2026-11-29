@@ -98,6 +98,8 @@ pub struct NavbarHitGeometry {
     pub position: String,
     pub distance_from_edge: f64,
     pub is_anchored: bool,
+    pub is_full_width: bool,
+    pub full_width_align: String,
     pub auto_hide: bool,
     pub auto_hide_enabled: bool,
     pub is_dock_hidden: bool,
@@ -113,6 +115,8 @@ impl Default for NavbarHitGeometry {
             position: "bottom".to_string(),
             distance_from_edge: 14.0,
             is_anchored: false,
+            is_full_width: false,
+            full_width_align: "center".to_string(),
             auto_hide: false,
             auto_hide_enabled: false,
             is_dock_hidden: false,
@@ -747,8 +751,12 @@ fn compute_dock_visual_phys_rect(
 
     match geom.position.as_str() {
         "top" => {
-            let left = win_left + (win_w - dock_phys_w) / 2;
-            let right = left + dock_phys_w;
+            let (left, right) = if geom.is_full_width {
+                (win_left, win_right)
+            } else {
+                let l = win_left + (win_w - dock_phys_w) / 2;
+                (l, l + dock_phys_w)
+            };
             let top = if is_hidden || (use_hidden_strip && geom.auto_hide) {
                 win_top
             } else {
@@ -767,8 +775,12 @@ fn compute_dock_visual_phys_rect(
             }
         }
         "left" => {
-            let top = win_top + (win_h - dock_phys_h) / 2;
-            let bottom = top + dock_phys_h;
+            let (top, bottom) = if geom.is_full_width {
+                (win_top, win_bottom)
+            } else {
+                let t = win_top + (win_h - dock_phys_h) / 2;
+                (t, t + dock_phys_h)
+            };
             let left = if is_hidden || (use_hidden_strip && geom.auto_hide) {
                 win_left
             } else {
@@ -787,8 +799,12 @@ fn compute_dock_visual_phys_rect(
             }
         }
         "right" => {
-            let top = win_top + (win_h - dock_phys_h) / 2;
-            let bottom = top + dock_phys_h;
+            let (top, bottom) = if geom.is_full_width {
+                (win_top, win_bottom)
+            } else {
+                let t = win_top + (win_h - dock_phys_h) / 2;
+                (t, t + dock_phys_h)
+            };
             let right = if is_hidden || (use_hidden_strip && geom.auto_hide) {
                 win_right
             } else {
@@ -807,8 +823,12 @@ fn compute_dock_visual_phys_rect(
             }
         }
         _ => {
-            let left = win_left + (win_w - dock_phys_w) / 2;
-            let right = left + dock_phys_w;
+            let (left, right) = if geom.is_full_width {
+                (win_left, win_right)
+            } else {
+                let l = win_left + (win_w - dock_phys_w) / 2;
+                (l, l + dock_phys_w)
+            };
             let bottom = if is_hidden || (use_hidden_strip && geom.auto_hide) {
                 win_bottom
             } else {
@@ -977,25 +997,25 @@ fn is_dock_reveal_edge_hit(
     match geom.position.as_str() {
         "top" => {
             pt.x >= dock_rect.left
-                && pt.x <= dock_rect.right
+                && pt.x < dock_rect.right
                 && pt.y >= edge_t
                 && pt.y < edge_t + strip
         }
         "left" => {
             pt.y >= dock_rect.top
-                && pt.y <= dock_rect.bottom
+                && pt.y < dock_rect.bottom
                 && pt.x >= edge_l
                 && pt.x < edge_l + strip
         }
         "right" => {
             pt.y >= dock_rect.top
-                && pt.y <= dock_rect.bottom
+                && pt.y < dock_rect.bottom
                 && pt.x >= edge_r - strip
                 && pt.x < edge_r
         }
         _ => {
             pt.x >= dock_rect.left
-                && pt.x <= dock_rect.right
+                && pt.x < dock_rect.right
                 && pt.y >= edge_b - strip
                 && pt.y < edge_b
         }
@@ -1021,7 +1041,7 @@ fn calculate_navbar_hit(
     let win_right = win_left + win_w;
     let win_bottom = win_top + win_h;
 
-    if pt.x < win_left || pt.x > win_right || pt.y < win_top || pt.y > win_bottom {
+    if pt.x < win_left || pt.x >= win_right || pt.y < win_top || pt.y >= win_bottom {
         return false;
     }
 
@@ -1558,6 +1578,7 @@ fn build_navbar_webview_window(
             }
         }
         tauri::WindowEvent::ScaleFactorChanged { .. } => {
+            set_window_last_rect(&label_for_ev, (0, 0, 0, 0));
             if label_for_ev == "navbar" {
                 let is_all = monitor_mode_lock()
                     .lock()
@@ -2073,6 +2094,8 @@ pub fn sync_navbar_bounds(
     position: String,
     distance_from_edge: f64,
     is_anchored: Option<bool>,
+    is_full_width: Option<bool>,
+    full_width_align: Option<String>,
     overhead: Option<f64>,
     extra_width: Option<f64>,
     monitor_id: Option<String>,
@@ -2128,14 +2151,19 @@ pub fn sync_navbar_bounds(
 
         let overhead_space = overhead.unwrap_or(380.0);
         let _ = extra_width;
-        let is_anchored_bool = is_anchored.unwrap_or(distance_from_edge == 0.0);
+        let is_full_width_bool = is_full_width.unwrap_or(false);
+        let is_anchored_bool = is_anchored.unwrap_or(distance_from_edge == 0.0) || is_full_width_bool;
         let is_vertical = position == "left" || position == "right";
         let edge_reserve = 32.0f64;
 
         let (clamped_dock_w, clamped_dock_h, window_w, window_h, target_x, target_y) =
             if is_vertical {
                 let dock_w = width.clamp(24.0, 120.0);
-                let safe_h = height.clamp(80.0, mon_height);
+                let safe_h = if is_full_width_bool {
+                    mon_height
+                } else {
+                    height.clamp(80.0, mon_height)
+                };
                 let total_w = (dock_w + edge_reserve + overhead_space).clamp(dock_w, mon_width);
                 let total_h = mon_height;
 
@@ -2147,7 +2175,11 @@ pub fn sync_navbar_bounds(
                 let y = mon_y;
                 (dock_w, safe_h, total_w, total_h, x, y)
             } else {
-                let safe_w = width.clamp(80.0, mon_width);
+                let safe_w = if is_full_width_bool {
+                    mon_width
+                } else {
+                    width.clamp(80.0, mon_width)
+                };
                 let dock_h = height.clamp(24.0, 110.0);
                 let total_w = mon_width;
                 let total_h =
@@ -2168,18 +2200,33 @@ pub fn sync_navbar_bounds(
             mon_pos.x + mon_size.width as i32,
             mon_pos.y + mon_size.height as i32,
         );
-        let (prev_mon_rect, geom_snapshot) = {
+        let full_width_align_str = if full_width_align.as_deref() == Some("left") {
+            "left".to_string()
+        } else {
+            "center".to_string()
+        };
+        let effective_dist = if is_anchored_bool { 0.0 } else { distance_from_edge };
+        let (prev_mon_rect, geom_changed, geom_snapshot) = {
             let mut map = hit_geoms().lock().unwrap_or_else(|e| e.into_inner());
             let g = map.entry(label.clone()).or_default();
             let old_mon = g.mon_rect;
+            let changed = (g.dock_width - clamped_dock_w).abs() > 0.5
+                || (g.dock_height - clamped_dock_h).abs() > 0.5
+                || g.position != position
+                || (g.distance_from_edge - effective_dist).abs() > 0.5
+                || g.is_anchored != is_anchored_bool
+                || g.is_full_width != is_full_width_bool
+                || g.mon_rect != new_mon_rect;
             g.dock_width = clamped_dock_w;
             g.dock_height = clamped_dock_h;
             g.position = position.clone();
-            g.distance_from_edge = distance_from_edge;
+            g.distance_from_edge = effective_dist;
             g.is_anchored = is_anchored_bool;
+            g.is_full_width = is_full_width_bool;
+            g.full_width_align = full_width_align_str;
             g.scale_factor = scale_factor;
             g.mon_rect = new_mon_rect;
-            (old_mon, g.clone())
+            (old_mon, changed, g.clone())
         };
 
         let phys_w = if is_vertical {
@@ -2211,8 +2258,15 @@ pub fn sync_navbar_bounds(
         #[cfg(windows)]
         if let Ok(raw_hwnd) = window.hwnd() {
             let hwnd = HWND(raw_hwnd.0);
+            let mut actual_rect = RECT::default();
+            let actual_matches = unsafe { GetWindowRect(hwnd, &mut actual_rect).is_ok() }
+                && actual_rect.left == phys_x
+                && actual_rect.top == phys_y
+                && (actual_rect.right - actual_rect.left) == phys_w
+                && (actual_rect.bottom - actual_rect.top) == phys_h;
             let mut need_move = true;
-            if get_window_last_rect(&label) == (phys_x, phys_y, phys_w, phys_h)
+            if actual_matches
+                && get_window_last_rect(&label) == (phys_x, phys_y, phys_w, phys_h)
                 && window.is_visible().unwrap_or(false)
             {
                 need_move = false;
@@ -2230,7 +2284,20 @@ pub fn sync_navbar_bounds(
                     );
                 }
                 crate::window_preview::reassert_overlay_zorder();
-                set_window_last_rect(&label, (phys_x, phys_y, phys_w, phys_h));
+                let mut post_rect = RECT::default();
+                let recorded_rect = if unsafe { GetWindowRect(hwnd, &mut post_rect).is_ok() } {
+                    (
+                        post_rect.left,
+                        post_rect.top,
+                        post_rect.right - post_rect.left,
+                        post_rect.bottom - post_rect.top,
+                    )
+                } else {
+                    (phys_x, phys_y, phys_w, phys_h)
+                };
+                set_window_last_rect(&label, recorded_rect);
+                request_overlap_recheck();
+            } else if geom_changed {
                 request_overlap_recheck();
             }
             remove_appbar_if_registered(hwnd);
@@ -2248,7 +2315,9 @@ pub fn sync_navbar_bounds(
             let _ = opacity;
             let is_light = is_light_surface.unwrap_or(false);
             let raw_radius = corner_radius.unwrap_or(15.0);
-            let effective_radius_css = if is_anchored_bool {
+            let effective_radius_css = if is_full_width_bool {
+                0.0
+            } else if is_anchored_bool {
                 if raw_radius <= 1.0 {
                     0.0
                 } else {
@@ -3409,6 +3478,8 @@ mod preview_probe_tests {
             position: "bottom".to_string(),
             distance_from_edge: 14.0,
             is_anchored: false,
+            is_full_width: false,
+            full_width_align: "center".to_string(),
             auto_hide: true,
             auto_hide_enabled: true,
             is_dock_hidden: true,
@@ -3524,5 +3595,115 @@ mod preview_probe_tests {
     fn test_desktop_shell_above_hwnd_does_not_flag_unowned_or_null() {
         assert!(!is_desktop_shell_class(HWND::default()));
         assert!(!is_desktop_shell_above_hwnd(HWND::default()));
+    }
+
+    #[test]
+    fn test_full_width_visual_rect_spans_exact_monitor_edge() {
+        let bottom_geom = NavbarHitGeometry {
+            dock_width: 1920.0,
+            dock_height: 48.0,
+            position: "bottom".to_string(),
+            distance_from_edge: 0.0,
+            is_anchored: true,
+            is_full_width: true,
+            full_width_align: "center".to_string(),
+            auto_hide: false,
+            auto_hide_enabled: false,
+            is_dock_hidden: false,
+            scale_factor: 1.0,
+            mon_rect: (0, 0, 1920, 1080),
+        };
+        let bottom_rect = compute_dock_visual_phys_rect(0, 620, 1920, 1080, 1.0, &bottom_geom, false);
+        assert_eq!(bottom_rect.left, 0);
+        assert_eq!(bottom_rect.right, 1920);
+        assert_eq!(bottom_rect.top, 1032);
+        assert_eq!(bottom_rect.bottom, 1080);
+
+        let left_geom = NavbarHitGeometry {
+            dock_width: 48.0,
+            dock_height: 1080.0,
+            position: "left".to_string(),
+            distance_from_edge: 0.0,
+            is_anchored: true,
+            is_full_width: true,
+            full_width_align: "center".to_string(),
+            auto_hide: false,
+            auto_hide_enabled: false,
+            is_dock_hidden: false,
+            scale_factor: 1.0,
+            mon_rect: (0, 0, 1920, 1080),
+        };
+        let left_rect = compute_dock_visual_phys_rect(0, 0, 468, 1080, 1.0, &left_geom, false);
+        assert_eq!(left_rect.top, 0);
+        assert_eq!(left_rect.bottom, 1080);
+        assert_eq!(left_rect.left, 0);
+        assert_eq!(left_rect.right, 48);
+    }
+
+    #[test]
+    fn test_full_width_half_open_bounds_never_bleed_into_adjacent_monitor() {
+        let win_pos = tauri::PhysicalPosition::new(0, 620);
+        let win_size = tauri::PhysicalSize::new(1920, 460);
+
+        let hidden_fw = NavbarHitGeometry {
+            dock_width: 1920.0,
+            dock_height: 48.0,
+            position: "bottom".to_string(),
+            distance_from_edge: 0.0,
+            is_anchored: true,
+            is_full_width: true,
+            full_width_align: "center".to_string(),
+            auto_hide: true,
+            auto_hide_enabled: true,
+            is_dock_hidden: true,
+            scale_factor: 1.0,
+            mon_rect: (0, 0, 1920, 1080),
+        };
+        // Last pixel inside Monitor 0 reveals; first pixel of adjacent Monitor 1 (x = 1920) must not
+        assert!(calculate_navbar_hit(
+            POINT { x: 1919, y: 1079 },
+            win_pos,
+            win_size,
+            1.0,
+            &hidden_fw,
+            &[],
+        ));
+        assert!(!calculate_navbar_hit(
+            POINT { x: 1920, y: 1079 },
+            win_pos,
+            win_size,
+            1.0,
+            &hidden_fw,
+            &[],
+        ));
+
+        let shown_fw = NavbarHitGeometry {
+            is_dock_hidden: false,
+            ..hidden_fw
+        };
+        assert!(calculate_navbar_hit(
+            POINT { x: 1919, y: 1050 },
+            win_pos,
+            win_size,
+            1.0,
+            &shown_fw,
+            &[],
+        ));
+        assert!(!calculate_navbar_hit(
+            POINT { x: 1920, y: 1050 },
+            win_pos,
+            win_size,
+            1.0,
+            &shown_fw,
+            &[],
+        ));
+        assert!(!calculate_navbar_hit(
+            POINT { x: 960, y: 1080 },
+            win_pos,
+            win_size,
+            1.0,
+            &shown_fw,
+            &[],
+        ));
     }
 }

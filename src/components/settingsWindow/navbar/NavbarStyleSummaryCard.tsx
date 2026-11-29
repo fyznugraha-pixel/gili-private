@@ -1,5 +1,5 @@
 import React from "react";
-import { ZoomIn, Layers, LayoutGrid, Maximize2, Tag } from "lucide-react";
+import { ZoomIn, Layers, LayoutGrid, Maximize2, PanelBottom, Tag } from "lucide-react";
 import { Language } from "../../../services/i18n";
 import { NavbarModuleConfig } from "../../../types/navbar";
 import { NavbarStylePatch } from "../../../services/navbarStyleShareService";
@@ -81,7 +81,9 @@ export const NavbarStyleSummaryCard: React.FC<NavbarStyleSummaryCardProps> = ({
     <div className={`p-3 rounded-[13px] border flex flex-col gap-2.5 ${boxClass}`}>
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
-          {styleData.shape === "anchored" ? (
+          {styleData.shape === "fullWidth" ? (
+            <PanelBottom size={14} className="text-[#3882F6] shrink-0" />
+          ) : styleData.shape === "anchored" ? (
             <Layers size={14} className="text-[#3882F6] shrink-0" />
           ) : (
             <Maximize2 size={14} className="text-[#3882F6] shrink-0" />
@@ -117,7 +119,25 @@ export const NavbarStyleSummaryCard: React.FC<NavbarStyleSummaryCardProps> = ({
 
       <div className="flex flex-wrap gap-1.5 text-[10.5px] font-medium">
         <span className={`px-2 py-0.5 rounded-[7px] border ${chipClass}`}>
-          {styleData.shape === "anchored" ? "Anchored" : "Floating"} · r{styleData.cornerRadius}px
+          {styleData.shape === "fullWidth"
+            ? `${isId ? "Penuh" : "Full Width"} · ${
+                styleData.fullWidthAlign === "left"
+                  ? isId
+                    ? "Kiri"
+                    : "Left"
+                  : isId
+                  ? "Tengah"
+                  : "Center"
+              }`
+            : `${
+                styleData.shape === "anchored"
+                  ? isId
+                    ? "Nempel"
+                    : "Anchored"
+                  : isId
+                  ? "Melayang"
+                  : "Floating"
+              } · r${styleData.cornerRadius}px`}
         </span>
         <span className={`px-2 py-0.5 rounded-[7px] border ${chipClass}`}>{surfaceText}</span>
         <span className={`px-2 py-0.5 rounded-[7px] border ${chipClass}`}>

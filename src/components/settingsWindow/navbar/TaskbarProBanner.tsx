@@ -32,7 +32,7 @@ interface TaskbarProBannerProps {
   optLanguage?: Language;
 }
 
-const DISCORD_SERVER_URL = "https://discord.gg/tCtQSa5H";
+const DISCORD_SERVER_URL = "https://discord.gg/RJuTNnGFzc";
 const DISCORD_USERNAME = "kaixerrs";
 const INSTAGRAM_URL = "https://instagram.com/faizngraha";
 const MS_REDEEM_URL = "https://redeem.microsoft.com";
@@ -91,12 +91,12 @@ export const TaskbarProBanner: React.FC<TaskbarProBannerProps> = ({
         "You can configure every StandBy clock face and layout right here. One Gili Pro bundle purchase unlocks StandBy, Taskbar, and Desktop Widgets together.",
     },
     widgets: {
-      titleId: "Aktifkan 34 Widget Desktop Native dengan Gili Pro",
-      titleEn: "Unlock 34 Native Desktop Widgets with Gili Pro",
+      titleId: "Aktifkan 34 Widget Desktop dengan Gili Pro",
+      titleEn: "Unlock 34 Desktop Widgets with Gili Pro",
       descId:
-        "Jelajahi Galeri dan pratinjau warna sepuasnya di sini. Satu pembelian Gili Pro langsung membuka Widget Desktop Direct2D, Taskbar, dan StandBy dalam satu paket.",
+        "Jelajahi Galeri dan pratinjau warna sepuasnya di sini. Satu pembelian Gili Pro langsung membuka Widget Desktop, Taskbar, dan StandBy dalam satu paket.",
       descEn:
-        "Explore the Widget Gallery and theme previews freely right here. One Gili Pro bundle unlocks Direct2D Desktop Widgets, Taskbar, and StandBy together.",
+        "Explore the Widget Gallery and theme previews freely right here. One Gili Pro bundle unlocks Desktop Widgets, Taskbar, and StandBy together.",
     },
   }[context];
 

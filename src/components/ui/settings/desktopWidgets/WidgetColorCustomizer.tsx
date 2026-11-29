@@ -25,6 +25,12 @@ import { IosSelect } from "../../../ios/IosSelect";
 import { IosSegmentedControl } from "../../../ios/IosSegmentedControl";
 import { HsvColorWheel } from "./HsvColorWheel";
 import { localizePresetName } from "./desktopWidgetsI18n";
+import { WidgetVisualStylePicker } from "./WidgetVisualStylePicker";
+import {
+  applyVisualThemeSelection,
+  getThemedPreviewPresentation,
+  resolveVisualStyle,
+} from "./widgetVisualThemes";
 import { useTemperatureUnit } from "../../../../hooks/useTemperatureUnit";
 import { formatTemperature } from "../../../../utils/temperatureUnit";
 
@@ -57,11 +63,18 @@ export const WidgetColorCustomizer: React.FC<WidgetColorCustomizerProps> = ({
 
   const fontSelectOptions = [
     { value: "Segoe UI Variable", label: "Segoe UI Variable", sublabel: tr("Default sistem", "System default") },
+    { value: "Pixelify Sans", label: "Pixelify Sans", sublabel: tr("Pixel 8-Bit bawaan", "Built-in Pixel 8-Bit") },
+    { value: "Silkscreen", label: "Silkscreen", sublabel: tr("Arcade 8-Bit klasik", "Classic 8-Bit arcade") },
     { value: "Segoe UI", label: "Segoe UI" },
     { value: "Bahnschrift", label: "Bahnschrift", sublabel: tr("Geometris tegas", "Geometric bold") },
     { value: "Cascadia Code", label: "Cascadia Code", sublabel: "Monospace" },
+    { value: "Consolas", label: "Consolas", sublabel: tr("Retro & pixel", "Retro & pixel") },
+    { value: "Lucida Console", label: "Lucida Console", sublabel: tr("Arcade piksel", "Pixel arcade") },
     { value: "Georgia", label: "Georgia", sublabel: tr("Editorial serif", "Editorial serif") },
-    { value: "Trebuchet MS", label: "Trebuchet MS" },
+    { value: "Segoe Print", label: "Segoe Print", sublabel: tr("Tulisan tangan & kapur", "Handwritten & chalk") },
+    { value: "Trebuchet MS", label: "Trebuchet MS", sublabel: tr("Bulat kasual", "Playful rounded") },
+    { value: "Comic Sans MS", label: "Comic Sans MS", sublabel: tr("Kartun & komik", "Cartoon & comic") },
+    { value: "Impact", label: "Impact", sublabel: tr("Poster tebal", "Heavy poster") },
   ];
 
   const weightSelectOptions = [
@@ -128,6 +141,37 @@ export const WidgetColorCustomizer: React.FC<WidgetColorCustomizerProps> = ({
     );
   };
 
+  const activeVisualStyle = resolveVisualStyle(style);
+  const previewBaseCard: RgbaColor =
+    style.card_color.mode === "custom"
+      ? style.card_color.color
+      : style.card_color.mode === "wallpaper_dominant" && analysis?.dominant_accent
+        ? analysis.dominant_accent
+        : previewLightBg
+          ? { r: 244, g: 246, b: 250, a: 0.9 }
+          : { r: 20, g: 21, b: 26, a: 0.88 };
+
+  // Mirror Rust contrast.rs effective_surface_luminance so auto_contrast matches Direct2D 1:1
+  const srgbToLin = (ch: number) => {
+    const v = ch / 255;
+    return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+  };
+  const cardLum =
+    0.2126 * srgbToLin(previewBaseCard.r) +
+    0.7152 * srgbToLin(previewBaseCard.g) +
+    0.0722 * srgbToLin(previewBaseCard.b);
+  const wpLum = previewLightBg ? 0.85 : 0.08;
+  const effectivePreviewLum =
+    style.background_mode === "solid"
+      ? cardLum
+      : style.background_mode === "glass"
+        ? cardLum * 0.54 + wpLum * 0.46
+        : style.background_mode === "subtle_tint"
+          ? cardLum * Math.max(0.1, Math.min(0.25, style.tint_opacity)) +
+            wpLum * (1 - Math.max(0.1, Math.min(0.25, style.tint_opacity)))
+          : wpLum;
+  const previewSurfaceIsLight = effectivePreviewLum > 0.52;
+
   const resolvedPreviewColor = (src: ColorRoleSource, fallback: string): string => {
     if (src.mode === "custom") {
       const c = src.color;
@@ -144,43 +188,12 @@ export const WidgetColorCustomizer: React.FC<WidgetColorCustomizerProps> = ({
       const c = style.text_primary.color;
       return `rgba(${c.r}, ${c.g}, ${c.b}, 0.78)`;
     }
-    if (previewLightBg) return fallback === "primary" ? "#111216" : "rgba(17,18,22,0.70)";
+    if (previewSurfaceIsLight) return fallback === "primary" ? "#111216" : "rgba(17,18,22,0.70)";
     return fallback === "primary" ? "#FFFFFF" : "rgba(255,255,255,0.78)";
   };
 
-  const previewCardStyle = (): React.CSSProperties => {
-    const baseCard: RgbaColor =
-      style.card_color.mode === "custom"
-        ? style.card_color.color
-        : style.card_color.mode === "wallpaper_dominant" && analysis?.dominant_accent
-          ? analysis.dominant_accent
-          : previewLightBg
-            ? { r: 244, g: 246, b: 250, a: 0.9 }
-            : { r: 20, g: 21, b: 26, a: 0.88 };
-
-    if (style.background_mode === "none") return {};
-    if (style.background_mode === "subtle_tint") {
-      return {
-        backgroundColor: `rgba(${baseCard.r}, ${baseCard.g}, ${baseCard.b}, ${style.tint_opacity})`,
-        border: "1px solid rgba(255,255,255,0.10)",
-      };
-    }
-    if (style.background_mode === "glass") {
-      const topRgba = `rgba(${baseCard.r}, ${baseCard.g}, ${baseCard.b}, 0.56)`;
-      const botRgba = `rgba(${baseCard.r}, ${baseCard.g}, ${baseCard.b}, 0.42)`;
-      return {
-        background: `linear-gradient(180deg, ${topRgba} 0%, ${botRgba} 100%)`,
-        backdropFilter: "blur(22px)",
-        border: "1px solid rgba(255,255,255,0.24)",
-        boxShadow:
-          "0 12px 28px rgba(0,0,0,0.22), inset 0 1px 0 rgba(255,255,255,0.24)",
-      };
-    }
-    return {
-      backgroundColor: `rgba(${baseCard.r}, ${baseCard.g}, ${baseCard.b}, 0.96)`,
-      border: "1px solid rgba(255,255,255,0.08)",
-    };
-  };
+  const previewAccentCss = resolvedPreviewColor(style.accent, "accent");
+  const previewTheme = getThemedPreviewPresentation(style, previewBaseCard, previewAccentCss);
 
   const cardClass = `w-full rounded-[18px] p-4 flex flex-col gap-4 transition-colors ${isLightMode
     ? "bg-white border border-black/[0.08] shadow-[0_2px_10px_rgba(0,0,0,0.03)]"
@@ -224,46 +237,141 @@ export const WidgetColorCustomizer: React.FC<WidgetColorCustomizerProps> = ({
             : "linear-gradient(135deg, #0b1120 0%, #1e293b 55%, #09090b 100%)",
         }}
       >
-        <div
-          className="w-[276px] rounded-[26px] p-4 transition-all"
-          style={{
-            ...previewCardStyle(),
-            fontFamily: style.font_family,
-          }}
-        >
+        <div className="relative w-[276px]" style={previewTheme.outerStyle}>
+          {activeVisualStyle === "tech" && style.background_mode !== "none" && (
+            <>
+              <span
+                className="absolute -left-[2px] -top-[2px] w-3.5 h-3.5 pointer-events-none z-20"
+                style={{ borderTop: `2.2px solid ${previewAccentCss}`, borderLeft: `2.2px solid ${previewAccentCss}` }}
+              />
+              <span
+                className="absolute -right-[2px] -top-[2px] w-3.5 h-3.5 pointer-events-none z-20"
+                style={{ borderTop: `2.2px solid ${previewAccentCss}`, borderRight: `2.2px solid ${previewAccentCss}` }}
+              />
+              <span
+                className="absolute -left-[2px] -bottom-[2px] w-3.5 h-3.5 pointer-events-none z-20"
+                style={{ borderBottom: `2.2px solid ${previewAccentCss}`, borderLeft: `2.2px solid ${previewAccentCss}` }}
+              />
+              <span
+                className="absolute -right-[2px] -bottom-[2px] w-3.5 h-3.5 pointer-events-none z-20"
+                style={{ borderBottom: `2.2px solid ${previewAccentCss}`, borderRight: `2.2px solid ${previewAccentCss}` }}
+              />
+            </>
+          )}
+
           <div
-            className="text-[10.5px] font-bold tracking-wider uppercase"
-            style={{ color: resolvedPreviewColor(style.text_secondary, "secondary") }}
-          >
-            {tr("Jumat, 20 November", "Friday, 20 November")}
-          </div>
-          <div
-            className="mt-1 tabular-nums leading-none tracking-tight"
+            className="relative w-full p-4 transition-all overflow-hidden"
             style={{
-              fontSize: `${Math.round(38 * style.text_scale)}px`,
-              fontWeight: style.font_weight,
-              color: resolvedPreviewColor(style.text_primary, "primary"),
-              textShadow: style.shadow_enabled
-                ? `0 2px 8px rgba(${style.shadow_color.r},${style.shadow_color.g},${style.shadow_color.b},${style.shadow_color.a})`
-                : undefined,
+              ...previewTheme.surfaceStyle,
+              fontFamily: style.font_family,
             }}
           >
-            22:15
-          </div>
-          <div
-            className="mt-1.5 text-[12px]"
-            style={{ color: resolvedPreviewColor(style.text_secondary, "secondary") }}
-          >
-            {(() => {
-              const sampleTemp = formatTemperature(29, tempUnit);
-              return tr(`${sampleTemp} Cerah Berawan . Jakarta`, `${sampleTemp} Partly Cloudy . Jakarta`);
-            })()}
-          </div>
-          <div className="mt-2.5 h-1 w-full rounded-full bg-white/15 overflow-hidden">
-            <div
-              className="h-full w-2/3 rounded-full"
-              style={{ backgroundColor: resolvedPreviewColor(style.accent, "accent") }}
-            />
+            {activeVisualStyle === "cartoon" && style.background_mode !== "none" && (
+              <div className="absolute left-4 top-1 flex items-center gap-1.5 pointer-events-none">
+                <span className="h-[3px] w-10 rounded-full bg-white/55" />
+                <span className="h-[3px] w-[3px] rounded-full bg-white/55" />
+              </div>
+            )}
+
+            {activeVisualStyle === "comic" && style.background_mode !== "none" && (
+              <div
+                className="absolute inset-[4px] rounded-[3px] pointer-events-none"
+                style={{
+                  border: previewSurfaceIsLight
+                    ? "1px solid rgba(16,16,20,0.30)"
+                    : "1px solid rgba(246,242,230,0.30)",
+                }}
+              />
+            )}
+
+            {activeVisualStyle === "tech" && style.background_mode !== "none" && (
+              <span
+                className="absolute left-[18px] top-[3px] h-[2px] w-10 pointer-events-none"
+                style={{ backgroundColor: previewAccentCss, opacity: 0.6 }}
+              />
+            )}
+
+            {activeVisualStyle === "retro" && style.background_mode !== "none" && (
+              <span
+                className="absolute left-[3px] right-[3px] top-[3px] h-[4px] pointer-events-none"
+                style={{ backgroundColor: previewAccentCss }}
+              />
+            )}
+
+            {activeVisualStyle === "paper" && style.background_mode !== "none" && (
+              <span
+                className="absolute left-[7.5px] top-2 bottom-2 w-[1px] pointer-events-none"
+                style={{ backgroundColor: previewAccentCss, opacity: 0.26 }}
+              />
+            )}
+
+            {activeVisualStyle === "pixel" && style.background_mode !== "none" && (
+              <>
+                <span
+                  className="absolute left-[6px] top-[6px] w-[4px] h-[4px] pointer-events-none"
+                  style={{ backgroundColor: previewAccentCss }}
+                />
+                <span
+                  className="absolute right-[6px] top-[6px] w-[4px] h-[4px] pointer-events-none"
+                  style={{ backgroundColor: previewAccentCss }}
+                />
+                <span
+                  className="absolute left-[6px] bottom-[6px] w-[4px] h-[4px] pointer-events-none"
+                  style={{ backgroundColor: previewAccentCss }}
+                />
+                <span
+                  className="absolute right-[6px] bottom-[6px] w-[4px] h-[4px] pointer-events-none"
+                  style={{ backgroundColor: previewAccentCss }}
+                />
+              </>
+            )}
+
+            <div className="relative z-10">
+              <div
+                className="text-[10.5px] font-bold tracking-wider uppercase"
+                style={{ color: resolvedPreviewColor(style.text_secondary, "secondary") }}
+              >
+                {tr("Jumat, 20 November", "Friday, 20 November")}
+              </div>
+              <div
+                className="mt-1 tabular-nums leading-none tracking-tight"
+                style={{
+                  fontSize: `${Math.round(38 * style.text_scale)}px`,
+                  fontWeight: style.font_weight,
+                  color: resolvedPreviewColor(style.text_primary, "primary"),
+                  textShadow: style.shadow_enabled
+                    ? `0 2px 8px rgba(${style.shadow_color.r},${style.shadow_color.g},${style.shadow_color.b},${style.shadow_color.a})`
+                    : undefined,
+                }}
+              >
+                22:15
+              </div>
+              <div
+                className="mt-1.5 text-[12px]"
+                style={{ color: resolvedPreviewColor(style.text_secondary, "secondary") }}
+              >
+                {(() => {
+                  const sampleTemp = formatTemperature(29, tempUnit);
+                  return tr(`${sampleTemp} Cerah Berawan . Jakarta`, `${sampleTemp} Partly Cloudy . Jakarta`);
+                })()}
+              </div>
+              <div
+                className="mt-2.5 w-full overflow-hidden"
+                style={previewTheme.progressTrackStyle}
+              >
+                <div
+                  className="h-full w-2/3"
+                  style={{
+                    backgroundColor: previewAccentCss,
+                    borderRadius: previewTheme.progressFillRadius,
+                    backgroundImage:
+                      activeVisualStyle === "pixel"
+                        ? `repeating-linear-gradient(to right, ${previewAccentCss} 0 6px, #090A10 6px 8px)`
+                        : undefined,
+                  }}
+                />
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -288,6 +396,16 @@ export const WidgetColorCustomizer: React.FC<WidgetColorCustomizerProps> = ({
           </div>
         </div>
       )}
+
+      {/* Visual theme style picker */}
+      <WidgetVisualStylePicker
+        activeStyle={activeVisualStyle}
+        isLightMode={isLightMode}
+        isId={isId}
+        onSelectTheme={(themeId, applyPalette) =>
+          onChange(applyVisualThemeSelection(style, themeId, applyPalette))
+        }
+      />
 
       {/* Background mode selector */}
       <SettingRow
@@ -452,8 +570,8 @@ export const WidgetColorCustomizer: React.FC<WidgetColorCustomizerProps> = ({
           iconColorClass="text-[#ff9f0a]"
           title={tr("Font Sistem", "System Font")}
           subtitle={tr(
-            "Font terpasang yang dipakai oleh renderer DirectWrite",
-            "Installed font used by the DirectWrite renderer"
+            "Font yang digunakan pada teks widget desktop",
+            "Font used for desktop widget typography"
           )}
           isLightMode={isLightMode}
           control={

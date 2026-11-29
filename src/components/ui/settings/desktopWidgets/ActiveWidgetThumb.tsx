@@ -1,20 +1,30 @@
 import React from "react";
-import { WidgetCatalogEntry, WidgetSize } from "../../../../services/desktopWidgetsService";
+import {
+  WidgetCatalogEntry,
+  WidgetSize,
+  WidgetStyleConfig,
+} from "../../../../services/desktopWidgetsService";
 import { WidgetPreviewCard } from "./WidgetPreviewCard";
 
 interface ActiveWidgetThumbProps {
   entry: WidgetCatalogEntry;
   size: WidgetSize;
   isId: boolean;
+  styleConfig?: WidgetStyleConfig;
 }
 
 const NATIVE_DIMS: Record<WidgetSize, { w: number; h: number; scale: number }> = {
-  small: { w: 160, h: 160, scale: 0.38 },
-  medium: { w: 336, h: 160, scale: 0.34 },
-  large: { w: 336, h: 336, scale: 0.18 },
+  small: { w: 160, h: 160, scale: 0.36 },
+  medium: { w: 336, h: 160, scale: 0.32 },
+  large: { w: 336, h: 336, scale: 0.17 },
 };
 
-export const ActiveWidgetThumb: React.FC<ActiveWidgetThumbProps> = ({ entry, size, isId }) => {
+export const ActiveWidgetThumb: React.FC<ActiveWidgetThumbProps> = ({
+  entry,
+  size,
+  isId,
+  styleConfig,
+}) => {
   const { w, h, scale } = NATIVE_DIMS[size];
   return (
     <div
@@ -29,7 +39,13 @@ export const ActiveWidgetThumb: React.FC<ActiveWidgetThumbProps> = ({ entry, siz
           transform: `translate(-50%, -50%) scale(${scale})`,
         }}
       >
-        <WidgetPreviewCard entry={entry} size={size} lightWallpaper={false} isId={isId} />
+        <WidgetPreviewCard
+          entry={entry}
+          size={size}
+          lightWallpaper={false}
+          isId={isId}
+          styleConfig={styleConfig}
+        />
       </div>
     </div>
   );

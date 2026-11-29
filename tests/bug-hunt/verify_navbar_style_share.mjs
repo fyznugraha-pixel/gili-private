@@ -51,10 +51,11 @@ async function runTests() {
 
     const parsedCode = shareService.parseNavbarStyleShareInput(`  \`${code}\` \n`);
     assert.equal(parsedCode.name, "Neon Ungu");
-    assert.equal(parsedCode.recognizedFields, 15);
+    assert.equal(parsedCode.recognizedFields, 16);
     assert.equal(parsedCode.modules, undefined, "style-only encode must omit modules");
     assert.deepEqual(parsedCode.style, {
       shape: "anchored",
+      fullWidthAlign: "center",
       cornerRadius: 22,
       distanceFromEdge: 18,
       taskbarHeight: 54,
@@ -70,6 +71,15 @@ async function runTests() {
       magnify: false,
       appLabels: true,
     });
+
+    // 1b. Full-Width shape + left alignment round-trip
+    const fwCode = shareService.encodeNavbarStyleCode(
+      { ...senderConfig, shape: "fullWidth", fullWidthAlign: "left" },
+      "Windows Full Bar"
+    );
+    const parsedFw = shareService.parseNavbarStyleShareInput(fwCode);
+    assert.equal(parsedFw.style.shape, "fullWidth");
+    assert.equal(parsedFw.style.fullWidthAlign, "left");
 
     // Strict allowlist check: no non-style keys may appear in exported/imported patch
     for (const forbiddenKey of [

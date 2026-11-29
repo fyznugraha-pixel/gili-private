@@ -479,10 +479,18 @@ export const translations = {
   settings_weather_searching: { en: "Searching...", id: "Mencari..." },
   settings_weather_no_results: { en: "No cities found", id: "Kota tidak ditemukan" },
   settings_weather_custom_active: { en: "Custom", id: "Manual" },
-  settings_temperature_unit: { en: "Temperature Unit", id: "Satuan Suhu" },
+  settings_temperature_unit: { en: "Weather Temperature Unit", id: "Satuan Suhu Cuaca" },
   settings_temperature_unit_desc: {
-    en: "Show weather & hardware temperatures in °C or °F",
-    id: "Tampilkan suhu cuaca & perangkat dalam °C atau °F",
+    en: "Show weather temperatures in °C or °F",
+    id: "Tampilkan suhu cuaca dalam °C atau °F",
+  },
+  settings_system_temperature_unit: {
+    en: "System Monitor Temperature",
+    id: "Satuan Suhu System Monitor",
+  },
+  settings_system_temperature_unit_desc: {
+    en: "Show CPU & GPU temperatures independently in °C or °F",
+    id: "Tampilkan suhu CPU & GPU terpisah dalam °C atau °F",
   },
 
   // Onboarding
@@ -507,6 +515,8 @@ export const translations = {
   settings_mode_light_tip: { en: "Frosted white glass", id: "Kaca terang frosted" },
   settings_mode_auto_tip: { en: "Follow Windows system theme", id: "Ikuti tema sistem Windows" },
   settings_idle_size: { en: "Idle Size", id: "Ukuran Idle" },
+  settings_idle_style: { en: "Idle Visual Style", id: "Gaya Tampilan Idle" },
+  settings_idle_style_desc: { en: "Pick an icon & layout mood", id: "Pilih gaya ikon & tata letak" },
   settings_idle_slot: { en: "Customize Idle Content", id: "Kustomisasi Isi Idle" },
   settings_idle_slot_desc: { en: "Choose items & positions (Left, Center, Right)", id: "Pilih item & posisi (Kiri, Tengah, Kanan)" },
   settings_idle_customize_btn: { en: "Customize", id: "Atur" },

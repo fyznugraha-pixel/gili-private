@@ -1,6 +1,7 @@
 pub mod device;
 pub mod inline_text;
 pub mod renderer;
+pub mod theme_chrome;
 
 use crate::config::{DesktopWidgetsConfig, DisplayMode, WidgetSize, WidgetStyleConfig};
 use crate::contrast::{

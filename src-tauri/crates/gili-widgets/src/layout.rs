@@ -1,6 +1,6 @@
 use crate::config::{
-    BackgroundMode, RgbaColor, WidgetSize, WidgetStackSlot, CARD_CORNER_SMOOTHING, CARD_RADIUS_DP,
-    GRID_GAP_DP, GRID_SMALL_DP,
+    BackgroundMode, RgbaColor, WidgetSize, WidgetStackSlot, WidgetVisualStyle,
+    CARD_CORNER_SMOOTHING, CARD_RADIUS_DP, GRID_GAP_DP, GRID_SMALL_DP,
 };
 use serde::{Deserialize, Serialize};
 
@@ -95,6 +95,59 @@ pub fn build_superellipse_points(rect: RectF, radius: f32, smoothing: f32) -> Ve
         }
     }
     pts
+}
+
+/// Generates clockwise 8-point chamfered octagon coordinates for Tech HUD panels.
+pub fn build_chamfered_points(rect: RectF, bevel: f32) -> Vec<(f32, f32)> {
+    let b = bevel.min(rect.w * 0.25).min(rect.h * 0.25).max(0.0);
+    let x0 = rect.x;
+    let y0 = rect.y;
+    let x1 = rect.x + rect.w;
+    let y1 = rect.y + rect.h;
+    if b <= 0.5 {
+        return vec![(x0, y0), (x1, y0), (x1, y1), (x0, y1)];
+    }
+    vec![
+        (x0 + b, y0),
+        (x1 - b, y0),
+        (x1, y0 + b),
+        (x1, y1 - b),
+        (x1 - b, y1),
+        (x0 + b, y1),
+        (x0, y1 - b),
+        (x0, y0 + b),
+    ]
+}
+
+/// Generates clockwise 16-point stepped pixel-art notched corners for 8-bit / 16-bit Pixel panels.
+pub fn build_pixel_notched_points(rect: RectF, px: f32) -> Vec<(f32, f32)> {
+    let p = px.min(rect.w * 0.12).min(rect.h * 0.12).max(1.0);
+    let x0 = rect.x;
+    let y0 = rect.y;
+    let x1 = rect.x + rect.w;
+    let y1 = rect.y + rect.h;
+    vec![
+        (x0 + 2.0 * p, y0),
+        (x1 - 2.0 * p, y0),
+        (x1 - 2.0 * p, y0 + p),
+        (x1 - p, y0 + p),
+        (x1 - p, y0 + 2.0 * p),
+        (x1, y0 + 2.0 * p),
+        (x1, y1 - 2.0 * p),
+        (x1 - p, y1 - 2.0 * p),
+        (x1 - p, y1 - p),
+        (x1 - 2.0 * p, y1 - p),
+        (x1 - 2.0 * p, y1),
+        (x0 + 2.0 * p, y1),
+        (x0 + 2.0 * p, y1 - p),
+        (x0 + p, y1 - p),
+        (x0 + p, y1 - 2.0 * p),
+        (x0, y1 - 2.0 * p),
+        (x0, y0 + 2.0 * p),
+        (x0 + p, y0 + 2.0 * p),
+        (x0 + p, y0 + p),
+        (x0 + 2.0 * p, y0 + p),
+    ]
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -259,16 +312,24 @@ fn default_text_scale() -> f32 {
     1.0
 }
 
+fn default_accent_color() -> RgbaColor {
+    RgbaColor::new(0x38, 0x82, 0xF6, 1.0)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WidgetRenderItem {
     pub slot_id: String,
     pub widget_type: String,
     pub frame: RectF,
+    #[serde(default)]
+    pub visual_style: WidgetVisualStyle,
     pub background_mode: BackgroundMode,
     pub card_fill: Option<RgbaColor>,
     #[serde(default)]
     pub card_gradient: Option<(RgbaColor, RgbaColor)>,
     pub inner_border: Option<RgbaColor>,
+    #[serde(default = "default_accent_color")]
+    pub accent_color: RgbaColor,
     pub shadow_enabled: bool,
     pub halo_enabled: bool,
     pub shadow_color: RgbaColor,
@@ -960,10 +1021,12 @@ mod tests {
             slot_id: "s1".into(),
             widget_type: "styled_clock".into(),
             frame: RectF::new(100.0, 100.0, 336.0, 160.0),
+            visual_style: WidgetVisualStyle::Modern,
             background_mode: BackgroundMode::None,
             card_fill: None,
             card_gradient: None,
             inner_border: None,
+            accent_color: default_accent_color(),
             shadow_enabled: true,
             halo_enabled: false,
             shadow_color: RgbaColor::new(0, 0, 0, 0.5),

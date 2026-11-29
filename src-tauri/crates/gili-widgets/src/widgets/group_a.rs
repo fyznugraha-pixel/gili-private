@@ -58,8 +58,17 @@ fn push_month_grid_nodes(
     let header_fs = (cell_scale * 0.56).clamp(9.5, 14.5);
     let day_fs = (cell_scale * 0.58).clamp(9.5, 15.0);
 
-    let sunday_red = crate::config::RgbaColor::new(0xF8, 0x71, 0x71, 0.94);
-    let sunday_today_red = crate::config::RgbaColor::new(0xFF, 0x5A, 0x5F, 1.0);
+    let primary_is_light = crate::contrast::relative_luminance(ctx.pal.primary) > 0.45;
+    let sunday_red = if primary_is_light {
+        crate::config::RgbaColor::new(0xF8, 0x71, 0x71, 0.94)
+    } else {
+        crate::config::RgbaColor::new(0xC8, 0x1E, 0x1E, 0.96)
+    };
+    let sunday_today_red = if primary_is_light {
+        crate::config::RgbaColor::new(0xFF, 0x5A, 0x5F, 1.0)
+    } else {
+        crate::config::RgbaColor::new(0xB9, 0x1C, 0x1C, 1.0)
+    };
 
     let labels = if is_english(ctx) {
         ["S", "M", "T", "W", "T", "F", "S"]
@@ -238,7 +247,11 @@ pub fn build_calendar_agenda(ctx: &WidgetBuildCtx<'_>) -> Vec<SceneNode> {
         .unwrap_or("bulan_minimal");
     let events = merged_calendar_agenda(ctx, year, month, day, en_lang);
     let is_sunday_today = dow == 0;
-    let sunday_red = crate::config::RgbaColor::new(0xF8, 0x71, 0x71, 1.0);
+    let sunday_red = if crate::contrast::relative_luminance(ctx.pal.primary) > 0.45 {
+        crate::config::RgbaColor::new(0xF8, 0x71, 0x71, 1.0)
+    } else {
+        crate::config::RgbaColor::new(0xC8, 0x1E, 0x1E, 1.0)
+    };
     let mut nodes = Vec::new();
 
     match style {
@@ -903,8 +916,8 @@ pub fn build_system_performance(ctx: &WidgetBuildCtx<'_>) -> Vec<SceneNode> {
                 gap: 3.0,
             });
 
-            // GPU & Network summary
-            let is_f = crate::widgets::is_fahrenheit(ctx);
+            // GPU & Network summary (uses System Monitor unit, independent from Weather unit)
+            let is_f = crate::widgets::is_system_fahrenheit(ctx);
             let gpu_label = match (sys.gpu_pct, sys.gpu_temp_c) {
                 (Some(p), Some(t)) => format!(
                     "GPU {}% · {}",
@@ -1635,10 +1648,10 @@ pub fn build_drop_zone(ctx: &WidgetBuildCtx<'_>) -> Vec<SceneNode> {
     }
 
     let mut nodes = vec![
-        text_node(
-            RectF::new(inner.x, inner.y, inner.w * 0.7, 20.0),
+        crate::widgets::text_node_line(
+            RectF::new(inner.x, inner.y, inner.w * 0.60, 20.0),
             "Drop Zone",
-            15.0,
+            13.5,
             600,
             ctx.pal.primary,
             TextAlign::Left,
@@ -1646,17 +1659,17 @@ pub fn build_drop_zone(ctx: &WidgetBuildCtx<'_>) -> Vec<SceneNode> {
         ),
         crate::widgets::text_node_line(
             RectF::new(
-                inner.x + inner.w * 0.54,
-                inner.y,
-                inner.w * 0.46,
-                20.0,
+                inner.x + inner.w * 0.61,
+                inner.y + 2.0,
+                inner.w * 0.39,
+                18.0,
             ),
             if en {
                 format!("{} files", files.len())
             } else {
                 format!("{} berkas", files.len())
             },
-            11.5,
+            10.5,
             500,
             ctx.pal.secondary,
             TextAlign::Right,
