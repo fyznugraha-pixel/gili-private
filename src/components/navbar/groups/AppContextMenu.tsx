@@ -49,24 +49,28 @@ export const AppContextMenu: React.FC<AppContextMenuProps> = ({
     if (!el) return;
     const prev = clampShiftRef.current;
     const rect = el.getBoundingClientRect();
-    const naturalLeft = rect.left - prev.x;
-    const naturalRight = rect.right - prev.x;
-    const naturalTop = rect.top - prev.y;
-    const naturalBottom = rect.bottom - prev.y;
+    const scaleX = el.offsetWidth > 0 ? rect.width / el.offsetWidth : 1;
+    const scaleY = el.offsetHeight > 0 ? rect.height / el.offsetHeight : 1;
+    const safeScaleX = scaleX > 0.1 ? scaleX : 1;
+    const safeScaleY = scaleY > 0.1 ? scaleY : 1;
+    const naturalLeft = rect.left - prev.x * safeScaleX;
+    const naturalRight = rect.right - prev.x * safeScaleX;
+    const naturalTop = rect.top - prev.y * safeScaleY;
+    const naturalBottom = rect.bottom - prev.y * safeScaleY;
     const vw = window.innerWidth;
     const vh = window.innerHeight;
 
     let nextX = 0;
     let nextY = 0;
     if (naturalLeft < VIEWPORT_EDGE_MARGIN) {
-      nextX = VIEWPORT_EDGE_MARGIN - naturalLeft;
+      nextX = (VIEWPORT_EDGE_MARGIN - naturalLeft) / safeScaleX;
     } else if (naturalRight > vw - VIEWPORT_EDGE_MARGIN) {
-      nextX = vw - VIEWPORT_EDGE_MARGIN - naturalRight;
+      nextX = (vw - VIEWPORT_EDGE_MARGIN - naturalRight) / safeScaleX;
     }
     if (naturalTop < VIEWPORT_EDGE_MARGIN) {
-      nextY = VIEWPORT_EDGE_MARGIN - naturalTop;
+      nextY = (VIEWPORT_EDGE_MARGIN - naturalTop) / safeScaleY;
     } else if (naturalBottom > vh - VIEWPORT_EDGE_MARGIN) {
-      nextY = vh - VIEWPORT_EDGE_MARGIN - naturalBottom;
+      nextY = (vh - VIEWPORT_EDGE_MARGIN - naturalBottom) / safeScaleY;
     }
 
     if (Math.abs(nextX - prev.x) > 0.5 || Math.abs(nextY - prev.y) > 0.5) {

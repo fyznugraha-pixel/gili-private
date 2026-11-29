@@ -780,6 +780,11 @@ pub fn set_taskbar_visible(visible: bool) {
         crate::taskbar_safety::ensure_taskbar_watchdog_spawned();
     } else {
         write_disk_flag(false);
+        drop(_guard);
+    }
+
+    if !APP_EXITING.load(Ordering::Acquire) {
+        crate::navbar_window::resync_all_navbar_appbars();
     }
 }
 

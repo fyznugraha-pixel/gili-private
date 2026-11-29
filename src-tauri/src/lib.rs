@@ -20,6 +20,7 @@ pub mod ai_credentials;
 pub mod backdrop_blur;
 pub mod shared_sampler;
 pub mod taskbar_manager;
+pub mod navbar_appbar;
 pub mod navbar_window;
 pub mod window_dock_anim;
 pub mod window_preview;
@@ -4802,6 +4803,8 @@ fn trigger_notch_action(app: tauri::AppHandle, action: String) {
 }
 
 fn cleanup_shell_state_on_exit() {
+    navbar_window::mark_navbar_exiting();
+    navbar_appbar::remove_all_appbars_on_exit();
     taskbar_manager::restore_taskbar_on_exit();
     windows_dnd::restore_windows_dnd_on_exit();
     toast_banners::restore_banners_on_exit();

@@ -3,6 +3,8 @@ import { NavbarConfig, NavbarFullWidthAlign, NavbarIconSpacing } from "../../../
 import {
   AlignCenterHorizontal,
   AlignCenterVertical,
+  AlignEndHorizontal,
+  AlignEndVertical,
   AlignStartHorizontal,
   AlignStartVertical,
   Layers,
@@ -38,7 +40,11 @@ export const NavbarShapeCard: React.FC<NavbarShapeCardProps> = ({
   const isEdgeFlush = isAnchored || isFullWidth;
   const isVerticalEdge = config.position === "left" || config.position === "right";
   const fullWidthAlign: NavbarFullWidthAlign =
-    config.fullWidthAlign === "left" ? "left" : "center";
+    config.fullWidthAlign === "left" || config.fullWidthAlign === "right"
+      ? config.fullWidthAlign
+      : "center";
+  const fwSvgStartX =
+    fullWidthAlign === "left" ? 8 : fullWidthAlign === "right" ? 72 : 50;
   const effectiveEnabled = !isProLocked && config.enabled;
 
   const cardBg = isLightMode
@@ -305,20 +311,20 @@ export const NavbarShapeCard: React.FC<NavbarShapeCardProps> = ({
                   stroke={isFullWidth ? "#3b82f6" : "rgba(255,255,255,0.22)"}
                   strokeWidth="1"
                 />
-                {/* Center or Left App Cluster matching selected alignment */}
-                <rect x={fullWidthAlign === "left" ? 8 : 50} y="35.5" width="6.5" height="6.5" rx="1.8" fill="#3b82f6" fillOpacity="0.95" />
-                <rect x={fullWidthAlign === "left" ? 18 : 60} y="35.5" width="6.5" height="6.5" rx="1.8" fill="#fff" fillOpacity="0.9" />
-                <rect x={fullWidthAlign === "left" ? 28 : 70} y="35.5" width="6.5" height="6.5" rx="1.8" fill="#fff" fillOpacity="0.8" />
+                {/* Left, Center, or Right App Cluster matching selected alignment */}
+                <rect x={fwSvgStartX} y="35.5" width="6.5" height="6.5" rx="1.8" fill="#3b82f6" fillOpacity="0.95" />
+                <rect x={fwSvgStartX + 10} y="35.5" width="6.5" height="6.5" rx="1.8" fill="#fff" fillOpacity="0.9" />
+                <rect x={fwSvgStartX + 20} y="35.5" width="6.5" height="6.5" rx="1.8" fill="#fff" fillOpacity="0.8" />
                 <line
-                  x1={fullWidthAlign === "left" ? 29.5 : 71.5}
+                  x1={fwSvgStartX + 21.5}
                   y1="44.2"
-                  x2={fullWidthAlign === "left" ? 32.5 : 74.5}
+                  x2={fwSvgStartX + 24.5}
                   y2="44.2"
                   stroke="#3882F6"
                   strokeWidth="1.4"
                   strokeLinecap="round"
                 />
-                <rect x={fullWidthAlign === "left" ? 38 : 80} y="35.5" width="6.5" height="6.5" rx="1.8" fill="#fff" fillOpacity="0.55" />
+                <rect x={fwSvgStartX + 30} y="35.5" width="6.5" height="6.5" rx="1.8" fill="#fff" fillOpacity="0.55" />
                 {/* Far-right System Tray + Clock */}
                 <circle cx="116" cy="39" r="1.6" fill="#fff" fillOpacity="0.55" />
                 <circle cx="121" cy="39" r="1.6" fill="#fff" fillOpacity="0.55" />
@@ -348,21 +354,29 @@ export const NavbarShapeCard: React.FC<NavbarShapeCardProps> = ({
           </button>
         </div>
 
-        {/* Full-Width Alignment Control (Center like Windows 11 vs Left like Windows 10) */}
+        {/* Full-Width Alignment Control (Left / Center / Right) */}
         {isFullWidth && (
-          <div className={`flex items-center justify-between gap-3 p-3 mt-1 rounded-[12px] border ${subCardBg}`}>
-            <div className="flex flex-col">
+          <div className={`flex flex-wrap items-center justify-between gap-3 p-3 mt-1 rounded-[12px] border ${subCardBg}`}>
+            <div className="flex flex-col min-w-0">
               <span className={`text-[11.5px] font-medium ${textTitle}`}>
-                {isId ? "Posisi Ikon Aplikasi" : "Taskbar Alignment"}
+                {isId ? "Posisi Isi Taskbar" : "Taskbar Content Alignment"}
               </span>
               <span className={`text-[10.5px] ${textSub}`}>
-                {isVerticalEdge
+                {fullWidthAlign === "center"
+                  ? isVerticalEdge
+                    ? isId
+                      ? "3 zona (Atas · Tengah · Bawah). Tiap modul juga bisa diatur per zona di Susunan Modul"
+                      : "3 zones (Top · Center · Bottom). Assign any module per zone in Modules & Order"
+                    : isId
+                    ? "3 zona (Kiri · Tengah · Kanan). Tiap modul juga bisa diatur per zona di Susunan Modul"
+                    : "3 zones (Left · Center · Right). Assign any module per zone in Modules & Order"
+                  : isVerticalEdge
                   ? isId
-                    ? "System tray & jam tetap rapi di ujung bawah"
+                    ? "System tray & jam tetap di ujung bawah"
                     : "System tray & clock stay anchored at the bottom edge"
                   : isId
-                  ? "System tray & jam tetap rapi di ujung kanan"
-                  : "System tray & clock stay anchored at the far edge"}
+                  ? "System tray & jam tetap di ujung kanan"
+                  : "System tray & clock stay anchored at the far right edge"}
               </span>
             </div>
             <div
@@ -372,28 +386,41 @@ export const NavbarShapeCard: React.FC<NavbarShapeCardProps> = ({
                   : "bg-white/[0.05] border-white/[0.06]"
               }`}
             >
-              {(["center", "left"] as NavbarFullWidthAlign[]).map((alignOpt) => {
+              {(["left", "center", "right"] as NavbarFullWidthAlign[]).map((alignOpt) => {
                 const active = fullWidthAlign === alignOpt;
+                // Lucide names Align* by the axis bar orientation: Vertical = left/center/right, Horizontal = top/middle/bottom.
                 const Icon =
-                  alignOpt === "center"
+                  alignOpt === "left"
                     ? isVerticalEdge
-                      ? AlignCenterVertical
-                      : AlignCenterHorizontal
+                      ? AlignStartHorizontal
+                      : AlignStartVertical
+                    : alignOpt === "right"
+                    ? isVerticalEdge
+                      ? AlignEndHorizontal
+                      : AlignEndVertical
                     : isVerticalEdge
-                    ? AlignStartVertical
-                    : AlignStartHorizontal;
+                    ? AlignCenterHorizontal
+                    : AlignCenterVertical;
                 const label =
-                  alignOpt === "center"
-                    ? isId
-                      ? "Tengah"
-                      : "Center"
-                    : isVerticalEdge
-                    ? isId
-                      ? "Atas"
-                      : "Top"
+                  alignOpt === "left"
+                    ? isVerticalEdge
+                      ? isId
+                        ? "Atas"
+                        : "Top"
+                      : isId
+                      ? "Kiri"
+                      : "Left"
+                    : alignOpt === "right"
+                    ? isVerticalEdge
+                      ? isId
+                        ? "Bawah"
+                        : "Bottom"
+                      : isId
+                      ? "Kanan"
+                      : "Right"
                     : isId
-                    ? "Kiri"
-                    : "Left";
+                    ? "Tengah"
+                    : "Center";
                 return (
                   <button
                     key={alignOpt}

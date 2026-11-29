@@ -187,6 +187,7 @@ fn set_window_last_rect(label: &str, rect: (i32, i32, i32, i32)) {
 }
 
 fn clear_window_nav_state(label: &str) {
+    crate::navbar_appbar::remove_appbar(label);
     hit_geoms()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -199,6 +200,47 @@ fn clear_window_nav_state(label: &str) {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .remove(label);
+}
+
+fn sync_window_appbar_for_geom(label: &str, geom: &NavbarHitGeometry) {
+    let is_vertical = geom.position == "left" || geom.position == "right";
+    let thickness_css = if is_vertical {
+        geom.dock_width
+    } else {
+        geom.dock_height
+    };
+    let thickness_phys = (thickness_css * geom.scale_factor.max(1.0)).round() as i32;
+    let gen = NAVBAR_LIFECYCLE_GEN.load(Ordering::SeqCst);
+    crate::navbar_appbar::sync_navbar_appbar(
+        label,
+        NAVBAR_ENABLED.load(Ordering::SeqCst),
+        geom.is_full_width,
+        geom.auto_hide_enabled,
+        &geom.position,
+        geom.mon_rect,
+        thickness_phys,
+        gen,
+    );
+}
+
+pub fn mark_navbar_exiting() {
+    let gen = NAVBAR_LIFECYCLE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    NAVBAR_ENABLED.store(false, Ordering::SeqCst);
+    crate::navbar_appbar::invalidate_appbar_generation(gen);
+}
+
+pub fn resync_all_navbar_appbars() {
+    if !NAVBAR_ENABLED.load(Ordering::SeqCst) {
+        crate::navbar_appbar::remove_all_appbars();
+        return;
+    }
+    let snapshot: Vec<(String, NavbarHitGeometry)> = {
+        let map = hit_geoms().lock().unwrap_or_else(|e| e.into_inner());
+        map.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
+    };
+    for (label, geom) in snapshot {
+        sync_window_appbar_for_geom(&label, &geom);
+    }
 }
 
 pub fn get_primary_navbar_mon_rect() -> Option<(i32, i32, i32, i32)> {
@@ -1553,6 +1595,7 @@ fn build_navbar_webview_window(
     win.on_window_event(move |event| match event {
         tauri::WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
+            crate::navbar_appbar::remove_appbar(&label_for_ev);
             #[cfg(windows)]
             if let Ok(raw_hwnd) = nw.hwnd() {
                 remove_appbar_if_registered(HWND(raw_hwnd.0));
@@ -1565,6 +1608,7 @@ fn build_navbar_webview_window(
             let _ = nw.hide();
         }
         tauri::WindowEvent::Destroyed => {
+            crate::navbar_appbar::remove_appbar(&label_for_ev);
             if label_for_ev == "navbar" {
                 NAVBAR_WINDOW_READY.store(false, Ordering::SeqCst);
             }
@@ -1836,6 +1880,8 @@ pub fn hide_navbar_window(app: &tauri::AppHandle) {
     let gen = NAVBAR_LIFECYCLE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
     NAVBAR_ENABLED.store(false, Ordering::SeqCst);
     NAVBAR_WINDOW_READY.store(false, Ordering::SeqCst);
+    crate::navbar_appbar::invalidate_appbar_generation(gen);
+    crate::navbar_appbar::remove_all_appbars();
     crate::window_preview::clear_window_previews();
 
     for (label, w) in app.webview_windows() {
@@ -1901,13 +1947,15 @@ fn set_window_auto_hide_state(
     auto_hide_enabled: Option<bool>,
 ) {
     let enabled = auto_hide_enabled.unwrap_or(auto_hide);
-    {
+    let geom_snapshot = {
         let mut map = hit_geoms().lock().unwrap_or_else(|e| e.into_inner());
         let g = map.entry(label.to_string()).or_default();
         g.auto_hide = auto_hide;
         g.auto_hide_enabled = enabled;
         g.is_dock_hidden = is_hidden;
-    }
+        g.clone()
+    };
+    sync_window_appbar_for_geom(label, &geom_snapshot);
     request_overlap_recheck();
     crate::backdrop_blur::set_window_acrylic_hidden(label, auto_hide && is_hidden);
 }
@@ -2096,6 +2144,7 @@ pub fn sync_navbar_bounds(
     is_anchored: Option<bool>,
     is_full_width: Option<bool>,
     full_width_align: Option<String>,
+    auto_hide_enabled: Option<bool>,
     overhead: Option<f64>,
     extra_width: Option<f64>,
     monitor_id: Option<String>,
@@ -2200,10 +2249,10 @@ pub fn sync_navbar_bounds(
             mon_pos.x + mon_size.width as i32,
             mon_pos.y + mon_size.height as i32,
         );
-        let full_width_align_str = if full_width_align.as_deref() == Some("left") {
-            "left".to_string()
-        } else {
-            "center".to_string()
+        let full_width_align_str = match full_width_align.as_deref() {
+            Some("left") => "left".to_string(),
+            Some("right") => "right".to_string(),
+            _ => "center".to_string(),
         };
         let effective_dist = if is_anchored_bool { 0.0 } else { distance_from_edge };
         let (prev_mon_rect, geom_changed, geom_snapshot) = {
@@ -2224,6 +2273,9 @@ pub fn sync_navbar_bounds(
             g.is_anchored = is_anchored_bool;
             g.is_full_width = is_full_width_bool;
             g.full_width_align = full_width_align_str;
+            if let Some(ah) = auto_hide_enabled {
+                g.auto_hide_enabled = ah;
+            }
             g.scale_factor = scale_factor;
             g.mon_rect = new_mon_rect;
             (old_mon, changed, g.clone())
@@ -2343,12 +2395,17 @@ pub fn sync_navbar_bounds(
             crate::backdrop_blur::keep_acrylic_below_window(&label, raw_hwnd.0 as isize);
         }
 
+        // Refresh native taskbar visibility BEFORE syncing our AppBar so switching monitors
+        // with hideWindowsTaskbar ON updates ABS_AUTOHIDE before ABM_QUERYPOS runs.
         if label == "navbar"
             && (mode_changed || prev_mon_rect != new_mon_rect)
             && crate::taskbar_manager::get_windows_taskbar_hidden()
         {
             crate::taskbar_manager::refresh_taskbar_visibility();
         }
+        // Re-read freshest geometry after SetWindowPos so concurrent auto-hide updates are never clobbered.
+        let latest_geom = get_window_hit_geom(&label);
+        sync_window_appbar_for_geom(&label, &latest_geom);
     } else if label == "navbar" {
         crate::taskbar_manager::set_taskbar_visible(true);
     }

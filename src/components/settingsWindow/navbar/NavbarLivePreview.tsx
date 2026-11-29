@@ -32,6 +32,10 @@ export const NavbarLivePreview: React.FC<NavbarLivePreviewProps> = ({
       ? isVerticalPos
         ? tx(lang, "Top", "Atas")
         : tx(lang, "Left", "Kiri")
+      : config.fullWidthAlign === "right"
+      ? isVerticalPos
+        ? tx(lang, "Bottom", "Bawah")
+        : tx(lang, "Right", "Kanan")
       : tx(lang, "Center", "Tengah");
   const positionLabel =
     config.position === "bottom"
@@ -62,7 +66,7 @@ export const NavbarLivePreview: React.FC<NavbarLivePreviewProps> = ({
           const wC = zoneC?.offsetWidth || 0;
           const sumW = wA + wB + wC + 56;
           const symmetricCenterW =
-            config.fullWidthAlign === "left"
+            config.fullWidthAlign === "left" || config.fullWidthAlign === "right"
               ? sumW
               : wB + 2 * Math.max(wA, wC) + 56;
           const virtualW = Math.max(920, sumW, symmetricCenterW);

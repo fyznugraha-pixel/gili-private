@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect, useLayoutEffect, useId } from "reac
 import { invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
 import { motion } from "framer-motion";
-import { NavbarConfig } from "../../types/navbar";
+import { NavbarConfig, NavbarFullWidthAlign } from "../../types/navbar";
 import { saveNavbarConfig } from "../../services/navbarConfigService";
 import { useNotchTheme } from "../../hooks/useNotchTheme";
 import {
@@ -91,7 +91,10 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
     const isAnchored = config.shape === "anchored";
     const isFullWidth = config.shape === "fullWidth";
     const isEdgeFlush = isAnchored || isFullWidth;
-    const fullWidthAlign = config.fullWidthAlign === "left" ? "left" : "center";
+    const fullWidthAlign: NavbarFullWidthAlign =
+      config.fullWidthAlign === "left" || config.fullWidthAlign === "right"
+        ? config.fullWidthAlign
+        : "center";
     const effectiveHidden = Boolean(isHidden && !isPreview);
     const pos = config.position || "bottom";
     const isTop = pos === "top";
@@ -279,39 +282,11 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
               const targetIds = getIdsForSlot(target.id);
               const nextModules = curCfg.modules.map((m) => ({ ...m }));
 
-              const targetRep = nextModules.find((m) =>
-                targetIds.includes(m.id)
-              );
+              const targetRep =
+                nextModules.find((m) => m.id === target.id) ??
+                nextModules.find((m) => targetIds.includes(m.id));
               if (targetRep) {
-                const curMoveStartToCenter =
-                  curCfg.shape === "fullWidth" &&
-                  curCfg.fullWidthAlign !== "left" &&
-                  !curCfg.modules.some(
-                    (m) =>
-                      (m.group || 1) === 1 &&
-                      m.enabled &&
-                      (m.id === "pinnedApps" || m.id === "runningApps")
-                  );
-
-                // In Full-Width Center mode, startSearch sits visually in the center cluster
-                // even though its config group is 1; skip no-op swaps with far-left Group 1
-                // widgets and route drags across startSearch into Group 2 so widgets never trap
-                // or teleport back to the far-left edge.
-                if (
-                  curMoveStartToCenter &&
-                  drag.id === "startSearch" &&
-                  (targetRep.group || 1) === 1
-                ) {
-                  continue;
-                }
-
-                const targetGroup =
-                  curMoveStartToCenter &&
-                  drag.id !== "startSearch" &&
-                  target.id === "startSearch"
-                    ? 2
-                    : targetRep.group;
-
+                const targetGroup = targetRep.group;
                 const extracted = nextModules
                   .filter((m) => movingIds.includes(m.id))
                   .map((m) => ({ ...m, group: targetGroup }));
@@ -319,30 +294,15 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
                   (m) => !movingIds.includes(m.id)
                 );
 
-                let insertAt = -1;
-                if (
-                  curMoveStartToCenter &&
-                  drag.id !== "startSearch" &&
-                  target.id === "startSearch"
-                ) {
-                  const firstGroup2Idx = remaining.findIndex(
-                    (m) => (m.group || 2) === 2
-                  );
-                  insertAt =
-                    firstGroup2Idx !== -1 ? firstGroup2Idx : remaining.length;
-                } else {
-                  const targetIndices = remaining
-                    .map((m, idx) => (targetIds.includes(m.id) ? idx : -1))
-                    .filter((idx) => idx !== -1);
-                  if (targetIndices.length > 0) {
-                    insertAt =
-                      fromSlotIdx < i
-                        ? targetIndices[targetIndices.length - 1] + 1
-                        : targetIndices[0];
-                  }
-                }
+                const targetIndices = remaining
+                  .map((m, idx) => (targetIds.includes(m.id) ? idx : -1))
+                  .filter((idx) => idx !== -1);
 
-                if (insertAt !== -1) {
+                if (targetIndices.length > 0) {
+                  const insertAt =
+                    fromSlotIdx < i
+                      ? targetIndices[targetIndices.length - 1] + 1
+                      : targetIndices[0];
                   remaining.splice(insertAt, 0, ...extracted);
                   const changed =
                     remaining.length !== curCfg.modules.length ||
@@ -515,7 +475,17 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
           const sB = measureZone(fwZoneBRef.current);
           const sC = measureZone(fwZoneCRef.current);
           const nonEmptyCount = [sA, sB, sC].filter((n) => n > 0).length;
-          const needed = sA + sB + sC + Math.max(0, nonEmptyCount - 1) * 12;
+          const interstitial =
+            fullWidthAlign === "right"
+              ? sA > 0 && sC > 0
+                ? 30
+                : 0
+              : fullWidthAlign === "center"
+              ? Math.max(0, nonEmptyCount - 1) * 16
+              : sA > 0 && sC > 0
+              ? 12
+              : 0;
+          const needed = sA + sB + sC + interstitial;
           const nextFit =
             avail > 0 && needed > avail
               ? Math.max(0.55, Number((avail / needed).toFixed(3)))
@@ -1062,37 +1032,33 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
     };
 
     const group1Modules = config.modules.filter((m) => (m.group || 1) === 1 && m.enabled);
+    const group2Modules = config.modules.filter((m) => (m.group || 2) === 2 && m.enabled);
     const useSplitCenter = isFullWidth && fullWidthAlign === "center";
     const coreAppsInGroup1 = group1Modules.some(
       (m) => m.id === "pinnedApps" || m.id === "runningApps"
     );
-    // In Full-Width Center mode (Windows 11 style), startSearch joins the centered Group 2 app cluster
-    // while other Group 1 widgets stay anchored on the leading edge. When a preset places pinnedApps or
-    // runningApps inside Group 1, keep Group 1 together so apps never detach from Start or drop out.
-    const moveStartToCenter = useSplitCenter && !coreAppsInGroup1;
+    // Exclude deduplicated core app entries in Group 2 when Group 1 already renders PinnedAppsGroup.
+    const hasGroup2Content =
+      group2Modules.some(
+        (m) => !(coreAppsInGroup1 && (m.id === "pinnedApps" || m.id === "runningApps"))
+      ) || Boolean(extraModules);
+    // In Full-Width Center (3-zone) mode, honor Group 1 (Left), Group 2 (Center), Group 3 (Right)
+    // literally so every module's Kiri / Tengah / Kanan zone button matches its on-screen zone.
+    // Only promote Group 1 into Center when Group 2 is completely empty so Center is never blank.
+    const promoteGroup1ToCenter = useSplitCenter && group1Modules.length > 0 && !hasGroup2Content;
 
     const group1Nodes = useSplitCenter
       ? []
       : group1Modules.map(renderModuleNode).filter(Boolean);
-    const fwLeftNodes = useSplitCenter
-      ? (moveStartToCenter
-          ? group1Modules.filter((m) => m.id !== "startSearch")
-          : group1Modules
-        )
-          .map(renderModuleNode)
-          .filter(Boolean)
-      : [];
-    const fwCenterStartNodes = moveStartToCenter
-      ? group1Modules
-          .filter((m) => m.id === "startSearch")
-          .map(renderModuleNode)
-          .filter(Boolean)
+    const fwLeftNodes =
+      useSplitCenter && !promoteGroup1ToCenter
+        ? group1Modules.map(renderModuleNode).filter(Boolean)
+        : [];
+    const fwCenterStartNodes = promoteGroup1ToCenter
+      ? group1Modules.map(renderModuleNode).filter(Boolean)
       : [];
 
-    const group2Nodes = config.modules
-      .filter((m) => (m.group || 2) === 2 && m.enabled)
-      .map(renderModuleNode)
-      .filter(Boolean);
+    const group2Nodes = group2Modules.map(renderModuleNode).filter(Boolean);
 
     if (extraModules) {
       group2Nodes.push(
@@ -1308,6 +1274,59 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
                   {group3Nodes}
                 </div>
               </div>
+            </div>
+          ) : fullWidthAlign === "right" ? (
+            <div
+              style={fwOverflowStyle}
+              className={`relative z-[2] flex ${
+                isVertical ? "flex-col w-full h-full justify-end" : "flex-row w-full justify-end"
+              } items-center gap-2 shrink-0`}
+            >
+              {(group1Nodes.length > 0 || group2Nodes.length > 0) && (
+                <div
+                  ref={fwZoneARef}
+                  data-dock-zone="a"
+                  className={`flex ${
+                    isVertical ? "flex-col w-full h-max" : "flex-row w-max"
+                  } items-center shrink-0 ${spacingClass}`}
+                >
+                  {group1Nodes.length > 0 && (
+                    <div
+                      className={`flex ${
+                        isVertical ? "flex-col w-full" : "flex-row"
+                      } items-center gap-1 shrink-0`}
+                    >
+                      {group1Nodes}
+                    </div>
+                  )}
+                  {group1Nodes.length > 0 && group2Nodes.length > 0 && <Separator />}
+                  {group2Nodes.length > 0 && (
+                    <div
+                      className={`flex ${
+                        isVertical ? "flex-col w-full" : "flex-row"
+                      } items-center gap-1 shrink-0`}
+                    >
+                      {group2Nodes}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {(group1Nodes.length > 0 || group2Nodes.length > 0) && group3Nodes.length > 0 && (
+                <Separator />
+              )}
+
+              {group3Nodes.length > 0 && (
+                <div
+                  ref={fwZoneCRef}
+                  data-dock-zone="c"
+                  className={`flex ${
+                    isVertical ? "flex-col w-full h-max" : "flex-row w-max"
+                  } items-center gap-1 shrink-0`}
+                >
+                  {group3Nodes}
+                </div>
+              )}
             </div>
           ) : (
             <div

@@ -23,10 +23,10 @@ const CHANGELOG: ChangelogEntry[] = [
     highlights: [
       {
         icon: <PanelBottom size={14} />,
-        titleId: "Opsi Taskbar Lebar Penuh (Full Width) Ala Windows & Pencarian Pengaturan Taskbar",
-        titleEn: "Full-Width Edge-to-Edge Taskbar Mode & Global Settings Search",
-        descId: "Menambahkan bentuk bingkai ketiga Penuh (Full Width) pada Gili Taskbar yang membentang ujung-ke-ujung dengan sudut 0px dan tanpa celah tepi di samping opsi Nempel dan Melayang. Dilengkapi pilihan Posisi Ikon Aplikasi Tengah (gaya Windows 11) atau Kiri/Atas (gaya Windows 10) dengan System Tray dan jam tetap terkunci di ujung layar, dukungan penuh keempat sisi layar, multi-monitor beda DPI, Live Preview, preset, dan kode bagikan GILI-STYLE1. Pengaturan utama Taskbar kini juga langsung muncul dan dapat diubah dari kotak Pencarian Pengaturan global.",
-        descEn: "Adds Full Width as a third Gili Taskbar frame shape alongside Anchored and Floating, spanning edge-to-edge with 0px corner radius and zero edge gap. Includes Center (Windows 11 style) and Left/Top (Windows 10 style) app alignment with System Tray and clock anchored to the far edge, support for all four screen edges, mixed-DPI multi-monitor setups, Live Preview, saved presets, and GILI-STYLE1 style sharing. Core Taskbar controls are now also indexed and directly adjustable from global Settings Search.",
+        titleId: "Opsi Taskbar Lebar Penuh (Full Width) Ala Windows, 3 Zona Modul & Pencarian Taskbar",
+        titleEn: "Full-Width Edge-to-Edge Taskbar, 3-Zone Module Placement & Global Search",
+        descId: "Menambahkan bentuk bingkai ketiga Penuh (Full Width) pada Gili Taskbar yang membentang ujung-ke-ujung (radius 0px, celah 0px) dan otomatis menyisihkan ruang kerja Windows (AppBar) saat Auto-Hide mati agar jendela maximize tidak tertimpa. Dilengkapi pilihan posisi isi Kiri, Tengah (3 zona), atau Kanan, pemilih zona Kiri/Tengah/Kanan di setiap modul pada Susunan Modul, dukungan 4 sisi layar & multi-monitor beda DPI, Live Preview, preset, kode bagikan GILI-STYLE1, serta pencarian pengaturan Taskbar di kotak pencarian global.",
+        descEn: "Adds Full Width as a third Gili Taskbar frame shape spanning edge-to-edge (0px corner radius, 0px edge gap) with automatic Windows AppBar work-area reservation when Auto-Hide is off so maximized windows are never covered. Includes Left, Center (3-zone), and Right alignment options, per-module Left/Center/Right zone controls across all core and custom modules, full 4-edge and mixed-DPI multi-monitor support, Live Preview, presets, GILI-STYLE1 sharing, and global Settings Search indexing.",
         badge: "new",
       },
       {

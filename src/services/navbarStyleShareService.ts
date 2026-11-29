@@ -145,9 +145,13 @@ export function sanitizeNavbarStylePatch(
       ? raw.shape
       : fbShape;
   const fbAlign: NavbarFullWidthAlign =
-    fallbackConfig.fullWidthAlign === "left" ? "left" : "center";
+    fallbackConfig.fullWidthAlign === "left" || fallbackConfig.fullWidthAlign === "right"
+      ? fallbackConfig.fullWidthAlign
+      : "center";
   const fullWidthAlign: NavbarFullWidthAlign =
-    raw.fullWidthAlign === "left" || raw.fullWidthAlign === "center"
+    raw.fullWidthAlign === "left" ||
+    raw.fullWidthAlign === "center" ||
+    raw.fullWidthAlign === "right"
       ? raw.fullWidthAlign
       : fbAlign;
 

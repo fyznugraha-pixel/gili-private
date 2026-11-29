@@ -72,7 +72,7 @@ async function runTests() {
       appLabels: true,
     });
 
-    // 1b. Full-Width shape + left alignment round-trip
+    // 1b. Full-Width shape + left & right alignment round-trip
     const fwCode = shareService.encodeNavbarStyleCode(
       { ...senderConfig, shape: "fullWidth", fullWidthAlign: "left" },
       "Windows Full Bar"
@@ -80,6 +80,14 @@ async function runTests() {
     const parsedFw = shareService.parseNavbarStyleShareInput(fwCode);
     assert.equal(parsedFw.style.shape, "fullWidth");
     assert.equal(parsedFw.style.fullWidthAlign, "left");
+
+    const fwRightCode = shareService.encodeNavbarStyleCode(
+      { ...senderConfig, shape: "fullWidth", fullWidthAlign: "right" },
+      "Right Full Bar"
+    );
+    const parsedFwRight = shareService.parseNavbarStyleShareInput(fwRightCode);
+    assert.equal(parsedFwRight.style.shape, "fullWidth");
+    assert.equal(parsedFwRight.style.fullWidthAlign, "right");
 
     // Strict allowlist check: no non-style keys may appear in exported/imported patch
     for (const forbiddenKey of [

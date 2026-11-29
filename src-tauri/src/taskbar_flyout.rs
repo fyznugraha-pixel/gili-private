@@ -310,7 +310,10 @@ fn compute_fallback_trigger_rect_for_geom(
     } else {
         geom.distance_from_edge.max(0.0)
     };
-    let is_fw_center = geom.is_full_width && geom.full_width_align != "left";
+    let is_fw_center = geom.is_full_width
+        && geom.full_width_align != "left"
+        && geom.full_width_align != "right";
+    let is_fw_right = geom.is_full_width && geom.full_width_align == "right";
 
     let (pill_x, pill_y) = match pos_str.as_str() {
         "top" => (((nav_w - dock_w) / 2.0).max(0.0), edge_dist),
@@ -327,15 +330,28 @@ fn compute_fallback_trigger_rect_for_geom(
 
     let trigger_rect = if is_horizontal {
         let center_x = (nav_w / 2.0 - 18.0).max(0.0);
+        let right_app_x = pill_x + (dock_w - 280.0).max(14.0);
         match target {
             "start" => Some(FlyoutTriggerRect {
-                x: if is_fw_center { center_x } else { pill_x + 14.0 },
+                x: if is_fw_center {
+                    center_x
+                } else if is_fw_right {
+                    right_app_x
+                } else {
+                    pill_x + 14.0
+                },
                 y: pill_y,
                 width: 36.0,
                 height: dock_h,
             }),
             "search" => Some(FlyoutTriggerRect {
-                x: if is_fw_center { center_x } else { pill_x + 52.0 },
+                x: if is_fw_center {
+                    center_x
+                } else if is_fw_right {
+                    (right_app_x + 38.0).min((nav_w - 36.0).max(0.0))
+                } else {
+                    pill_x + 52.0
+                },
                 y: pill_y,
                 width: 36.0,
                 height: dock_h,
@@ -362,16 +378,29 @@ fn compute_fallback_trigger_rect_for_geom(
         }
     } else {
         let center_y = (nav_h / 2.0 - 18.0).max(0.0);
+        let bottom_app_y = pill_y + (dock_h - 280.0).max(14.0);
         match target {
             "start" => Some(FlyoutTriggerRect {
                 x: pill_x,
-                y: if is_fw_center { center_y } else { pill_y + 14.0 },
+                y: if is_fw_center {
+                    center_y
+                } else if is_fw_right {
+                    bottom_app_y
+                } else {
+                    pill_y + 14.0
+                },
                 width: dock_w,
                 height: 36.0,
             }),
             "search" => Some(FlyoutTriggerRect {
                 x: pill_x,
-                y: if is_fw_center { center_y } else { pill_y + 52.0 },
+                y: if is_fw_center {
+                    center_y
+                } else if is_fw_right {
+                    (bottom_app_y + 38.0).min((nav_h - 36.0).max(0.0))
+                } else {
+                    pill_y + 52.0
+                },
                 width: dock_w,
                 height: 36.0,
             }),
@@ -1713,6 +1742,13 @@ mod tests {
         let (start_left, _) = compute_fallback_trigger_rect_for_geom(1920.0, 460.0, &geom, "start");
         let start_left = start_left.expect("start trigger");
         assert!((start_left.x - 14.0).abs() < 0.01);
+
+        // Full-Width Right anchors Start near the right-side app cluster (left of System Tray)
+        geom.full_width_align = "right".to_string();
+        let (start_right, _) =
+            compute_fallback_trigger_rect_for_geom(1920.0, 460.0, &geom, "start");
+        let start_right = start_right.expect("start trigger");
+        assert!(start_right.x > 1500.0 && start_right.x < 1750.0);
 
         // Vertical 48px dock preserves 48px thickness instead of inflating to 80px
         let vert_geom = crate::navbar_window::NavbarHitGeometry {

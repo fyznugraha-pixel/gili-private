@@ -125,6 +125,10 @@ export const NavbarStyleSummaryCard: React.FC<NavbarStyleSummaryCardProps> = ({
                   ? isId
                     ? "Kiri"
                     : "Left"
+                  : styleData.fullWidthAlign === "right"
+                  ? isId
+                    ? "Kanan"
+                    : "Right"
                   : isId
                   ? "Tengah"
                   : "Center"

@@ -136,6 +136,7 @@ export const NavbarApp: React.FC = () => {
     isAnchored: boolean;
     isFullWidth: boolean;
     fullWidthAlign: string;
+    autoHideEnabled: boolean;
     dist: number;
     style: string;
     opacity: number;
@@ -150,6 +151,7 @@ export const NavbarApp: React.FC = () => {
     isAnchored: false,
     isFullWidth: false,
     fullWidthAlign: "center",
+    autoHideEnabled: false,
     dist: 0,
     style: "",
     opacity: -1,
@@ -440,6 +442,7 @@ export const NavbarApp: React.FC = () => {
         isAnchored: false,
         isFullWidth: false,
         fullWidthAlign: "center",
+        autoHideEnabled: false,
         dist: 0,
         style: "",
         opacity: -1,
@@ -533,7 +536,11 @@ export const NavbarApp: React.FC = () => {
       const pos = config.position || "bottom";
       const mon = config.monitorId || "all";
       const isFullWidthBool = config.shape === "fullWidth";
-      const fullWidthAlignVal = config.fullWidthAlign === "left" ? "left" : "center";
+      const fullWidthAlignVal =
+        config.fullWidthAlign === "left" || config.fullWidthAlign === "right"
+          ? config.fullWidthAlign
+          : "center";
+      const autoHideEnabledBool = Boolean(config.autoHide);
       const isAnchoredBool = config.shape === "anchored" || isFullWidthBool;
       const currentDist = isAnchoredBool ? 0 : config.distanceFromEdge ?? 14;
       const styleVal = resolvedSurfaceTheme
@@ -555,7 +562,8 @@ export const NavbarApp: React.FC = () => {
       const isAnchoredChange =
         isAnchoredBool !== lastSyncRef.current.isAnchored ||
         isFullWidthBool !== lastSyncRef.current.isFullWidth ||
-        fullWidthAlignVal !== lastSyncRef.current.fullWidthAlign;
+        fullWidthAlignVal !== lastSyncRef.current.fullWidthAlign ||
+        autoHideEnabledBool !== lastSyncRef.current.autoHideEnabled;
       const isDistChange = currentDist !== lastSyncRef.current.dist;
       const isLookChange =
         styleVal !== lastSyncRef.current.style ||
@@ -580,6 +588,7 @@ export const NavbarApp: React.FC = () => {
           isAnchored: isAnchoredBool,
           isFullWidth: isFullWidthBool,
           fullWidthAlign: fullWidthAlignVal,
+          autoHideEnabled: autoHideEnabledBool,
           dist: currentDist,
           style: styleVal,
           opacity: opacityVal,
@@ -595,6 +604,7 @@ export const NavbarApp: React.FC = () => {
             isAnchored: isAnchoredBool,
             isFullWidth: isFullWidthBool,
             fullWidthAlign: fullWidthAlignVal,
+            autoHideEnabled: autoHideEnabledBool,
             overhead,
             extraWidth,
             monitorId: mon,
@@ -621,6 +631,7 @@ export const NavbarApp: React.FC = () => {
       config.position,
       config.shape,
       config.fullWidthAlign,
+      config.autoHide,
       config.distanceFromEdge,
       config.monitorId,
       config.enabled,

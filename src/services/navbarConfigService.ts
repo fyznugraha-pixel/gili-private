@@ -210,7 +210,10 @@ export function normalizeNavbarConfig(raw: unknown): NavbarConfig {
 
   const shape =
     r.shape === "anchored" || r.shape === "fullWidth" ? r.shape : "floating";
-  const fullWidthAlign = r.fullWidthAlign === "left" ? "left" : "center";
+  const fullWidthAlign =
+    r.fullWidthAlign === "left" || r.fullWidthAlign === "right"
+      ? r.fullWidthAlign
+      : "center";
   const position =
     r.position === "top" || r.position === "left" || r.position === "right"
       ? r.position

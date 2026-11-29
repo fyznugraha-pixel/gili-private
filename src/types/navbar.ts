@@ -1,5 +1,5 @@
 export type NavbarShape = "anchored" | "floating" | "fullWidth";
-export type NavbarFullWidthAlign = "center" | "left";
+export type NavbarFullWidthAlign = "left" | "center" | "right";
 export type NavbarPosition = "bottom" | "top" | "left" | "right";
 export type NavbarStyle = "solid" | "liquid" | "followNotch";
 export type NavbarBackground = "followNotch" | "black" | "custom";

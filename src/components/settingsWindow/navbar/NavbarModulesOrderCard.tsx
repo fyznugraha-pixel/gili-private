@@ -173,17 +173,65 @@ export const NavbarModulesOrderCard: React.FC<NavbarModulesOrderCardProps> = ({
     onChange({ modules: nextModules });
   };
 
-  const handleCycleGroup = (id: string) => {
+  const handleSetGroup = (id: string, group: 1 | 2 | 3) => {
+    const syncCoreApps = id === "pinnedApps" || id === "runningApps";
     const nextModules = config.modules.map((m) =>
-      m.id === id
-        ? {
-            ...m,
-            group: ((m.group % 3) + 1) as 1 | 2 | 3,
-          }
+      m.id === id || (syncCoreApps && (m.id === "pinnedApps" || m.id === "runningApps"))
+        ? { ...m, group }
         : m
     );
     onChange({ modules: nextModules });
   };
+
+  const isFullWidth = config.shape === "fullWidth";
+  const isVerticalEdge = config.position === "left" || config.position === "right";
+  const zoneOptions: { value: 1 | 2 | 3; label: string; tip: string }[] = isVerticalEdge
+    ? [
+        {
+          value: 1,
+          label: tx(lang, "Top", "Atas"),
+          tip: isFullWidth
+            ? tx(lang, "Place in Top zone", "Taruh di zona Atas")
+            : tx(lang, "Group 1 (Top section)", "Grup 1 (Bagian Atas)"),
+        },
+        {
+          value: 2,
+          label: tx(lang, "Center", "Tengah"),
+          tip: isFullWidth
+            ? tx(lang, "Place in Center zone", "Taruh di zona Tengah")
+            : tx(lang, "Group 2 (Center section)", "Grup 2 (Bagian Tengah)"),
+        },
+        {
+          value: 3,
+          label: tx(lang, "Bottom", "Bawah"),
+          tip: isFullWidth
+            ? tx(lang, "Place in Bottom zone", "Taruh di zona Bawah")
+            : tx(lang, "Group 3 (Bottom section)", "Grup 3 (Bagian Bawah)"),
+        },
+      ]
+    : [
+        {
+          value: 1,
+          label: tx(lang, "Left", "Kiri"),
+          tip: isFullWidth
+            ? tx(lang, "Place in Left zone", "Taruh di zona Kiri")
+            : tx(lang, "Group 1 (Left section)", "Grup 1 (Bagian Kiri)"),
+        },
+        {
+          value: 2,
+          label: tx(lang, "Center", "Tengah"),
+          tip: isFullWidth
+            ? tx(lang, "Place in Center zone", "Taruh di zona Tengah")
+            : tx(lang, "Group 2 (Center section)", "Grup 2 (Bagian Tengah)"),
+        },
+        {
+          value: 3,
+          label: tx(lang, "Right", "Kanan"),
+          tip: isFullWidth
+            ? tx(lang, "Place in Right zone", "Taruh di zona Kanan")
+            : tx(lang, "Group 3 (Right section)", "Grup 3 (Bagian Kanan)"),
+        },
+      ];
 
   const handleDragStart = (e: React.DragEvent, index: number) => {
     setDragIndex(index);
@@ -293,7 +341,7 @@ export const NavbarModulesOrderCard: React.FC<NavbarModulesOrderCardProps> = ({
               onDragOver={(e) => handleDragOver(e, idx)}
               onDrop={(e) => handleDrop(e, idx)}
               onDragEnd={handleDragEnd}
-              className={`flex items-center gap-3 rounded-[14px] border transition-all select-none ${
+              className={`flex flex-wrap items-center gap-x-3 gap-y-2 rounded-[14px] border transition-all select-none ${
                 isCore ? "min-h-[56px] px-3.5 py-2" : "px-3 py-2.5"
               } ${
                 isDragging ? "opacity-45 scale-[0.99]" : "opacity-100"
@@ -305,6 +353,8 @@ export const NavbarModulesOrderCard: React.FC<NavbarModulesOrderCardProps> = ({
                   : "bg-[#181920] border-white/[0.06] hover:bg-[#1e2029]"
               }`}
             >
+              {/* 1-3. Drag Handle, Preview & Name (stays readable without collapsing to 0px) */}
+              <div className="flex items-center gap-3 flex-1 min-w-[240px]">
               {/* 1. Drag Handle */}
               <Tooltip
                 content={tx(lang, "Drag to reorder", "Tarik untuk mengubah urutan")}
@@ -406,7 +456,7 @@ export const NavbarModulesOrderCard: React.FC<NavbarModulesOrderCardProps> = ({
               )}
 
               {/* 3. Name & Description */}
-              <div className="flex-1 min-w-0">
+              <div className="flex-1 min-w-[110px]">
                 <div
                   className={`text-[13.5px] font-semibold leading-snug ${
                     isLightMode ? "text-neutral-900" : "text-[#f2f3f7]"
@@ -422,33 +472,50 @@ export const NavbarModulesOrderCard: React.FC<NavbarModulesOrderCardProps> = ({
                   {desc}
                 </div>
               </div>
+              </div>
 
               {/* 4. Right Controls */}
-              <div className="flex items-center gap-2 shrink-0">
-                {isCore ? (
-                  <Tooltip
-                    content={tx(
-                      lang,
-                      "Click to switch group (Group 1 / 2 / 3)",
-                      "Klik untuk memindahkan grup (Group 1 / 2 / 3)"
-                    )}
-                    allowFlip
-                    isLightMode={isLightMode}
-                    wrapperClassName="shrink-0"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => handleCycleGroup(m.id)}
-                      className={`font-semibold text-[11px] px-2.5 py-1.5 rounded-[9px] border transition-colors cursor-pointer ${
-                        isLightMode
-                          ? "text-blue-700 bg-blue-500/10 border-blue-500/25 hover:border-blue-500/50"
-                          : "text-[#8db8ff] bg-[#111829] border-[#1c2438] hover:border-[#2f8bff]/50"
-                      }`}
-                    >
-                      Group {m.group}
-                    </button>
-                  </Tooltip>
-                ) : (
+              <div className="flex flex-wrap items-center justify-end gap-2 ml-auto">
+                {/* Per-module 3-zone selector (Left / Center / Right) for ALL core & custom modules */}
+                <div
+                  role="group"
+                  aria-label={tx(lang, `Zone for ${title}`, `Zona untuk ${title}`)}
+                  className={`inline-flex items-center rounded-[8px] p-[2px] border shrink-0 ${
+                    isLightMode
+                      ? "bg-black/[0.05] border-black/[0.08]"
+                      : "bg-[#111520] border-[#1e2436]"
+                  }`}
+                >
+                  {zoneOptions.map((zone) => {
+                    const active = (m.group || 2) === zone.value;
+                    return (
+                      <Tooltip
+                        key={zone.value}
+                        content={zone.tip}
+                        allowFlip
+                        isLightMode={isLightMode}
+                        wrapperClassName="shrink-0"
+                      >
+                        <button
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => handleSetGroup(m.id, zone.value)}
+                          className={`h-[24px] px-2 rounded-[6px] text-[10.5px] font-semibold transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#60a5fa] ${
+                            active
+                              ? "bg-[#2f8bff] text-white shadow-xs"
+                              : isLightMode
+                              ? "text-neutral-600 hover:text-neutral-900"
+                              : "text-[#9aa0b0] hover:text-white"
+                          }`}
+                        >
+                          {zone.label}
+                        </button>
+                      </Tooltip>
+                    );
+                  })}
+                </div>
+
+                {!isCore && (
                   <>
                     <div
                       className={`inline-flex items-center rounded-[8px] p-[2px] border ${

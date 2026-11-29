@@ -121,7 +121,9 @@ export function useTaskbarSearchItems({
   const tabLabel = "Taskbar";
   const isVerticalEdge = config.position === "left" || config.position === "right";
   const fullWidthAlign: NavbarFullWidthAlign =
-    config.fullWidthAlign === "left" ? "left" : "center";
+    config.fullWidthAlign === "left" || config.fullWidthAlign === "right"
+      ? config.fullWidthAlign
+      : "center";
   const effectiveEnabled = !isTaskbarProLocked && config.enabled;
   const effectiveHideNative = !isTaskbarProLocked && config.hideWindowsTaskbar;
 
@@ -207,16 +209,16 @@ export function useTaskbarSearchItems({
       id: "taskbar_full_width_align",
       tab: "navbar",
       tabLabel,
-      title: isId ? "Posisi Ikon Full Width" : "Full-Width Taskbar Alignment",
+      title: isId ? "Posisi Isi Taskbar Full Width" : "Full-Width Taskbar Alignment",
       subtitle:
         config.shape === "fullWidth"
           ? isVerticalEdge
             ? isId
-              ? "Tengah atau Atas (system tray tetap di ujung bawah)"
-              : "Center or Top (system tray stays at the bottom edge)"
+              ? "Atas, Tengah (3 zona), atau Bawah"
+              : "Top, Center (3 zones), or Bottom"
             : isId
-            ? "Tengah (Windows 11) atau Kiri (Windows 10)"
-            : "Center (Windows 11) or Left (Windows 10)"
+            ? "Kiri, Tengah (3 zona), atau Kanan"
+            : "Left, Center (3 zones), or Right"
           : isId
           ? "Berlaku saat bentuk Taskbar diatur ke Penuh (Full Width)"
           : "Applies when Taskbar shape is set to Full Width",
@@ -230,21 +232,28 @@ export function useTaskbarSearchItems({
         "alignment",
         "align",
         "posisi ikon",
+        "posisi isi",
         "rata tengah",
         "rata kiri",
+        "rata kanan",
         "center",
         "left",
+        "right",
         "top",
+        "bottom",
         "tengah",
         "kiri",
+        "kanan",
         "atas",
+        "bawah",
+        "zona",
         "windows 11",
         "windows 10",
       ],
       icon: isVerticalEdge ? (
-        <AlignCenterVertical size={18} />
-      ) : (
         <AlignCenterHorizontal size={18} />
+      ) : (
+        <AlignCenterVertical size={18} />
       ),
       iconBgClass: "bg-[#13262d]",
       iconColorClass: "text-[#64d2ff]",
@@ -255,7 +264,6 @@ export function useTaskbarSearchItems({
             void patchConfig({ fullWidthAlign: align });
           }}
           options={[
-            { value: "center", label: isId ? "Tengah" : "Center" },
             {
               value: "left",
               label: isVerticalEdge
@@ -265,6 +273,17 @@ export function useTaskbarSearchItems({
                 : isId
                 ? "Kiri"
                 : "Left",
+            },
+            { value: "center", label: isId ? "Tengah" : "Center" },
+            {
+              value: "right",
+              label: isVerticalEdge
+                ? isId
+                  ? "Bawah"
+                  : "Bottom"
+                : isId
+                ? "Kanan"
+                : "Right",
             },
           ]}
         />

@@ -445,6 +445,8 @@ mod win_host {
         cur_y: f32,
         item_w: f32,
         item_h: f32,
+        work_ox_dip: f32,
+        work_oy_dip: f32,
         work_w_dip: f32,
         work_h_dip: f32,
     }
@@ -460,6 +462,8 @@ mod win_host {
         item_y: f32,
         item_w: f32,
         item_h: f32,
+        work_ox_dip: f32,
+        work_oy_dip: f32,
         work_w_dip: f32,
         work_h_dip: f32,
         can_drag: bool,
@@ -584,11 +588,13 @@ mod win_host {
             .map(|s| {
                 let dpi = unsafe { (GetDpiForWindow(s.hwnd) as f32).max(96.0) };
                 (
+                    ((s.info.work_x - s.info.x) as f32 * 96.0 / dpi).max(0.0),
+                    ((s.info.work_y - s.info.y) as f32 * 96.0 / dpi).max(0.0),
                     s.info.work_w as f32 * 96.0 / dpi,
                     s.info.work_h as f32 * 96.0 / dpi,
                 )
             })
-            .unwrap_or((1920.0, 1040.0));
+            .unwrap_or((0.0, 0.0, 1920.0, 1040.0));
 
         // Partition slots by their resolved monitor surface so "primary" and primary's \\.\DISPLAY* match
         let mut monitor_keys: Vec<String> = Vec::new();
@@ -606,12 +612,14 @@ mod win_host {
         }
 
         for mon_key in monitor_keys {
-            let (work_w_dip, work_h_dip) = surfaces
+            let (work_ox_dip, work_oy_dip, work_w_dip, work_h_dip) = surfaces
                 .iter()
                 .find(|s| s.info.id == mon_key)
                 .map(|s| {
                     let dpi = unsafe { (GetDpiForWindow(s.hwnd) as f32).max(96.0) };
                     (
+                        ((s.info.work_x - s.info.x) as f32 * 96.0 / dpi).max(0.0),
+                        ((s.info.work_y - s.info.y) as f32 * 96.0 / dpi).max(0.0),
                         s.info.work_w as f32 * 96.0 / dpi,
                         s.info.work_h as f32 * 96.0 / dpi,
                     )
@@ -624,11 +632,19 @@ mod win_host {
                 .filter(|(_, k)| *k == &mon_key)
                 .map(|(i, _)| i)
                 .collect();
+            // Translate monitor-relative coords into work-area-local space so top/left AppBars
+            // push top/left edges inward instead of wrongly shifting opposite-edge widgets.
             let mut subset: Vec<_> = indices
                 .iter()
                 .map(|&i| {
                     let mut cloned = cfg.slots[i].clone();
                     cloned.monitor_id = mon_key.clone();
+                    if let Some(px) = cloned.pos_x {
+                        cloned.pos_x = Some(px - work_ox_dip);
+                    }
+                    if let Some(py) = cloned.pos_y {
+                        cloned.pos_y = Some(py - work_oy_dip);
+                    }
                     cloned
                 })
                 .collect();
@@ -655,8 +671,8 @@ mod win_host {
                 work_h_dip,
             ) {
                 for (dst_idx, updated) in indices.into_iter().zip(subset.into_iter()) {
-                    cfg.slots[dst_idx].pos_x = updated.pos_x;
-                    cfg.slots[dst_idx].pos_y = updated.pos_y;
+                    cfg.slots[dst_idx].pos_x = updated.pos_x.map(|px| px + work_ox_dip);
+                    cfg.slots[dst_idx].pos_y = updated.pos_y.map(|py| py + work_oy_dip);
                     cfg.slots[dst_idx].grid_col = updated.grid_col;
                     cfg.slots[dst_idx].grid_row = updated.grid_row;
                 }
@@ -750,12 +766,16 @@ mod win_host {
         let dpi = unsafe { (GetDpiForWindow(target_hwnd) as f32).max(96.0) };
         let px = local_pt.x as f32 * 96.0 / dpi;
         let py = local_pt.y as f32 * 96.0 / dpi;
+        let work_ox_dip = ((target.info.work_x - target.info.x) as f32 * 96.0 / dpi).max(0.0);
+        let work_oy_dip = ((target.info.work_y - target.info.y) as f32 * 96.0 / dpi).max(0.0);
         let work_w_dip = target.info.work_w as f32 * 96.0 / dpi;
         let work_h_dip = target.info.work_h as f32 * 96.0 / dpi;
-        let max_x = (work_w_dip - item_w - 8.0).max(8.0);
-        let max_y = (work_h_dip - item_h - 8.0).max(8.0);
-        let nx = (px - offset_x).clamp(8.0, max_x);
-        let ny = (py - offset_y).clamp(8.0, max_y);
+        let min_x = work_ox_dip + 8.0;
+        let min_y = work_oy_dip + 8.0;
+        let max_x = (work_ox_dip + work_w_dip - item_w - 8.0).max(min_x);
+        let max_y = (work_oy_dip + work_h_dip - item_h - 8.0).max(min_y);
+        let nx = (px - offset_x).clamp(min_x, max_x);
+        let ny = (py - offset_y).clamp(min_y, max_y);
 
         let mon_changed = target_hwnd != cur_target_hwnd;
         let moved = (nx - cur_x).abs() > 0.25 || (ny - cur_y).abs() > 0.25;
@@ -769,6 +789,8 @@ mod win_host {
         if let Some(drag) = st.dragging.as_mut() {
             drag.target_hwnd = target_hwnd;
             drag.target_monitor_id = target_monitor_id;
+            drag.work_ox_dip = work_ox_dip;
+            drag.work_oy_dip = work_oy_dip;
             drag.work_w_dip = work_w_dip;
             drag.work_h_dip = work_h_dip;
             drag.cur_x = nx;
@@ -977,8 +999,10 @@ mod win_host {
         st.pending_high_surrogate = None;
         let off_x = p.start_x - p.item_x;
         let off_y = p.start_y - p.item_y;
-        let max_x = (p.work_w_dip - p.item_w - 8.0).max(8.0);
-        let max_y = (p.work_h_dip - p.item_h - 8.0).max(8.0);
+        let min_x = p.work_ox_dip + 8.0;
+        let min_y = p.work_oy_dip + 8.0;
+        let max_x = (p.work_ox_dip + p.work_w_dip - p.item_w - 8.0).max(min_x);
+        let max_y = (p.work_oy_dip + p.work_h_dip - p.item_h - 8.0).max(min_y);
         let target_monitor_id = st
             .surfaces
             .iter()
@@ -992,10 +1016,12 @@ mod win_host {
             slot_id: p.slot_id,
             offset_x: off_x,
             offset_y: off_y,
-            cur_x: (px - off_x).clamp(8.0, max_x),
-            cur_y: (py - off_y).clamp(8.0, max_y),
+            cur_x: (px - off_x).clamp(min_x, max_x),
+            cur_y: (py - off_y).clamp(min_y, max_y),
             item_w: p.item_w,
             item_h: p.item_h,
+            work_ox_dip: p.work_ox_dip,
+            work_oy_dip: p.work_oy_dip,
             work_w_dip: p.work_w_dip,
             work_h_dip: p.work_h_dip,
         });
@@ -1008,10 +1034,12 @@ mod win_host {
         fallback_hwnd: HWND,
     ) -> Option<FinalizeOutcome> {
         if let Some(drag) = st.dragging.take() {
-            let max_x = (drag.work_w_dip - drag.item_w - 8.0).max(8.0);
-            let max_y = (drag.work_h_dip - drag.item_h - 8.0).max(8.0);
-            let final_x = ((drag.cur_x / 2.0).round() * 2.0).clamp(8.0, max_x);
-            let final_y = ((drag.cur_y / 2.0).round() * 2.0).clamp(8.0, max_y);
+            let min_x = drag.work_ox_dip + 8.0;
+            let min_y = drag.work_oy_dip + 8.0;
+            let max_x = (drag.work_ox_dip + drag.work_w_dip - drag.item_w - 8.0).max(min_x);
+            let max_y = (drag.work_oy_dip + drag.work_h_dip - drag.item_h - 8.0).max(min_y);
+            let final_x = ((drag.cur_x / 2.0).round() * 2.0).clamp(min_x, max_x);
+            let final_y = ((drag.cur_y / 2.0).round() * 2.0).clamp(min_y, max_y);
             let target_surface = st
                 .surfaces
                 .iter()
@@ -1052,10 +1080,21 @@ mod win_host {
                         }
                     })
                     .map(|s| {
-                        let outer =
-                            effective_slot_rect_dp(s, scale, drag.work_w_dip, drag.work_h_dip);
+                        let mut local_slot = s.clone();
+                        if let Some(px) = local_slot.pos_x {
+                            local_slot.pos_x = Some(px - drag.work_ox_dip);
+                        }
+                        if let Some(py) = local_slot.pos_y {
+                            local_slot.pos_y = Some(py - drag.work_oy_dip);
+                        }
+                        let outer = effective_slot_rect_dp(
+                            &local_slot,
+                            scale,
+                            drag.work_w_dip,
+                            drag.work_h_dip,
+                        );
                         let (dx, dy, cw, ch) = crate::widgets::slot_content_offset_dp(
-                            s,
+                            &local_slot,
                             outer.w,
                             outer.h,
                             &sh.config.global_theme,
@@ -1065,15 +1104,24 @@ mod win_host {
                         RectF::new(outer.x + dx, outer.y + dy, cw, ch)
                     })
                     .collect();
-                let (safe_x, safe_y) = crate::layout::find_non_overlapping_pos_with_offset(
-                    RectF::new(final_x, final_y, drag.item_w, drag.item_h),
-                    moved_offset,
-                    &others,
-                    drag.work_w_dip,
-                    drag.work_h_dip,
-                    scale,
-                );
-                let (col, row) = snap_position_to_grid(safe_x, safe_y, scale, 32.0, 48.0);
+                let (local_safe_x, local_safe_y) =
+                    crate::layout::find_non_overlapping_pos_with_offset(
+                        RectF::new(
+                            final_x - drag.work_ox_dip,
+                            final_y - drag.work_oy_dip,
+                            drag.item_w,
+                            drag.item_h,
+                        ),
+                        moved_offset,
+                        &others,
+                        drag.work_w_dip,
+                        drag.work_h_dip,
+                        scale,
+                    );
+                let safe_x = local_safe_x + drag.work_ox_dip;
+                let safe_y = local_safe_y + drag.work_oy_dip;
+                let (col, row) =
+                    snap_position_to_grid(local_safe_x, local_safe_y, scale, 32.0, 48.0);
                 if let Some(slot) = sh
                     .config
                     .slots
@@ -1109,7 +1157,12 @@ mod win_host {
             let (in_edit_mode, en) = st
                 .shared
                 .lock()
-                .map(|s| (s.edit_mode, s.hub.frontend.language.eq_ignore_ascii_case("en")))
+                .map(|s| {
+                    (
+                        s.edit_mode,
+                        s.hub.frontend.language.eq_ignore_ascii_case("en"),
+                    )
+                })
                 .unwrap_or((false, false));
             if in_edit_mode {
                 return None;
@@ -1131,8 +1184,7 @@ mod win_host {
                         fallback_hwnd
                     };
                     if let Some(surf) = st.surfaces.iter().find(|s| s.hwnd == target_hwnd) {
-                        if let Some(item) = surf.items.iter().find(|i| i.slot_id == press.slot_id)
-                        {
+                        if let Some(item) = surf.items.iter().find(|i| i.slot_id == press.slot_id) {
                             let (note_style, initial_title, initial_body) = st
                                 .shared
                                 .lock()
@@ -1570,6 +1622,10 @@ mod win_host {
                             }
 
                             if let Some(surf) = st.surfaces.iter().find(|s| s.hwnd == hwnd) {
+                                let work_ox_dip =
+                                    ((surf.info.work_x - surf.info.x) as f32 * 96.0 / dpi).max(0.0);
+                                let work_oy_dip =
+                                    ((surf.info.work_y - surf.info.y) as f32 * 96.0 / dpi).max(0.0);
                                 let work_w_dip = surf.info.work_w as f32 * 96.0 / dpi;
                                 let work_h_dip = surf.info.work_h as f32 * 96.0 / dpi;
                                 let target_monitor_id =
@@ -1588,6 +1644,8 @@ mod win_host {
                                             cur_y: item.frame.y,
                                             item_w: item.frame.w,
                                             item_h: item.frame.h,
+                                            work_ox_dip,
+                                            work_oy_dip,
                                             work_w_dip,
                                             work_h_dip,
                                         });
@@ -1605,6 +1663,8 @@ mod win_host {
                                             item_y: item.frame.y,
                                             item_w: item.frame.w,
                                             item_h: item.frame.h,
+                                            work_ox_dip,
+                                            work_oy_dip,
                                             work_w_dip,
                                             work_h_dip,
                                             can_drag: !locked,
@@ -1999,8 +2059,10 @@ mod win_host {
                         let _ = DestroyMenu(menu);
 
                         let mut cancel_deleted_ed: Option<DirectInlineEdit> = None;
-                        let mut commit_prev_ed: Option<(DirectInlineEdit, Arc<Mutex<HostSharedState>>)> =
-                            None;
+                        let mut commit_prev_ed: Option<(
+                            DirectInlineEdit,
+                            Arc<Mutex<HostSharedState>>,
+                        )> = None;
                         let mut start_edit_args: Option<(
                             String,
                             String,
@@ -3353,6 +3415,10 @@ mod win_host {
                         }
                         let mon_w_dip = surf.info.width_px as f32 * 96.0 / dpi;
                         let mon_h_dip = surf.info.height_px as f32 * 96.0 / dpi;
+                        let work_ox_dip =
+                            ((surf.info.work_x - surf.info.x) as f32 * 96.0 / dpi).max(0.0);
+                        let work_oy_dip =
+                            ((surf.info.work_y - surf.info.y) as f32 * 96.0 / dpi).max(0.0);
                         let work_w_dip = surf.info.work_w as f32 * 96.0 / dpi;
                         let work_h_dip = surf.info.work_h as f32 * 96.0 / dpi;
                         let cell_step =
@@ -3457,19 +3523,25 @@ mod win_host {
                                 // Keep legacy auto-grid slots from ever clipping behind the taskbar
                                 if slot.pos_x.is_none()
                                     && slot.pos_y.is_none()
-                                    && target_rect.y + target_rect.h > work_h_dip - 12.0
+                                    && target_rect.y + target_rect.h
+                                        > work_oy_dip + work_h_dip - 12.0
                                 {
                                     let max_rows =
                                         (((work_h_dip - 60.0) / cell_step).floor() as i32).max(1);
                                     let overflow_col = slot.grid_row / max_rows;
                                     let wrapped_row = slot.grid_row % max_rows;
                                     target_rect.x += (overflow_col as f32) * 2.0 * cell_step;
-                                    target_rect.y = 48.0 + (wrapped_row as f32) * cell_step;
+                                    target_rect.y =
+                                        work_oy_dip + 48.0 + (wrapped_row as f32) * cell_step;
                                 }
-                                let max_x = (work_w_dip - target_rect.w - 8.0).max(8.0);
-                                let max_y = (work_h_dip - target_rect.h - 8.0).max(8.0);
-                                target_rect.x = target_rect.x.clamp(8.0, max_x);
-                                target_rect.y = target_rect.y.clamp(8.0, max_y);
+                                let min_x = work_ox_dip + 8.0;
+                                let min_y = work_oy_dip + 8.0;
+                                let max_x =
+                                    (work_ox_dip + work_w_dip - target_rect.w - 8.0).max(min_x);
+                                let max_y =
+                                    (work_oy_dip + work_h_dip - target_rect.h - 8.0).max(min_y);
+                                target_rect.x = target_rect.x.clamp(min_x, max_x);
+                                target_rect.y = target_rect.y.clamp(min_y, max_y);
 
                                 let is_dragging = st
                                     .dragging
