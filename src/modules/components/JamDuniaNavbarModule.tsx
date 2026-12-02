@@ -7,6 +7,7 @@ import { dateLocale, getNavbarTooltipSide, tx, useTaskbarLang } from "../../serv
 import { Tooltip } from "../../components/ui/Tooltip";
 import { IosFancyTrigger } from "./IosFancyCard";
 import { IosAnalogMiniClock } from "./iosFancyVisuals";
+import { useNavbarModuleAppearance } from "./navbarModuleThemeContext";
 
 const ZONES = [
   { code: "JKT", name: "Jakarta", tz: "Asia/Jakarta" },
@@ -25,6 +26,8 @@ export const JamDuniaNavbarModule: React.FC<NavbarModuleProps> = ({
   const lang = useTaskbarLang();
   const locale = dateLocale(lang);
   const isLight = useNavbarIsLightSurface(config);
+  const { moduleStyle } = useNavbarModuleAppearance();
+  const isFollowTaskbar = moduleStyle === "followTaskbar";
   const tooltipSide = getNavbarTooltipSide(config?.position);
   const isVertical = config?.position === "left" || config?.position === "right";
   const isCompact = view === "compact" || isVertical;
@@ -107,6 +110,16 @@ export const JamDuniaNavbarModule: React.FC<NavbarModuleProps> = ({
                 className="absolute -right-2 -bottom-2 w-7 h-7 rounded-full opacity-55 blur-[4px]"
                 style={{ background: "#fb923c" }}
               />
+            ) : isFollowTaskbar ? (
+              <span className="absolute inset-0 flex items-center pointer-events-none">
+                <span
+                  className="h-[1px] w-full opacity-35"
+                  style={{
+                    background:
+                      "linear-gradient(90deg, #94a3b8 0%, #fbbf24 65%, #fb923c 100%)",
+                  }}
+                />
+              </span>
             ) : (
               <span className="absolute inset-0 flex flex-col">
                 <span

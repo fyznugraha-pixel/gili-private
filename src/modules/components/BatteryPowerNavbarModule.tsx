@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { NavbarModuleProps } from "../registry";
 import { NavbarPopoverShell, useNavbarIsLightSurface } from "./NavbarPopoverShell";
 import { IosFancyTrigger } from "./IosFancyCard";
+import { useNavbarModuleAppearance } from "./navbarModuleThemeContext";
 import { TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
 import { getNavbarTooltipSide, tx, useTaskbarLang } from "../../services/taskbarI18n";
 import { Tooltip } from "../../components/ui/Tooltip";
@@ -31,6 +32,8 @@ export const BatteryPowerNavbarModule: React.FC<NavbarModuleProps> = ({
 }) => {
   const lang = useTaskbarLang();
   const isLight = useNavbarIsLightSurface(config);
+  const { moduleStyle } = useNavbarModuleAppearance();
+  const isFollowTaskbar = moduleStyle === "followTaskbar";
   const tooltipSide = getNavbarTooltipSide(config?.position);
   const isVertical = config?.position === "left" || config?.position === "right";
   const isCompact = view === "compact" || isVertical;
@@ -121,7 +124,9 @@ export const BatteryPowerNavbarModule: React.FC<NavbarModuleProps> = ({
                   className="absolute inset-x-0 bottom-0 transition-all duration-300"
                   style={{
                     height: `${pct}%`,
-                    background: `linear-gradient(180deg, ${ringColor}bb 0%, ${ringColor}dd 100%)`,
+                    background: isFollowTaskbar
+                      ? `linear-gradient(180deg, ${ringColor}36 0%, ${ringColor}48 100%)`
+                      : `linear-gradient(180deg, ${ringColor}bb 0%, ${ringColor}dd 100%)`,
                   }}
                 />
               ) : (
@@ -129,7 +134,9 @@ export const BatteryPowerNavbarModule: React.FC<NavbarModuleProps> = ({
                   className="absolute inset-y-0 left-0 transition-all duration-300"
                   style={{
                     width: `${pct}%`,
-                    background: `linear-gradient(90deg, ${ringColor}cc 0%, ${ringColor}77 100%)`,
+                    background: isFollowTaskbar
+                      ? `linear-gradient(90deg, ${ringColor}44 0%, ${ringColor}1c 100%)`
+                      : `linear-gradient(90deg, ${ringColor}cc 0%, ${ringColor}77 100%)`,
                   }}
                 />
               )

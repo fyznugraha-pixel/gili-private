@@ -128,7 +128,7 @@ export const MiniCalendarNavbarModule: React.FC<NavbarModuleProps> = ({
                   background: "linear-gradient(180deg, #ef4444 0%, #dc2626 100%)",
                 }}
               >
-                <span className="text-[7.5px] font-extrabold tracking-wider uppercase text-white leading-none">
+                <span className="text-[7.5px] font-extrabold tracking-wider uppercase text-white gili-preserve-white leading-none">
                   {monthShortLabel}
                 </span>
               </span>
@@ -147,7 +147,7 @@ export const MiniCalendarNavbarModule: React.FC<NavbarModuleProps> = ({
                     background: "linear-gradient(180deg, #ef4444 0%, #dc2626 100%)",
                   }}
                 >
-                  <span className="text-[7.5px] font-extrabold tracking-wider uppercase text-white leading-none">
+                  <span className="text-[7.5px] font-extrabold tracking-wider uppercase text-white gili-preserve-white leading-none">
                     {monthShortLabel}
                   </span>
                 </span>

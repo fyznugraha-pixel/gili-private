@@ -27,8 +27,11 @@ async function runTests() {
       taskbarHeight: 54,
       iconSize: 44,
       iconSpacing: "roomy",
+      moduleGap: 10,
+      moduleAppsGap: 18,
       iconTheme: "neon",
       style: "liquid",
+      moduleStyle: "followTaskbar",
       background: "custom",
       customColor: "#1e1b4b",
       accent: "#a855f7",
@@ -51,7 +54,7 @@ async function runTests() {
 
     const parsedCode = shareService.parseNavbarStyleShareInput(`  \`${code}\` \n`);
     assert.equal(parsedCode.name, "Neon Ungu");
-    assert.equal(parsedCode.recognizedFields, 16);
+    assert.equal(parsedCode.recognizedFields, 19);
     assert.equal(parsedCode.modules, undefined, "style-only encode must omit modules");
     assert.deepEqual(parsedCode.style, {
       shape: "anchored",
@@ -61,7 +64,10 @@ async function runTests() {
       taskbarHeight: 54,
       iconSize: 44,
       iconSpacing: "roomy",
+      moduleGap: 10,
+      moduleAppsGap: 18,
       style: "liquid",
+      moduleStyle: "followTaskbar",
       background: "custom",
       customColor: "#1e1b4b",
       accent: "#a855f7",
@@ -146,6 +152,8 @@ async function runTests() {
         iconSize: 120,
         opacity: 3,
         blur: 200,
+        moduleGap: -8,
+        moduleAppsGap: 99,
         style: "followNotch",
         background: "black",
         accent: "javascript:alert(1)",
@@ -161,9 +169,11 @@ async function runTests() {
     assert.equal(sanitized.style.cornerRadius, 30);
     assert.equal(sanitized.style.distanceFromEdge, 0);
     assert.equal(sanitized.style.taskbarHeight, 36);
-    assert.equal(sanitized.style.iconSize, 34);
+    assert.equal(sanitized.style.iconSize, 30);
     assert.equal(sanitized.style.opacity, 20);
     assert.equal(sanitized.style.blur, 100);
+    assert.equal(sanitized.style.moduleGap, 0);
+    assert.equal(sanitized.style.moduleAppsGap, 32);
     assert.equal(sanitized.style.style, "followNotch");
     assert.equal(sanitized.style.background, "followNotch");
     assert.equal(sanitized.style.accent, "#3882f6");

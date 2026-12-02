@@ -245,8 +245,8 @@ export const IosVerticalSliders: React.FC<{
   levels: { pct: number; color: string; muted?: boolean }[];
   compact?: boolean;
 }> = ({ levels, compact = false }) => {
-  const barW = 5;
-  const barH = compact ? 24 : 26;
+  const barW = 3;
+  const barH = compact ? 18 : 20;
   const gap = 3;
   const list = levels.slice(0, compact ? 4 : 5);
   return (
@@ -271,7 +271,7 @@ export const IosVerticalSliders: React.FC<{
                 background: lvl.muted
                   ? "rgba(255, 255, 255, 0.18)"
                   : `linear-gradient(180deg, #ffffff66 0%, ${lvl.color} 26%, ${lvl.color} 100%)`,
-                boxShadow: lvl.muted ? "none" : `0 0 6px ${lvl.color}88`,
+                boxShadow: lvl.muted ? "none" : `0 0 4px ${lvl.color}66`,
               }}
             />
           </span>

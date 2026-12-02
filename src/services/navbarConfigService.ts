@@ -5,6 +5,7 @@ import {
   NavbarConfig,
   NavbarIconTheme,
   NavbarModuleConfig,
+  NavbarModuleStyle,
   NavbarWindowAnimation,
   DEFAULT_NAVBAR_CONFIG,
   DEFAULT_NAVBAR_MODULES,
@@ -250,6 +251,11 @@ export function normalizeNavbarConfig(raw: unknown): NavbarConfig {
       ? (r.iconTheme as NavbarIconTheme)
       : "fluent";
 
+  const moduleStyle: NavbarModuleStyle =
+    r.moduleStyle === "followTaskbar" || r.moduleStyle === "colorful"
+      ? r.moduleStyle
+      : DEFAULT_NAVBAR_CONFIG.moduleStyle;
+
   const accent =
     typeof r.accent === "string" && /^#[0-9a-fA-F]{6}$/.test(r.accent)
       ? r.accent
@@ -267,7 +273,7 @@ export function normalizeNavbarConfig(raw: unknown): NavbarConfig {
     typeof r.taskbarHeight === "number" && Number.isFinite(r.taskbarHeight)
       ? clamp(r.taskbarHeight, 36, 64, DEFAULT_NAVBAR_CONFIG.taskbarHeight)
       : legacyDockHeight;
-  const maxIconPx = Math.max(28, taskbarHeight - 2);
+  const maxIconPx = Math.max(28, taskbarHeight - 6);
   const iconSize = clamp(
     r.iconSize,
     24,
@@ -289,8 +295,11 @@ export function normalizeNavbarConfig(raw: unknown): NavbarConfig {
     taskbarHeight,
     iconSize,
     iconSpacing,
+    moduleGap: clamp(r.moduleGap, 0, 24, DEFAULT_NAVBAR_CONFIG.moduleGap),
+    moduleAppsGap: clamp(r.moduleAppsGap, 0, 32, DEFAULT_NAVBAR_CONFIG.moduleAppsGap),
     iconTheme,
     style,
+    moduleStyle,
     background,
     customColor: typeof r.customColor === "string" ? r.customColor : null,
     accent,

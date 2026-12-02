@@ -748,8 +748,10 @@ export function registerTaskbarSuites(getLoader) {
           background: "custom",
           customColor: "#112233",
           iconSpacing: "roomy",
+          moduleGap: 99,
+          moduleAppsGap: -5,
         });
-        assert.equal(clampedHigh.iconSize, 62);
+        assert.equal(clampedHigh.iconSize, 58);
         assert.equal(clampedHigh.taskbarHeight, 64);
         assert.equal(clampedHigh.cornerRadius, 30);
         assert.equal(clampedHigh.distanceFromEdge, 40);
@@ -763,6 +765,8 @@ export function registerTaskbarSuites(getLoader) {
         assert.equal(clampedHigh.background, "custom");
         assert.equal(clampedHigh.customColor, "#112233");
         assert.equal(clampedHigh.iconSpacing, "roomy");
+        assert.equal(clampedHigh.moduleGap, 24);
+        assert.equal(clampedHigh.moduleAppsGap, 0);
 
         // Legacy configs without taskbarHeight derive it from iconSize + 8 clamped to [36, 64]
         const legacyHeight = normalizeNavbarConfig({ iconSize: 50 });
@@ -1519,6 +1523,28 @@ export function registerTaskbarSuites(getLoader) {
         const cdAllDay = agendaUtils.formatAgendaCountdown(syncedOnly[1], now, "id");
         assert.equal(cdAllDay.short, "1hr");
         assert.equal(cdAllDay.full, "Hari ini · Seharian");
+      });
+
+      it("resolves dock slot kinds and custom module / module-to-apps gaps cleanly", async () => {
+        const { loadModule } = getLoader();
+        const dockSpacing = await loadModule("/src/utils/dockSpacing.ts");
+
+        assert.equal(dockSpacing.resolveDockSlotKind("pinnedApps"), "apps");
+        assert.equal(dockSpacing.resolveDockSlotKind("runningApps"), "apps");
+        assert.equal(dockSpacing.resolveDockSlotKind("startSearch"), "core");
+        assert.equal(dockSpacing.resolveDockSlotKind("clockDate"), "core");
+        assert.equal(dockSpacing.resolveDockSlotKind("mixer_suara"), "module");
+
+        assert.equal(dockSpacing.resolveBaseIconGapPx("tight"), 2);
+        assert.equal(dockSpacing.resolveBaseIconGapPx("normal"), 4);
+        assert.equal(dockSpacing.resolveBaseIconGapPx("roomy"), 8);
+
+        const opts = { baseGapPx: 2, moduleGapPx: 10, moduleAppsGapPx: 20 };
+        assert.equal(dockSpacing.resolveAdjacentDockGapPx("module", "module", opts), 10);
+        assert.equal(dockSpacing.resolveAdjacentDockGapPx("apps", "module", opts), 20);
+        assert.equal(dockSpacing.resolveAdjacentDockGapPx("module", "apps", opts), 20);
+        assert.equal(dockSpacing.resolveAdjacentDockGapPx("core", "apps", opts), 2);
+        assert.equal(dockSpacing.resolveAdjacentDockGapPx("module", "core", opts), 2);
       });
     });
   });

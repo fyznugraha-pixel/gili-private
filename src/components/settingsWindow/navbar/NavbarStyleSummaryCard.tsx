@@ -144,11 +144,21 @@ export const NavbarStyleSummaryCard: React.FC<NavbarStyleSummaryCardProps> = ({
               } · r${styleData.cornerRadius}px`}
         </span>
         <span className={`px-2 py-0.5 rounded-[7px] border ${chipClass}`}>{surfaceText}</span>
+        {styleData.moduleStyle === "followTaskbar" && (
+          <span className={`px-2 py-0.5 rounded-[7px] border ${chipClass}`}>
+            {isId ? "Modul: Ikut Taskbar" : "Modules: Follow Taskbar"}
+          </span>
+        )}
         <span className={`px-2 py-0.5 rounded-[7px] border ${chipClass}`}>
           {ICON_THEME_LABELS[styleData.iconTheme] || styleData.iconTheme}
         </span>
         <span className={`px-2 py-0.5 rounded-[7px] border ${chipClass}`}>
           {styleData.taskbarHeight}px · {styleData.iconSize}px · {spacingText}
+        </span>
+        <span className={`px-2 py-0.5 rounded-[7px] border ${chipClass}`}>
+          {isId
+            ? `Jarak Modul: ${styleData.moduleGap}px · Ke Apps: ${styleData.moduleAppsGap}px`
+            : `Module Gap: ${styleData.moduleGap}px · To Apps: ${styleData.moduleAppsGap}px`}
         </span>
         <span className={`px-2 py-0.5 rounded-[7px] border inline-flex items-center gap-1 ${chipClass}`}>
           <ZoomIn size={10} />

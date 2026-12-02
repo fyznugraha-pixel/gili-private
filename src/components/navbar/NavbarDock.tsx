@@ -5,6 +5,7 @@ import { motion } from "framer-motion";
 import {
   NavbarConfig,
   NavbarFullWidthAlign,
+  NavbarModuleStyle,
   resolveModuleFullWidthZone,
 } from "../../types/navbar";
 import { saveNavbarConfig } from "../../services/navbarConfigService";
@@ -33,6 +34,16 @@ import {
   computeCalibratedGlassPalette,
   PRESET_LIQUID_GLASS,
 } from "../../utils/frostedGlass";
+import {
+  NavbarModuleAppearanceContext,
+  computeTaskbarModuleFrameSurface,
+} from "../../modules/components/navbarModuleThemeContext";
+import {
+  DockSlotKind,
+  resolveAdjacentDockGapPx,
+  resolveBaseIconGapPx,
+  resolveDockSlotKind,
+} from "../../utils/dockSpacing";
 
 export interface NavbarSurfaceThemeInfo {
   isLight: boolean;
@@ -109,16 +120,16 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
     const dockThickness = Math.max(36, Math.min(64, config.taskbarHeight || 48));
     const slotSize = Math.max(24, dockThickness - 8); // 40px when taskbarHeight = 48px
     const iconSize = config.iconSize || 40;
-    const moduleSize = Math.max(28, dockThickness - 2);
-    const isDenseDock = dockThickness < 44;
+    const moduleSize = Math.max(28, dockThickness - 6);
+    const isDenseDock = moduleSize < 40;
     const dockCssVars = {
       "--navbar-icon-size": `${slotSize}px`,
       "--navbar-mod-size": `${moduleSize}px`,
       "--navbar-dock-thickness": `${dockThickness}px`,
-      "--navbar-mod-px": slotSize < 30 ? "6px" : isDenseDock ? "8px" : "12px",
-      "--navbar-mod-gap": slotSize < 30 ? "4px" : isDenseDock ? "6px" : "8px",
-      "--navbar-mod-title": slotSize < 30 ? "9.5px" : isDenseDock ? "10.5px" : "11px",
-      "--navbar-mod-sub": slotSize < 30 ? "8px" : isDenseDock ? "9px" : "9.5px",
+      "--navbar-mod-px": moduleSize < 34 ? "6px" : isDenseDock ? "8px" : "12px",
+      "--navbar-mod-gap": moduleSize < 34 ? "4px" : isDenseDock ? "6px" : "8px",
+      "--navbar-mod-title": moduleSize < 34 ? "9.5px" : isDenseDock ? "10.5px" : "11px",
+      "--navbar-mod-sub": moduleSize < 34 ? "8px" : isDenseDock ? "9px" : "9.5px",
     } as React.CSSProperties;
     const radius = config.cornerRadius ?? 15;
     const accentColor = config.accent || "#3882F6";
@@ -422,6 +433,24 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
       isSolidOverride: !isTranslucent,
     });
 
+    const moduleStyle: NavbarModuleStyle =
+      config.moduleStyle === "followTaskbar" ? "followTaskbar" : "colorful";
+    const moduleAppearance = React.useMemo(
+      () => ({
+        moduleStyle,
+        isLightSurface,
+        isTranslucent,
+        frameSurface: computeTaskbarModuleFrameSurface({
+          moduleStyle,
+          isTranslucent,
+          isLightSurface,
+          blur: glassPalette.effectiveBlur,
+          customColor,
+        }),
+      }),
+      [moduleStyle, isLightSurface, isTranslucent, glassPalette.effectiveBlur, customColor]
+    );
+
     useEffect(() => {
       onLightSurfaceChange?.(isLightSurface);
       onSurfaceThemeChange?.({
@@ -522,6 +551,8 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
       config.taskbarHeight,
       config.iconSize,
       config.iconSpacing,
+      config.moduleGap,
+      config.moduleAppsGap,
       config.appLabels,
       config.shape,
       config.fullWidthAlign,
@@ -734,12 +765,13 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
         "margin 0.35s cubic-bezier(0.22, 1, 0.36, 1), padding 0.35s cubic-bezier(0.22, 1, 0.36, 1), background 0.25s ease, box-shadow 0.25s ease",
     };
 
-    const spacingClass =
-      config.iconSpacing === "roomy"
-        ? "gap-2"
-        : config.iconSpacing === "normal"
-        ? "gap-1"
-        : "gap-0.5";
+    const baseGapPx = resolveBaseIconGapPx(config.iconSpacing);
+    const moduleGapPx = Math.max(0, Math.min(24, Math.round(config.moduleGap ?? 4)));
+    const moduleAppsGapPx = Math.max(
+      0,
+      Math.min(32, Math.round(config.moduleAppsGap ?? 8))
+    );
+    const gapOptions = { baseGapPx, moduleGapPx, moduleAppsGapPx };
 
     const hasModule = (id: string) =>
       config.modules.some((m) => m.id === id && m.enabled);
@@ -893,7 +925,8 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
 
     const wrapDraggableModule = (
       slotId: string,
-      node: React.ReactNode
+      node: React.ReactNode,
+      spacingStyle?: React.CSSProperties
     ): React.ReactNode => {
       if (!node) return null;
       const isDraggingThis = draggingModuleId === slotId;
@@ -902,6 +935,7 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
           layout={Boolean(draggingModuleId) && !isDraggingThis ? "position" : false}
           transition={{ type: "spring", stiffness: 380, damping: 34, mass: 0.6 }}
           key={`mod-slot-${slotId}`}
+          style={spacingStyle}
           ref={(el) => {
             if (el) modSlotRefs.current.set(slotId, el);
             else modSlotRefs.current.delete(slotId);
@@ -938,7 +972,8 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
     };
 
     const renderModuleNode = (
-      m: NavbarConfig["modules"][number]
+      m: NavbarConfig["modules"][number],
+      spacingStyle?: React.CSSProperties
     ): React.ReactNode => {
       if (!m.enabled) return null;
 
@@ -953,7 +988,8 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
             position={pos}
             onStartClick={onStartClick}
             onSearchClick={onSearchClick}
-          />
+          />,
+          spacingStyle
         );
       }
 
@@ -980,7 +1016,8 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
             showRunningApps={hasModule("runningApps")}
             onPreviewStateChange={onPreviewStateChange}
             onAppClick={handleAppClick}
-          />
+          />,
+          spacingStyle
         );
       }
 
@@ -1006,19 +1043,30 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
             onClockClick={onClockClick}
             onVolumeClick={onVolumeClick}
             onTrayClick={onTrayClick}
-          />
+          />,
+          spacingStyle
         );
       }
 
       if (isPreview) {
         return (
-          <React.Suspense key={m.id} fallback={null}>
-            <NavbarModuleUnifiedPreview
-              moduleId={m.id}
-              variant={!isVertical && m.view === "full" ? "pill" : "compact"}
-              className="gili-mod-unified pointer-events-none"
-            />
-          </React.Suspense>
+          <div
+            key={m.id}
+            style={spacingStyle}
+            className={
+              isVertical
+                ? "flex w-full min-w-0 max-w-full justify-center shrink-0"
+                : "flex items-center shrink-0"
+            }
+          >
+            <React.Suspense fallback={null}>
+              <NavbarModuleUnifiedPreview
+                moduleId={m.id}
+                variant={!isVertical && m.view === "full" ? "pill" : "compact"}
+                className="gili-mod-unified pointer-events-none"
+              />
+            </React.Suspense>
+          </div>
         );
       }
 
@@ -1033,7 +1081,8 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
               isHidden={effectiveHidden}
               isPreview={isPreview}
             />
-          </React.Suspense>
+          </React.Suspense>,
+          spacingStyle
         );
       }
 
@@ -1045,18 +1094,78 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
             variant={!isVertical && m.view === "full" ? "pill" : "compact"}
             className="gili-mod-unified cursor-pointer hover:opacity-90 transition-opacity"
           />
-        </React.Suspense>
+        </React.Suspense>,
+        spacingStyle
       );
     };
 
     const enabledModules = config.modules.filter((m) => m.enabled);
 
+    type SpacedSlotEntry =
+      | { type: "mod"; module: NavbarConfig["modules"][number]; kind: DockSlotKind }
+      | { type: "extra"; kind: DockSlotKind };
+
+    const renderSpacedEntries = (entries: SpacedSlotEntry[]): React.ReactNode[] => {
+      const nodes: React.ReactNode[] = [];
+      let prevKind: DockSlotKind | null = null;
+
+      for (const entry of entries) {
+        if (entry.type === "mod") {
+          const m = entry.module;
+          if (!m.enabled) continue;
+          if ((m.id === "pinnedApps" || m.id === "runningApps") && renderedCoreApps.done) {
+            continue;
+          }
+          const gapPx =
+            prevKind === null
+              ? 0
+              : resolveAdjacentDockGapPx(prevKind, entry.kind, gapOptions);
+          const spacingStyle: React.CSSProperties | undefined =
+            gapPx > 0
+              ? isVertical
+                ? { marginTop: `${gapPx}px` }
+                : { marginLeft: `${gapPx}px` }
+              : undefined;
+          const node = renderModuleNode(m, spacingStyle);
+          if (!node) continue;
+          nodes.push(node);
+          prevKind = entry.kind;
+        } else if (extraModules) {
+          const gapPx =
+            prevKind === null
+              ? 0
+              : resolveAdjacentDockGapPx(prevKind, entry.kind, gapOptions);
+          const spacingStyle: React.CSSProperties | undefined =
+            gapPx > 0
+              ? isVertical
+                ? { marginTop: `${gapPx}px` }
+                : { marginLeft: `${gapPx}px` }
+              : undefined;
+          nodes.push(
+            <div
+              key="extra"
+              style={spacingStyle}
+              className={
+                isVertical
+                  ? "flex w-full min-w-0 max-w-full justify-center shrink-0"
+                  : "flex items-center shrink-0"
+              }
+            >
+              {extraModules}
+            </div>
+          );
+          prevKind = entry.kind;
+        }
+      }
+
+      return nodes;
+    };
+
     const renderZoneRuns = (
       mods: NavbarConfig["modules"],
-      keyPrefix: string,
       extraPlacement?: "beforeTray" | "end"
     ): React.ReactNode[] => {
-      type SubRun = { group: 1 | 2 | 3; nodes: React.ReactNode[] };
+      type SubRun = { group: 1 | 2 | 3; entries: SpacedSlotEntry[] };
       const runs: SubRun[] = [];
       let extraInserted = false;
 
@@ -1068,54 +1177,40 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
           !extraInserted &&
           modGroup === 3
         ) {
+          const extraEntry: SpacedSlotEntry = { type: "extra", kind: "module" };
           const prev = runs[runs.length - 1];
           if (prev && prev.group === 2) {
-            prev.nodes.push(
-              <React.Fragment key="extra">{extraModules}</React.Fragment>
-            );
+            prev.entries.push(extraEntry);
           } else {
-            runs.push({
-              group: 2,
-              nodes: [<React.Fragment key="extra">{extraModules}</React.Fragment>],
-            });
+            runs.push({ group: 2, entries: [extraEntry] });
           }
           extraInserted = true;
         }
-        const node = renderModuleNode(m);
-        if (!node) continue;
+        const modEntry: SpacedSlotEntry = {
+          type: "mod",
+          module: m,
+          kind: resolveDockSlotKind(m.id),
+        };
         const prev = runs[runs.length - 1];
         if (prev && prev.group === modGroup) {
-          prev.nodes.push(node);
+          prev.entries.push(modEntry);
         } else {
-          runs.push({ group: modGroup, nodes: [node] });
+          runs.push({ group: modGroup, entries: [modEntry] });
         }
       }
 
       if (extraModules && extraPlacement && !extraInserted) {
+        const extraEntry: SpacedSlotEntry = { type: "extra", kind: "module" };
         const prev = runs[runs.length - 1];
         if (prev && prev.group === 2) {
-          prev.nodes.push(
-            <React.Fragment key="extra">{extraModules}</React.Fragment>
-          );
+          prev.entries.push(extraEntry);
         } else {
-          runs.push({
-            group: 2,
-            nodes: [<React.Fragment key="extra">{extraModules}</React.Fragment>],
-          });
+          runs.push({ group: 2, entries: [extraEntry] });
         }
       }
 
       if (runs.length === 0) return [];
-      return runs.map((run, rIdx) => (
-        <div
-          key={`${keyPrefix}-run-${rIdx}`}
-          className={`flex ${
-            isVertical ? "flex-col w-full" : "flex-row"
-          } items-center ${spacingClass} shrink-0`}
-        >
-          {run.nodes}
-        </div>
-      ));
+      return renderSpacedEntries(runs.flatMap((run) => run.entries));
     };
 
     const fwLeftMods = isFullWidth
@@ -1144,52 +1239,54 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
     const fwLeftNodes = isFullWidth
       ? renderZoneRuns(
           fwLeftMods,
-          "fw-l",
           fullWidthAlign === "left" ? "end" : undefined
         )
       : [];
     const fwCenterNodes = isFullWidth
       ? renderZoneRuns(
           fwCenterMods,
-          "fw-c",
           fullWidthAlign === "center" ? "end" : undefined
         )
       : [];
     const fwRightNodes = isFullWidth
       ? renderZoneRuns(
           fwRightMods,
-          "fw-r",
           fullWidthAlign === "right" ? "beforeTray" : undefined
         )
       : [];
 
-    const group1Nodes = !isFullWidth
-      ? enabledModules
-          .filter((m) => (m.group || 1) === 1)
-          .map(renderModuleNode)
-          .filter(Boolean)
-      : [];
-    const group2Nodes = !isFullWidth
-      ? enabledModules
-          .filter((m) => (m.group || 2) === 2)
-          .map(renderModuleNode)
-          .filter(Boolean)
-      : [];
-    if (!isFullWidth && extraModules) {
-      group2Nodes.push(
-        <React.Fragment key="extra">{extraModules}</React.Fragment>
-      );
-    }
-    const group3Nodes = !isFullWidth
-      ? enabledModules
-          .filter((m) => (m.group || 3) === 3)
-          .map(renderModuleNode)
-          .filter(Boolean)
+    const dockOrderedEntries: SpacedSlotEntry[] = !isFullWidth
+      ? [
+          ...enabledModules
+            .filter((m) => (m.group || 1) === 1)
+            .map((m): SpacedSlotEntry => ({
+              type: "mod",
+              module: m,
+              kind: resolveDockSlotKind(m.id),
+            })),
+          ...enabledModules
+            .filter((m) => (m.group || 2) === 2)
+            .map((m): SpacedSlotEntry => ({
+              type: "mod",
+              module: m,
+              kind: resolveDockSlotKind(m.id),
+            })),
+          ...(extraModules
+            ? [{ type: "extra" as const, kind: "module" as const }]
+            : []),
+          ...enabledModules
+            .filter((m) => (m.group || 3) === 3)
+            .map((m): SpacedSlotEntry => ({
+              type: "mod",
+              module: m,
+              kind: resolveDockSlotKind(m.id),
+            })),
+        ]
       : [];
 
-    const nonEmptyGroups = [group1Nodes, group2Nodes, group3Nodes].filter(
-      (g) => g.length > 0
-    );
+    const spacedDockNodes = !isFullWidth
+      ? renderSpacedEntries(dockOrderedEntries)
+      : [];
 
     const fwOverflowStyle: React.CSSProperties | undefined =
       isFullWidth && !isPreview && fwFitScale < 1
@@ -1212,6 +1309,7 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
         data-gili-navbar-dock="true"
         data-dock-dense={isDenseDock ? "true" : undefined}
         data-dock-fullwidth={isFullWidth ? "true" : undefined}
+        data-module-style={moduleStyle}
         style={{ ...dockStyle, ...dockCssVars }}
         className={`relative ${
           isFullWidth ? (isVertical ? "flex h-full" : "flex w-full") : "inline-flex"
@@ -1219,7 +1317,7 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
           isVertical ? "flex-col" : "flex-row"
         } items-center ${
           isLightSurface ? "navbar-surface-light text-zinc-900" : "text-white"
-        } select-none whitespace-nowrap box-border overflow-visible ${spacingClass}`}
+        } select-none whitespace-nowrap box-border overflow-visible`}
       >
         {/* Unified Anchored Surface for all styles (ears + flat bezel join) */}
         {useConcaveEars && surfaceMetrics && (
@@ -1323,7 +1421,8 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
         )}
 
         {/* Dock modules & items */}
-        {isFullWidth ? (
+        <NavbarModuleAppearanceContext.Provider value={moduleAppearance}>
+          {isFullWidth ? (
           fwCenterNodes.length > 0 ? (
             <div
               style={fwOverflowStyle}
@@ -1341,7 +1440,7 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
                   data-dock-zone="a"
                   className={`flex ${
                     isVertical ? "flex-col w-full h-max" : "flex-row w-max"
-                  } items-center shrink-0 ${spacingClass}`}
+                  } items-center shrink-0`}
                 >
                   {fwLeftNodes}
                 </div>
@@ -1352,7 +1451,7 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
                 data-dock-zone="b"
                 className={`shrink-0 flex ${
                   isVertical ? "flex-col w-full h-max" : "flex-row w-max"
-                } items-center justify-center ${spacingClass}`}
+                } items-center justify-center`}
               >
                 {fwCenterNodes}
               </div>
@@ -1367,7 +1466,7 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
                   data-dock-zone="c"
                   className={`flex ${
                     isVertical ? "flex-col w-full h-max" : "flex-row w-max"
-                  } items-center shrink-0 ${spacingClass}`}
+                  } items-center shrink-0`}
                 >
                   {fwRightNodes}
                 </div>
@@ -1392,7 +1491,7 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
                   data-dock-zone="a"
                   className={`flex ${
                     isVertical ? "flex-col w-full h-max" : "flex-row w-max"
-                  } items-center shrink-0 ${spacingClass}`}
+                  } items-center shrink-0`}
                 >
                   {fwLeftNodes}
                 </div>
@@ -1404,7 +1503,7 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
                   data-dock-zone="c"
                   className={`flex ${
                     isVertical ? "flex-col w-full h-max" : "flex-row w-max"
-                  } items-center shrink-0 ${spacingClass}`}
+                  } items-center shrink-0`}
                 >
                   {fwRightNodes}
                 </div>
@@ -1415,20 +1514,12 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
           <div
             className={`relative z-[2] flex ${
               isVertical ? "flex-col w-full min-w-0 max-w-full" : "flex-row"
-            } items-center ${spacingClass}`}
+            } items-center`}
           >
-            {nonEmptyGroups.map((groupNodes, gIdx) => (
-              <div
-                key={`grp-${gIdx}`}
-                className={`flex ${
-                  isVertical ? "flex-col w-full min-w-0 max-w-full" : "flex-row"
-                } items-center ${spacingClass} shrink-0`}
-              >
-                {groupNodes}
-              </div>
-            ))}
+            {spacedDockNodes}
           </div>
         )}
+        </NavbarModuleAppearanceContext.Provider>
       </div>
     );
   }

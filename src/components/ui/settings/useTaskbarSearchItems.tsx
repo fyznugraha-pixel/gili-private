@@ -4,16 +4,20 @@ import {
   AlignCenterHorizontal,
   AlignCenterVertical,
   AppWindow,
+  ArrowLeftRight,
   EyeOff,
+  Layers,
   Monitor,
   PanelBottom,
   Shield,
+  SlidersHorizontal,
 } from "lucide-react";
 import { Language } from "../../../services/i18n";
 import {
   DEFAULT_NAVBAR_CONFIG,
   NavbarConfig,
   NavbarFullWidthAlign,
+  NavbarModuleStyle,
   NavbarPosition,
   NavbarShape,
 } from "../../../types/navbar";
@@ -395,6 +399,128 @@ export function useTaskbarSearchItems({
             void patchConfig({ hideWindowsTaskbar });
           }}
         />
+      ),
+    },
+    {
+      id: "taskbar_module_style",
+      tab: "navbar",
+      tabLabel,
+      title: isId ? "Gaya Bingkai Modul Taskbar" : "Taskbar Module Frame Style",
+      subtitle: isId
+        ? "Gunakan kartu warna khas modul atau ikuti gaya Liquid, Solid, dan Notch taskbar"
+        : "Use per-module colorful cards or follow Liquid, Solid, and Notch taskbar style",
+      keywords: [
+        "taskbar",
+        "modul",
+        "module",
+        "frame",
+        "bingkai",
+        "card",
+        "kartu",
+        "style",
+        "gaya",
+        "liquid",
+        "solid",
+        "notch",
+        "ikut",
+        "follow",
+      ],
+      icon: <Layers size={18} />,
+      iconBgClass: "bg-[#192038]",
+      iconColorClass: "text-[#60a5fa]",
+      control: (
+        <IosSegmentedControl<NavbarModuleStyle>
+          value={config.moduleStyle === "followTaskbar" ? "followTaskbar" : "colorful"}
+          onChange={(moduleStyle) => {
+            void patchConfig({ moduleStyle });
+          }}
+          options={[
+            { value: "colorful", label: isId ? "Warna" : "Colorful" },
+            { value: "followTaskbar", label: isId ? "Ikut Bar" : "Follow Bar" },
+          ]}
+        />
+      ),
+    },
+    {
+      id: "taskbar_module_gap",
+      tab: "navbar",
+      tabLabel,
+      title: isId ? "Jarak Antar Modul Taskbar" : "Taskbar Module Spacing",
+      subtitle: isId
+        ? "Atur jarak piksel antar kartu modul di taskbar"
+        : "Set pixel spacing between taskbar module cards",
+      keywords: [
+        "taskbar",
+        "modul",
+        "module",
+        "jarak",
+        "gap",
+        "spacing",
+        "spasi",
+        "antar modul",
+      ],
+      icon: <SlidersHorizontal size={18} />,
+      iconBgClass: "bg-[#142333]",
+      iconColorClass: "text-[#3882F6]",
+      control: (
+        <div className="flex items-center gap-2">
+          <input
+            type="range"
+            min={0}
+            max={24}
+            value={Math.max(0, Math.min(24, Math.round(config.moduleGap ?? 4)))}
+            onChange={(e) => {
+              void patchConfig({ moduleGap: Number(e.target.value) });
+            }}
+            aria-label={isId ? "Jarak Antar Modul Taskbar" : "Taskbar Module Spacing"}
+            className="w-[86px] h-1.5 bg-zinc-500/25 rounded-full appearance-none cursor-pointer accent-[#0a84ff]"
+          />
+          <span className="text-[11.5px] font-mono tabular-nums min-w-[30px] text-right opacity-85">
+            {Math.max(0, Math.min(24, Math.round(config.moduleGap ?? 4)))}px
+          </span>
+        </div>
+      ),
+    },
+    {
+      id: "taskbar_module_apps_gap",
+      tab: "navbar",
+      tabLabel,
+      title: isId ? "Jarak Modul ke Apps Taskbar" : "Module-to-Apps Taskbar Spacing",
+      subtitle: isId
+        ? "Atur jarak piksel pemisah antara modul dan ikon aplikasi"
+        : "Set pixel spacing between taskbar modules and app icons",
+      keywords: [
+        "taskbar",
+        "modul",
+        "module",
+        "apps",
+        "aplikasi",
+        "jarak",
+        "gap",
+        "spacing",
+        "spasi",
+        "pemisah",
+      ],
+      icon: <ArrowLeftRight size={18} />,
+      iconBgClass: "bg-[#14262c]",
+      iconColorClass: "text-[#38bdf8]",
+      control: (
+        <div className="flex items-center gap-2">
+          <input
+            type="range"
+            min={0}
+            max={32}
+            value={Math.max(0, Math.min(32, Math.round(config.moduleAppsGap ?? 8)))}
+            onChange={(e) => {
+              void patchConfig({ moduleAppsGap: Number(e.target.value) });
+            }}
+            aria-label={isId ? "Jarak Modul ke Apps Taskbar" : "Module-to-Apps Taskbar Spacing"}
+            className="w-[86px] h-1.5 bg-zinc-500/25 rounded-full appearance-none cursor-pointer accent-[#0a84ff]"
+          />
+          <span className="text-[11.5px] font-mono tabular-nums min-w-[30px] text-right opacity-85">
+            {Math.max(0, Math.min(32, Math.round(config.moduleAppsGap ?? 8)))}px
+          </span>
+        </div>
       ),
     },
   ];

@@ -15,6 +15,7 @@ import {
 import { hexToRgba } from "../../../services/navbarConfigService";
 import { Language } from "../../../services/i18n";
 import { TactileIconWell, TactileTaskbarIcon } from "../SettingsTactileIcons";
+import { NavbarModuleSpacingSliders } from "./NavbarModuleSpacingSliders";
 
 interface NavbarShapeCardProps {
   config: NavbarConfig;
@@ -56,7 +57,7 @@ export const NavbarShapeCard: React.FC<NavbarShapeCardProps> = ({
   const textTitle = isLightMode ? "text-[#14171F]" : "text-[#F3F4F8]";
   const textSub = isLightMode ? "text-[#50586A]" : "text-[#9CA3B4]";
   const dockThickness = Math.max(36, Math.min(64, config.taskbarHeight ?? 48));
-  const maxAppIconPx = Math.max(28, dockThickness - 2);
+  const maxAppIconPx = Math.max(28, dockThickness - 6);
   const actualIconSize = Math.max(24, Math.min(maxAppIconPx, Math.round(config.iconSize)));
 
   return (
@@ -546,7 +547,7 @@ export const NavbarShapeCard: React.FC<NavbarShapeCardProps> = ({
             value={dockThickness}
             onChange={(e) => {
               const nextHeight = Number(e.target.value);
-              const nextMaxIcon = Math.max(28, nextHeight - 2);
+              const nextMaxIcon = Math.max(28, nextHeight - 6);
               const patch: Partial<NavbarConfig> = { taskbarHeight: nextHeight };
               // Keep app icons synced at full taskbar height when already maxed, and never above bar limit
               if (config.iconSize >= maxAppIconPx || config.iconSize > nextMaxIcon) {
@@ -627,6 +628,15 @@ export const NavbarShapeCard: React.FC<NavbarShapeCardProps> = ({
             })}
           </div>
         </div>
+
+        <NavbarModuleSpacingSliders
+          config={config}
+          onChange={onChange}
+          subCardBg={subCardBg}
+          textTitle={textTitle}
+          isLightMode={isLightMode}
+          isId={isId}
+        />
       </div>
     </div>
   );

@@ -10,6 +10,7 @@ import { hexToRgba } from "../../../services/navbarConfigService";
 import { useNotchTheme } from "../../../hooks/useNotchTheme";
 import { Language } from "../../../services/i18n";
 import { CustomColorPicker } from "./CustomColorPicker";
+import { NavbarModuleStyleSelector } from "./NavbarModuleStyleSelector";
 import {
   PRESET_LIQUID_GLASS,
   PRESET_SOLID,
@@ -185,6 +186,14 @@ export const NavbarLookCard: React.FC<NavbarLookCardProps> = ({
           })}
         </div>
       </div>
+
+      {/* 1b. Module Frame Style */}
+      <NavbarModuleStyleSelector
+        config={config}
+        isLightMode={isLightMode}
+        isId={isId}
+        onChange={onChange}
+      />
 
       {/* 2. Background Selection */}
       <div

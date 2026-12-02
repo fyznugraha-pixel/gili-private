@@ -10,6 +10,7 @@ import {
   NavbarIconSpacing,
   NavbarIconTheme,
   NavbarModuleConfig,
+  NavbarModuleStyle,
   NavbarShape,
   NavbarStyle,
   VALID_NAVBAR_ICON_THEMES,
@@ -38,7 +39,10 @@ export const NAVBAR_STYLE_KEYS = [
   "taskbarHeight",
   "iconSize",
   "iconSpacing",
+  "moduleGap",
+  "moduleAppsGap",
   "style",
+  "moduleStyle",
   "background",
   "customColor",
   "accent",
@@ -164,6 +168,13 @@ export function sanitizeNavbarStylePatch(
       ? raw.style
       : fbStyle;
 
+  const fbModuleStyle: NavbarModuleStyle =
+    fallbackConfig.moduleStyle === "followTaskbar" ? "followTaskbar" : "colorful";
+  const moduleStyle: NavbarModuleStyle =
+    raw.moduleStyle === "colorful" || raw.moduleStyle === "followTaskbar"
+      ? raw.moduleStyle
+      : fbModuleStyle;
+
   const fbBg: NavbarBackground =
     fallbackConfig.background === "followNotch" || fallbackConfig.background === "custom"
       ? fallbackConfig.background
@@ -222,7 +233,7 @@ export function sanitizeNavbarStylePatch(
     64,
     clampInt(fallbackConfig.taskbarHeight, 36, 64, DEFAULT_NAVBAR_CONFIG.taskbarHeight)
   );
-  const maxIconPx = Math.max(28, taskbarHeight - 2);
+  const maxIconPx = Math.max(28, taskbarHeight - 6);
 
   return {
     recognizedFields,
@@ -249,7 +260,20 @@ export function sanitizeNavbarStylePatch(
         clampInt(fallbackConfig.iconSize, 24, maxIconPx, DEFAULT_NAVBAR_CONFIG.iconSize)
       ),
       iconSpacing,
+      moduleGap: clampInt(
+        raw.moduleGap,
+        0,
+        24,
+        clampInt(fallbackConfig.moduleGap, 0, 24, DEFAULT_NAVBAR_CONFIG.moduleGap)
+      ),
+      moduleAppsGap: clampInt(
+        raw.moduleAppsGap,
+        0,
+        32,
+        clampInt(fallbackConfig.moduleAppsGap, 0, 32, DEFAULT_NAVBAR_CONFIG.moduleAppsGap)
+      ),
       style,
+      moduleStyle,
       background,
       customColor,
       accent,

@@ -20,6 +20,7 @@ import { getLocalDateKey } from "../../utils/dateTime";
 import { makeTriggerA11yProps, TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
 import { IosFancyTrigger } from "./IosFancyCard";
 import { IosAqiSpectrumBar } from "./iosFancyVisuals";
+import { useNavbarModuleAppearance } from "./navbarModuleThemeContext";
 import { Smile } from "lucide-react";
 
 export { AmbientSoundNavbarModule } from "./AmbientSoundNavbarModule";
@@ -429,6 +430,9 @@ export const MoodCheckinNavbarModule: React.FC<NavbarModuleProps> = ({
 }) => {
   const lang = useTaskbarLang();
   const isLight = useNavbarIsLightSurface(config);
+  const appearance = useNavbarModuleAppearance();
+  const isFollowTaskbar = appearance.moduleStyle === "followTaskbar";
+  const isCardLight = isFollowTaskbar ? appearance.isLightSurface : true;
   const tooltipSide = getNavbarTooltipSide(config?.position);
   const isVertical = config?.position === "left" || config?.position === "right";
   const isCompact = view === "compact" || isVertical;
@@ -486,17 +490,19 @@ export const MoodCheckinNavbarModule: React.FC<NavbarModuleProps> = ({
           active={isOpen}
           onClick={handleToggle}
           backdrop={
-            <>
-              <span
-                className="absolute -right-4 top-1/2 -translate-y-1/2 w-16 h-16 rounded-full opacity-55"
-                style={{
-                  background:
-                    "radial-gradient(circle, rgba(255,255,255,0.7) 0%, rgba(236,72,153,0.16) 65%, transparent 100%)",
-                }}
-              />
-              <span className="absolute right-1 top-1/2 -translate-y-1/2 w-14 h-14 rounded-full border border-white/25 pointer-events-none" />
-              <span className="absolute right-4 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full border border-white/20 pointer-events-none" />
-            </>
+            isFollowTaskbar ? null : (
+              <>
+                <span
+                  className="absolute -right-4 top-1/2 -translate-y-1/2 w-16 h-16 rounded-full opacity-55"
+                  style={{
+                    background:
+                      "radial-gradient(circle, rgba(255,255,255,0.7) 0%, rgba(236,72,153,0.16) 65%, transparent 100%)",
+                  }}
+                />
+                <span className="absolute right-1 top-1/2 -translate-y-1/2 w-14 h-14 rounded-full border border-white/25 pointer-events-none" />
+                <span className="absolute right-4 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full border border-white/20 pointer-events-none" />
+              </>
+            )
           }
           {...makeTriggerA11yProps(
             handleToggle,
@@ -511,14 +517,22 @@ export const MoodCheckinNavbarModule: React.FC<NavbarModuleProps> = ({
             <span className="relative z-[1] flex items-center justify-center">
               <Smile
                 size={18}
-                className="text-[#2e1f3a]"
+                className={isCardLight ? "text-[#2e1f3a]" : "text-white"}
                 strokeWidth={2.2}
               />
             </span>
           ) : (
             <span className="relative z-[1] flex items-center gap-2">
-              <Smile size={16} className="text-[#2e1f3a] shrink-0" strokeWidth={2.1} />
-              <span className="text-[12px] font-bold text-[#2e1f3a] max-w-[72px] truncate">
+              <Smile
+                size={16}
+                className={`${isCardLight ? "text-[#2e1f3a]" : "text-white"} shrink-0`}
+                strokeWidth={2.1}
+              />
+              <span
+                className={`text-[12px] font-bold max-w-[72px] truncate ${
+                  isCardLight ? "text-[#2e1f3a]" : "text-white"
+                }`}
+              >
                 {activeMoodLabel || tx(lang, "Mood?", "Mood?")}
               </span>
               <div
@@ -542,7 +556,9 @@ export const MoodCheckinNavbarModule: React.FC<NavbarModuleProps> = ({
                         aria-label={moodLabel}
                         className={`w-[9px] h-[9px] rounded-full transition-all cursor-pointer ${TRIGGER_FOCUS_RING} ${
                           selectedMood === m.id
-                            ? "ring-2 ring-[#2e1f3a] scale-110 opacity-100"
+                            ? `ring-2 ${
+                                isCardLight ? "ring-[#2e1f3a]" : "ring-white"
+                              } scale-110 opacity-100`
                             : "opacity-65 hover:opacity-100"
                         }`}
                       />

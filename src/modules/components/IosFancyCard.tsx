@@ -1,5 +1,6 @@
 import React from "react";
 import { IOS_FANCY_THEMES, IosFancyModuleKey } from "./iosFancyTheme";
+import { useNavbarModuleAppearance } from "./navbarModuleThemeContext";
 
 export interface IosFancyBottomProgress {
   pct: number;
@@ -48,21 +49,45 @@ export const IosFancyTrigger = React.forwardRef<
     ref
   ) => {
     const theme = IOS_FANCY_THEMES[moduleId];
-    const isLightSurface = lightSurfaceOverride ?? Boolean(theme.lightSurface);
+    const appearance = useNavbarModuleAppearance();
+    const followTaskbar =
+      appearance.moduleStyle === "followTaskbar" &&
+      Boolean(appearance.frameSurface);
+    const isLightSurface = followTaskbar
+      ? appearance.isLightSurface
+      : lightSurfaceOverride ?? Boolean(theme.lightSurface);
     const sizeCls =
       variant === "compact"
         ? `gili-mod-compact ${isVertical ? "gili-mod-vertical" : ""} justify-center p-0`
         : "gili-mod-pill";
     const surfaceCls = isLightSurface
-      ? "gili-ios-card-light"
+      ? followTaskbar
+        ? "gili-ios-card-light gili-ios-card-follow gili-ios-card-follow-light"
+        : "gili-ios-card-light"
+      : followTaskbar
+      ? "navbar-preview-dark gili-ios-card-follow gili-ios-card-follow-dark"
       : "navbar-preview-dark";
     const activeCls = active ? "gili-ios-card-active" : "";
 
-    const mergedStyle: React.CSSProperties = {
-      background: backgroundOverride ?? theme.background,
-      borderColor: borderOverride ?? theme.borderColor,
-      ...style,
-    };
+    const mergedStyle: React.CSSProperties =
+      followTaskbar && appearance.frameSurface
+        ? {
+            background: appearance.frameSurface.background,
+            borderColor: appearance.frameSurface.borderColor,
+            boxShadow: appearance.frameSurface.boxShadow,
+            ...(appearance.frameSurface.backdropFilter
+              ? {
+                  backdropFilter: appearance.frameSurface.backdropFilter,
+                  WebkitBackdropFilter: appearance.frameSurface.backdropFilter,
+                }
+              : {}),
+            ...style,
+          }
+        : {
+            background: backgroundOverride ?? theme.background,
+            borderColor: borderOverride ?? theme.borderColor,
+            ...style,
+          };
 
     const sharedClassName = [
       "gili-ios-card relative rounded-[8px] overflow-hidden shrink-0 select-none transition-all duration-200 cursor-pointer flex items-center",

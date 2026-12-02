@@ -25,6 +25,7 @@ import {
 import { getNavbarTooltipSide, tx, useTaskbarLang } from "../../services/taskbarI18n";
 import { makeTriggerA11yProps, TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
 import { IosFancyTrigger } from "./IosFancyCard";
+import { useNavbarModuleAppearance } from "./navbarModuleThemeContext";
 
 const MEDIA_STORAGE_KEY = "gili_live_media_v1";
 
@@ -43,6 +44,8 @@ export const MediaNavbarModule: React.FC<NavbarModuleProps> = ({
 }) => {
   const lang = useTaskbarLang();
   const isLight = useNavbarIsLightSurface(config);
+  const { moduleStyle } = useNavbarModuleAppearance();
+  const showBlurBackdrop = moduleStyle !== "followTaskbar";
   const tooltipSide = getNavbarTooltipSide(config?.position);
   const isVertical = config?.position === "left" || config?.position === "right";
   const isCompact = view === "compact" || isVertical;
@@ -228,7 +231,7 @@ export const MediaNavbarModule: React.FC<NavbarModuleProps> = ({
           onClick={handleToggle}
           backgroundOverride={hasCoverContext && backdropThumb ? "#08080c" : undefined}
           backdrop={
-            hasCoverContext && backdropThumb ? (
+            showBlurBackdrop && hasCoverContext && backdropThumb ? (
               <span className="absolute inset-0 overflow-hidden">
                 <span className="absolute -inset-8 overflow-hidden pointer-events-none">
                   <img
@@ -268,7 +271,7 @@ export const MediaNavbarModule: React.FC<NavbarModuleProps> = ({
             </span>
           ) : (
             <span className="relative z-[1] flex items-center gap-2.5 h-full w-full min-w-0">
-              <div className="relative h-full aspect-square bg-zinc-900 flex items-center justify-center overflow-hidden shrink-0">
+              <div className="relative h-full aspect-square bg-zinc-900 flex items-center justify-center overflow-hidden shrink-0 gili-preserve-white">
                 {hasCoverContext && media ? (
                   <MediaThumbnail media={media} size="compact" />
                 ) : (

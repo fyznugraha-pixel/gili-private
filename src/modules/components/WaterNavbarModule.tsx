@@ -4,6 +4,7 @@ import { NavbarModuleProps } from "../registry";
 import { NavbarPopoverShell, useNavbarIsLightSurface } from "./NavbarPopoverShell";
 import { IosFancyTrigger } from "./IosFancyCard";
 import { IosLiquidWave } from "./iosFancyVisuals";
+import { useNavbarModuleAppearance } from "./navbarModuleThemeContext";
 import { Tooltip } from "../../components/ui/Tooltip";
 import { getLocalDateKey, useMinuteTick } from "../../utils/dateTime";
 import { TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
@@ -22,6 +23,8 @@ export const WaterNavbarModule: React.FC<NavbarModuleProps> = ({
 }) => {
   const lang = useTaskbarLang();
   const isLight = useNavbarIsLightSurface(config);
+  const { moduleStyle } = useNavbarModuleAppearance();
+  const isFollowTaskbar = moduleStyle === "followTaskbar";
   const tooltipSide = getNavbarTooltipSide(config?.position);
   const isVertical = config?.position === "left" || config?.position === "right";
   const isCompact = view === "compact" || isVertical;
@@ -93,7 +96,11 @@ export const WaterNavbarModule: React.FC<NavbarModuleProps> = ({
           aria-expanded={isOpen}
           aria-haspopup="dialog"
           className={TRIGGER_FOCUS_RING}
-          backdrop={<IosLiquidWave fillPct={Math.round(progress * 100)} />}
+          backdrop={
+            <span className={`absolute inset-0 ${isFollowTaskbar ? "opacity-40" : ""}`}>
+              <IosLiquidWave fillPct={Math.round(progress * 100)} />
+            </span>
+          }
         >
           {isCompact ? (
             <span className="relative z-[1] flex flex-col items-center justify-center leading-none">

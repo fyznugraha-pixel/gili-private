@@ -16,6 +16,7 @@ import {
 } from "../../utils/audioSessionUtils";
 import { IosFancyTrigger } from "./IosFancyCard";
 import { IosSoundwaveArcs, IosVerticalSliders } from "./iosFancyVisuals";
+import { useNavbarModuleAppearance } from "./navbarModuleThemeContext";
 
 type AudioSessionItem = NormalizedAudioSession<BaseAudioSession>;
 
@@ -403,6 +404,9 @@ export const AudioOutputNavbarModule: React.FC<NavbarModuleProps> = ({
     setIsOpen((v) => !v);
   };
 
+  const appearance = useNavbarModuleAppearance();
+  const isCardLight =
+    appearance.moduleStyle === "followTaskbar" ? appearance.isLightSurface : true;
   const volLabel = masterVol !== null ? `${masterVol}%` : "--";
   const outputTitle = tx(lang, "Audio Output", "Output Audio");
 
@@ -428,25 +432,52 @@ export const AudioOutputNavbarModule: React.FC<NavbarModuleProps> = ({
           className={TRIGGER_FOCUS_RING}
           bottomProgress={
             masterVol !== null
-              ? { pct: masterVol, color: "#0f172a", trackColor: "rgba(15,23,42,0.14)" }
+              ? {
+                  pct: masterVol,
+                  color: isCardLight ? "#0f172a" : "#ffffff",
+                  trackColor: isCardLight
+                    ? "rgba(15,23,42,0.14)"
+                    : "rgba(255,255,255,0.2)",
+                }
               : undefined
           }
         >
           {isCompact ? (
             <span className="relative z-[1] flex items-center justify-center gap-0.5">
-              <IosSoundwaveArcs color="rgba(15,23,42,0.45)" mirrored />
-              <Headphones size={16} className="text-[#0f172a] shrink-0" />
-              <IosSoundwaveArcs color="rgba(15,23,42,0.45)" />
+              <IosSoundwaveArcs
+                color={isCardLight ? "rgba(15,23,42,0.45)" : "rgba(255,255,255,0.52)"}
+                mirrored
+              />
+              <Headphones
+                size={16}
+                className={`${isCardLight ? "text-[#0f172a]" : "text-white"} shrink-0`}
+              />
+              <IosSoundwaveArcs
+                color={isCardLight ? "rgba(15,23,42,0.45)" : "rgba(255,255,255,0.52)"}
+              />
             </span>
           ) : (
             <span className="relative z-[1] flex items-center gap-2.5">
-              <span className="w-[24px] h-[24px] rounded-full bg-white/60 shadow-sm flex items-center justify-center shrink-0">
-                <Headphones size={13} className="text-[#0f172a]" />
+              <span
+                className={`w-[24px] h-[24px] rounded-full shadow-sm flex items-center justify-center shrink-0 ${
+                  isCardLight ? "bg-white/60" : "bg-white/15"
+                }`}
+              >
+                <Headphones
+                  size={13}
+                  className={isCardLight ? "text-[#0f172a]" : "text-white"}
+                />
               </span>
-              <span className="text-[11.5px] font-bold text-[#0f172a] truncate max-w-[105px]">
+              <span
+                className={`text-[11.5px] font-bold truncate max-w-[105px] ${
+                  isCardLight ? "text-[#0f172a]" : "text-white"
+                }`}
+              >
                 {currentDevice}
               </span>
-              <IosSoundwaveArcs color="rgba(15,23,42,0.34)" />
+              <IosSoundwaveArcs
+                color={isCardLight ? "rgba(15,23,42,0.34)" : "rgba(255,255,255,0.42)"}
+              />
             </span>
           )}
         </IosFancyTrigger>
