@@ -41,6 +41,7 @@ static AUDIO_LOOP_STOP: AtomicBool = AtomicBool::new(false);
 static WEATHER_FORCE_REFRESH: AtomicBool = AtomicBool::new(false);
 static UPTIME_FORCE_REFRESH: AtomicBool = AtomicBool::new(false);
 static GITHUB_FORCE_REFRESH: AtomicBool = AtomicBool::new(false);
+static ICAL_CONFIG_GEN: AtomicU64 = AtomicU64::new(0);
 // Taskbar visualizer keeps a short lease alive instead of a mount/unmount flag, so a
 // navbar webview that reloads or crashes can never leave WASAPI capture running.
 static TASKBAR_SPECTRUM_LEASE_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
@@ -1128,21 +1129,31 @@ pub fn start_desktop_widgets_bridge(app: AppHandle) {
                 }
 
                 if has_widget("calendar_agenda") && ical_backoff.can_run(now) {
+                    let fetch_gen = ICAL_CONFIG_GEN.load(Ordering::Acquire);
                     if let Some(url) = read_generic_credential(ICAL_CRED_TARGET) {
                         let (year, month, day, _, _, _, _) =
                             gili_widgets::widgets::local_datetime_parts();
                         let tz_mins = local_tz_offset_minutes();
-                        match fetch_ical_feed(&url, (year, month, day), tz_mins) {
-                            Ok(snap) => {
-                                ical_backoff.record_success(now);
-                                engine().with_hub_mut(|h| h.ical_calendar = snap);
-                            }
-                            Err(err) => {
-                                ical_backoff.record_failure(now);
-                                engine().with_hub_mut(|h| {
-                                    h.ical_calendar.configured = true;
-                                    h.ical_calendar.error = Some(err);
-                                });
+                        let res = fetch_ical_feed(&url, (year, month, day), tz_mins);
+                        if ICAL_CONFIG_GEN.load(Ordering::Acquire) == fetch_gen {
+                            match res {
+                                Ok(snap) => {
+                                    ical_backoff.record_success(now);
+                                    engine().with_hub_mut(|h| h.ical_calendar = snap.clone());
+                                    emit_ical_updated(&snap);
+                                }
+                                Err(err) => {
+                                    ical_backoff.record_failure(now);
+                                    let mut snap_to_emit = None;
+                                    engine().with_hub_mut(|h| {
+                                        h.ical_calendar.configured = true;
+                                        h.ical_calendar.error = Some(err);
+                                        snap_to_emit = Some(h.ical_calendar.clone());
+                                    });
+                                    if let Some(ref snap) = snap_to_emit {
+                                        emit_ical_updated(snap);
+                                    }
+                                }
                             }
                         }
                     }
@@ -1324,6 +1335,12 @@ pub fn sync_frontend_widget_mirror(mirror: FrontendMirrorSnapshot) {
     }
 }
 
+fn emit_ical_updated(snap: &IcalFeedSnapshot) {
+    if let Some(app) = BRIDGE_APP_HANDLE.get() {
+        let _ = app.emit("widget-ical-updated", snap);
+    }
+}
+
 #[derive(serde::Serialize)]
 pub struct WidgetIcalStatusDto {
     pub configured: bool,
@@ -1334,16 +1351,18 @@ pub struct WidgetIcalStatusDto {
 
 #[tauri::command]
 pub async fn save_widget_ical_url(url: String) -> Result<usize, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    tauri::async_runtime::spawn_blocking(move || -> Result<usize, String> {
         let clean_url = validate_ical_url(&url)?;
         let (year, month, day, _, _, _, _) = gili_widgets::widgets::local_datetime_parts();
         let tz_mins = local_tz_offset_minutes();
         let snap = fetch_ical_feed(&clean_url, (year, month, day), tz_mins)?;
         let count = snap.synced_count;
         write_generic_credential(ICAL_CRED_TARGET, "gili_widget_ical", &clean_url)?;
+        ICAL_CONFIG_GEN.fetch_add(1, Ordering::AcqRel);
         engine().with_hub_mut(|h| {
-            h.ical_calendar = snap;
+            h.ical_calendar = snap.clone();
         });
+        emit_ical_updated(&snap);
         Ok(count)
     })
     .await
@@ -1353,24 +1372,93 @@ pub async fn save_widget_ical_url(url: String) -> Result<usize, String> {
 #[tauri::command]
 pub fn clear_widget_ical_url() -> Result<(), String> {
     delete_generic_credential(ICAL_CRED_TARGET)?;
+    ICAL_CONFIG_GEN.fetch_add(1, Ordering::AcqRel);
+    let empty = IcalFeedSnapshot::default();
     engine().with_hub_mut(|h| {
-        h.ical_calendar = IcalFeedSnapshot::default();
+        h.ical_calendar = empty.clone();
     });
+    emit_ical_updated(&empty);
     Ok(())
 }
 
 #[tauri::command]
 pub fn get_widget_ical_status() -> WidgetIcalStatusDto {
     let has_cred = read_generic_credential(ICAL_CRED_TARGET).is_some();
+    if !has_cred {
+        return WidgetIcalStatusDto {
+            configured: false,
+            synced_count: 0,
+            updated_label: String::new(),
+            error: None,
+        };
+    }
     let snap = engine()
         .with_hub_read(|h| h.ical_calendar.clone())
         .unwrap_or_default();
     WidgetIcalStatusDto {
-        configured: snap.configured || has_cred,
+        configured: true,
         synced_count: snap.synced_count,
         updated_label: snap.updated_label,
         error: snap.error,
     }
+}
+
+#[tauri::command]
+pub async fn get_widget_ical_snapshot(
+    force_refresh: Option<bool>,
+) -> Result<IcalFeedSnapshot, String> {
+    let has_cred = read_generic_credential(ICAL_CRED_TARGET).is_some();
+    if !has_cred {
+        return Ok(IcalFeedSnapshot::default());
+    }
+    let mut cached = engine()
+        .with_hub_read(|h| h.ical_calendar.clone())
+        .unwrap_or_default();
+    cached.configured = true;
+
+    let should_fetch = force_refresh.unwrap_or(false) || cached.updated_label.is_empty();
+    if !should_fetch {
+        return Ok(cached);
+    }
+
+    let fetch_gen = ICAL_CONFIG_GEN.load(Ordering::Acquire);
+    tauri::async_runtime::spawn_blocking(move || -> Result<IcalFeedSnapshot, String> {
+        let Some(url) = read_generic_credential(ICAL_CRED_TARGET) else {
+            return Ok(IcalFeedSnapshot::default());
+        };
+        let (year, month, day, _, _, _, _) = gili_widgets::widgets::local_datetime_parts();
+        let tz_mins = local_tz_offset_minutes();
+        let res = fetch_ical_feed(&url, (year, month, day), tz_mins);
+        if ICAL_CONFIG_GEN.load(Ordering::Acquire) != fetch_gen {
+            return Ok(engine()
+                .with_hub_read(|h| h.ical_calendar.clone())
+                .unwrap_or_default());
+        }
+        match res {
+            Ok(snap) => {
+                engine().with_hub_mut(|h| {
+                    h.ical_calendar = snap.clone();
+                });
+                emit_ical_updated(&snap);
+                Ok(snap)
+            }
+            Err(err) => {
+                let mut fallback = engine()
+                    .with_hub_read(|h| h.ical_calendar.clone())
+                    .unwrap_or_default();
+                fallback.configured = true;
+                fallback.error = Some(err);
+                engine().with_hub_mut(|h| {
+                    h.ical_calendar.configured = true;
+                    h.ical_calendar.error = fallback.error.clone();
+                });
+                emit_ical_updated(&fallback);
+                Ok(fallback)
+            }
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -1920,18 +2008,28 @@ fn trigger_immediate_network_refresh(act: &str) {
             });
         }
         "refresh_ical" => {
+            let fetch_gen = ICAL_CONFIG_GEN.load(Ordering::Acquire);
             if let Some(url) = read_generic_credential(ICAL_CRED_TARGET) {
                 let (year, month, day, _, _, _, _) = gili_widgets::widgets::local_datetime_parts();
                 let tz_mins = local_tz_offset_minutes();
-                match fetch_ical_feed(&url, (year, month, day), tz_mins) {
-                    Ok(snap) => {
-                        engine().with_hub_mut(|h| h.ical_calendar = snap);
-                    }
-                    Err(err) => {
-                        engine().with_hub_mut(|h| {
-                            h.ical_calendar.configured = true;
-                            h.ical_calendar.error = Some(err);
-                        });
+                let res = fetch_ical_feed(&url, (year, month, day), tz_mins);
+                if ICAL_CONFIG_GEN.load(Ordering::Acquire) == fetch_gen {
+                    match res {
+                        Ok(snap) => {
+                            engine().with_hub_mut(|h| h.ical_calendar = snap.clone());
+                            emit_ical_updated(&snap);
+                        }
+                        Err(err) => {
+                            let mut snap_to_emit = None;
+                            engine().with_hub_mut(|h| {
+                                h.ical_calendar.configured = true;
+                                h.ical_calendar.error = Some(err);
+                                snap_to_emit = Some(h.ical_calendar.clone());
+                            });
+                            if let Some(ref snap) = snap_to_emit {
+                                emit_ical_updated(snap);
+                            }
+                        }
                     }
                 }
             }

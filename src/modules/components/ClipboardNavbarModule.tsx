@@ -5,9 +5,10 @@ import { listen } from "@tauri-apps/api/event";
 import { NavbarModuleProps } from "../registry";
 import { NavbarPopoverShell, useNavbarIsLightSurface } from "./NavbarPopoverShell";
 import { copyTextToClipboard } from "../../utils/clipboard";
-import { makeTriggerA11yProps, TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
+import { TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
 import { getNavbarTooltipSide, tx, useTaskbarLang } from "../../services/taskbarI18n";
 import { Tooltip } from "../../components/ui/Tooltip";
+import { IosFancyTrigger } from "./IosFancyCard";
 
 const CLIP_KEY = "gili_clipboard_history";
 
@@ -27,7 +28,7 @@ export const ClipboardNavbarModule: React.FC<NavbarModuleProps> = ({
   const isVertical = config?.position === "left" || config?.position === "right";
   const isCompact = view === "compact" || isVertical;
   const [isOpen, setIsOpen] = useState(false);
-  const anchorRef = useRef<HTMLDivElement>(null);
+  const anchorRef = useRef<HTMLElement>(null);
   const [items, setItems] = useState<ClipItem[]>([]);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
@@ -108,39 +109,41 @@ export const ClipboardNavbarModule: React.FC<NavbarModuleProps> = ({
         isLightMode={isLight}
         wrapperClassName={isVertical ? "w-full" : ""}
       >
-        <div
+        <IosFancyTrigger
           ref={anchorRef}
+          moduleId="clipboard"
+          variant={isCompact ? "compact" : "pill"}
+          isVertical={isVertical}
+          active={isOpen}
           onClick={handleToggle}
-          {...makeTriggerA11yProps(handleToggle, `Clipboard: ${latest}`, isOpen)}
-          className={`flex items-center cursor-pointer select-none transition-all ${TRIGGER_FOCUS_RING} ${
-            isCompact
-              ? isVertical
-                ? "gili-mod-compact gili-mod-vertical justify-center rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11]"
-                : "gili-mod-compact justify-center rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11]"
-              : "gili-mod-pill px-3 gap-2.5 rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.07]"
-          }`}
+          aria-label={`Clipboard: ${latest}`}
+          aria-expanded={isOpen}
+          aria-haspopup="dialog"
+          className={TRIGGER_FOCUS_RING}
         >
-          <Clipboard size={15} className="text-[#a855f7] shrink-0" />
-          {!isCompact && (
-            <>
-              <div className="flex flex-col leading-[1.15] min-w-0 max-w-[125px]">
-                <span className="text-[11.5px] font-semibold text-white truncate">
-                  {latest}
+          {isCompact ? (
+            <span className="relative z-[1] flex items-center justify-center">
+              <span className="relative w-[22px] h-[22px]">
+                <span className="absolute -top-[2px] -left-[2px] w-[18px] h-[18px] rounded-[5px] bg-indigo-200/20 border border-white/15" />
+                <span className="absolute bottom-0 right-0 w-[18px] h-[18px] rounded-[5px] bg-indigo-300/35 border border-white/25 flex items-center justify-center text-[8.5px] font-bold text-white tabular-nums">
+                  {items.length > 0 ? items.length : <Clipboard size={10} />}
                 </span>
-                <span className="text-[10px] text-zinc-400 truncate">
-                  {items.length > 0
-                    ? tx(lang, "Click to copy again", "Klik untuk salin ulang")
-                    : tx(lang, "No text yet", "Belum ada teks")}
+              </span>
+            </span>
+          ) : (
+            <span className="relative z-[1] flex items-center gap-3 min-w-0">
+              <span className="text-[12px] font-bold text-white truncate max-w-[105px]">
+                {latest}
+              </span>
+              <span className="relative w-[24px] h-[22px] shrink-0">
+                <span className="absolute top-0 left-0 w-[18px] h-[18px] rounded-[5px] bg-indigo-200/20 border border-white/20" />
+                <span className="absolute bottom-0 right-0 w-[19px] h-[19px] rounded-[5px] bg-indigo-300/35 border border-white/30 flex items-center justify-center text-[9.5px] font-bold text-white tabular-nums">
+                  {items.length > 1 ? `+${items.length - 1}` : items.length}
                 </span>
-              </div>
-              {items.length > 1 && (
-                <span className="text-[10px] text-zinc-300 font-semibold shrink-0">
-                  +{items.length - 1}
-                </span>
-              )}
-            </>
+              </span>
+            </span>
           )}
-        </div>
+        </IosFancyTrigger>
       </Tooltip>
 
       <NavbarPopoverShell

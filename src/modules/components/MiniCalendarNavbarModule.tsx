@@ -4,14 +4,9 @@ import { NavbarModuleProps } from "../registry";
 import { NavbarPopoverShell, useNavbarIsLightSurface } from "./NavbarPopoverShell";
 import { Tooltip } from "../../components/ui/Tooltip";
 import { useMinuteTick } from "../../utils/dateTime";
-import { makeTriggerA11yProps, TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
+import { TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
 import { dateLocale, getNavbarTooltipSide, tx, useTaskbarLang } from "../../services/taskbarI18n";
-
-function getMondayWeekStart(date: Date): Date {
-  const day = date.getDay();
-  const diffToMon = (day + 6) % 7;
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate() - diffToMon);
-}
+import { IosFancyTrigger } from "./IosFancyCard";
 
 export const MiniCalendarNavbarModule: React.FC<NavbarModuleProps> = ({
   view = "compact",
@@ -24,18 +19,13 @@ export const MiniCalendarNavbarModule: React.FC<NavbarModuleProps> = ({
   const isVertical = config?.position === "left" || config?.position === "right";
   const isCompact = view === "compact" || isVertical;
   const [isOpen, setIsOpen] = useState(false);
-  const anchorRef = useRef<HTMLDivElement>(null);
+  const anchorRef = useRef<HTMLElement>(null);
   const now = useMinuteTick(60_000);
 
   const [cursor, setCursor] = useState<{ year: number; month: number }>(() => ({
     year: now.getFullYear(),
     month: now.getMonth(),
   }));
-
-  const weekdayLetters =
-    lang === "en"
-      ? ["M", "T", "W", "T", "F", "S", "S"]
-      : ["S", "S", "R", "K", "J", "S", "M"];
 
   const weekdayHeaders =
     lang === "en"
@@ -61,23 +51,6 @@ export const MiniCalendarNavbarModule: React.FC<NavbarModuleProps> = ({
       }),
     [now, locale]
   );
-
-  const weekStrip = useMemo(() => {
-    const mon = getMondayWeekStart(now);
-    return Array.from({ length: 7 }, (_, i) => {
-      const d = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + i);
-      const isToday =
-        d.getFullYear() === now.getFullYear() &&
-        d.getMonth() === now.getMonth() &&
-        d.getDate() === now.getDate();
-      return {
-        letter: weekdayLetters[i],
-        dateNum: d.getDate(),
-        isToday,
-        isWeekend: i >= 5,
-      };
-    });
-  }, [now, lang]);
 
   const calendarCells = useMemo(() => {
     const first = new Date(cursor.year, cursor.month, 1);
@@ -134,57 +107,67 @@ export const MiniCalendarNavbarModule: React.FC<NavbarModuleProps> = ({
         isLightMode={isLight}
         wrapperClassName={isVertical ? "w-full" : undefined}
       >
-        <div
+        <IosFancyTrigger
           ref={anchorRef}
+          moduleId="kalender_mini"
+          variant={isCompact ? "compact" : "pill"}
+          isVertical={isVertical}
+          active={isOpen}
           onClick={handleToggle}
-          {...makeTriggerA11yProps(
-            handleToggle,
-            tx(lang, "Mini Calendar", "Kalender mini"),
-            isOpen
-          )}
-          className={`flex items-center cursor-pointer select-none transition-all ${TRIGGER_FOCUS_RING} ${
-            isCompact
-              ? `gili-mod-compact${isVertical ? " gili-mod-vertical" : ""} justify-center rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11]`
-              : "gili-mod-pill px-3 gap-2 rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.07]"
-          }`}
+          aria-label={tx(lang, "Mini Calendar", "Kalender mini")}
+          aria-expanded={isOpen}
+          aria-haspopup="dialog"
+          style={!isCompact ? { paddingLeft: 0 } : undefined}
+          className={TRIGGER_FOCUS_RING}
         >
           {isCompact ? (
-            <div className="flex flex-col items-center leading-none">
+            <span className="relative z-[1] flex flex-col w-full h-full">
               <span
-                className={`text-[8px] font-bold tracking-wide ${
-                  isLight ? "text-rose-600" : "text-rose-400"
-                }`}
+                className="h-[33%] w-full shrink-0 flex items-center justify-center"
+                style={{
+                  background: "linear-gradient(180deg, #ef4444 0%, #dc2626 100%)",
+                }}
               >
-                {monthShortLabel}
+                <span className="text-[7.5px] font-extrabold tracking-wider uppercase text-white leading-none">
+                  {monthShortLabel}
+                </span>
               </span>
-              <span className="text-[14px] font-bold text-white tabular-nums mt-0.5">
-                {now.getDate()}
+              <span className="flex-1 w-full bg-[#f8fafc] flex items-center justify-center">
+                <span className="text-[15.5px] font-black text-[#18181b] tabular-nums leading-none">
+                  {String(now.getDate()).padStart(2, "0")}
+                </span>
               </span>
-            </div>
+            </span>
           ) : (
-            <div className="flex items-center gap-1">
-              {weekStrip.map((item, idx) => (
-                <div
-                  key={idx}
-                  className={`w-[19px] h-[min(24px,calc(var(--navbar-mod-size,40px)-6px))] overflow-hidden rounded-[6px] flex flex-col items-center justify-center leading-none ${
-                    item.isToday
-                      ? "bg-[#3882F6] text-[#ffffff] font-bold"
-                      : item.isWeekend
-                      ? isLight
-                        ? "text-rose-600"
-                        : "text-rose-300"
-                      : "text-zinc-300"
-                  }`}
+            <span className="relative z-[1] flex items-center gap-2.5 h-full min-w-0">
+              <span className="h-full w-[38px] flex flex-col shrink-0 overflow-hidden">
+                <span
+                  className="h-[34%] w-full shrink-0 flex items-center justify-center"
+                  style={{
+                    background: "linear-gradient(180deg, #ef4444 0%, #dc2626 100%)",
+                  }}
                 >
-                  <span className="text-[7.5px] opacity-85">{item.letter}</span>
-                  <span className="text-[9.5px] font-semibold tabular-nums">
-                    {item.dateNum}
+                  <span className="text-[7.5px] font-extrabold tracking-wider uppercase text-white leading-none">
+                    {monthShortLabel}
                   </span>
-                </div>
-              ))}
-            </div>
+                </span>
+                <span className="flex-1 w-full bg-[#f8fafc] flex items-center justify-center">
+                  <span className="text-[15px] font-black text-[#18181b] tabular-nums leading-none">
+                    {String(now.getDate()).padStart(2, "0")}
+                  </span>
+                </span>
+              </span>
+              <span className="flex flex-col leading-[1.15] min-w-0 text-left">
+                <span className="text-[12px] font-bold text-white truncate capitalize">
+                  {now.toLocaleDateString(locale, { weekday: "long" })}
+                </span>
+                <span className="text-[9.5px] text-zinc-300 truncate">
+                  {now.toLocaleDateString(locale, { day: "numeric", month: "short" })}
+                </span>
+              </span>
+            </span>
           )}
-        </div>
+        </IosFancyTrigger>
       </Tooltip>
 
       <NavbarPopoverShell

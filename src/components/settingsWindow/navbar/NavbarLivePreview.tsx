@@ -66,9 +66,7 @@ export const NavbarLivePreview: React.FC<NavbarLivePreviewProps> = ({
           const wC = zoneC?.offsetWidth || 0;
           const sumW = wA + wB + wC + 56;
           const symmetricCenterW =
-            config.fullWidthAlign === "left" || config.fullWidthAlign === "right"
-              ? sumW
-              : wB + 2 * Math.max(wA, wC) + 56;
+            wB > 0 ? wB + 2 * Math.max(wA, wC) + 56 : sumW;
           const virtualW = Math.max(920, sumW, symmetricCenterW);
           const fitScale = Math.max(0.28, Math.min(0.74, availW / virtualW));
           setScale(Number(fitScale.toFixed(2)));
@@ -101,8 +99,10 @@ export const NavbarLivePreview: React.FC<NavbarLivePreviewProps> = ({
 
   return (
     <div
-      className={`sticky -top-6 z-20 -mx-2 px-2 pt-2.5 pb-2.5 backdrop-blur-md ${
-        isLightMode ? "bg-[#f5f5f7]/95" : "bg-[#0c0c10]/95"
+      className={`shrink-0 px-6 pt-3 pb-3 border-b ${
+        isLightMode
+          ? "bg-[#F4F5F7] border-black/[0.08]"
+          : "bg-[#0D0E12] border-white/[0.08]"
       }`}
     >
       <div
@@ -111,7 +111,7 @@ export const NavbarLivePreview: React.FC<NavbarLivePreviewProps> = ({
           background:
             "radial-gradient(ellipse at 50% 120%, #173a7a 0%, #0e1320 60%, #0b0e17 100%)",
         }}
-        className={`relative w-full h-[134px] rounded-[16px] border overflow-hidden flex items-end justify-center select-none ${
+        className={`navbar-preview-dark relative w-full h-[134px] rounded-[16px] border overflow-hidden flex items-end justify-center select-none ${
           isLightMode
             ? "border-black/15 shadow-md"
             : "border-white/[0.08] shadow-[0_8px_24px_rgba(0,0,0,0.45)]"
@@ -168,7 +168,10 @@ export const NavbarLivePreview: React.FC<NavbarLivePreviewProps> = ({
           }
           className="relative z-10 flex justify-center shrink-0"
         >
-          <div ref={dockWrapRef} className={isFullWidth ? "w-full shrink-0" : "w-max shrink-0"}>
+          <div
+            ref={dockWrapRef}
+            className={`pointer-events-none ${isFullWidth ? "w-full shrink-0" : "w-max shrink-0"}`}
+          >
             <NavbarDock config={previewConfig} isPreview={true} />
           </div>
         </div>

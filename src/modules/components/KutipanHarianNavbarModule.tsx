@@ -1,12 +1,13 @@
 import React, { useState, useRef } from "react";
-import { Quote, RefreshCw, Copy, Check } from "lucide-react";
+import { RefreshCw, Copy, Check } from "lucide-react";
 import { NavbarModuleProps } from "../registry";
 import { NavbarPopoverShell, useNavbarIsLightSurface } from "./NavbarPopoverShell";
 import { copyTextToClipboard } from "../../utils/clipboard";
 import { getLocalDateKey } from "../../utils/dateTime";
-import { makeTriggerA11yProps, TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
+import { TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
 import { getNavbarTooltipSide, tx, useTaskbarLang } from "../../services/taskbarI18n";
 import { Tooltip } from "../../components/ui/Tooltip";
+import { IosFancyTrigger } from "./IosFancyCard";
 
 export const DAILY_QUOTES = [
   {
@@ -69,7 +70,7 @@ export const KutipanHarianNavbarModule: React.FC<NavbarModuleProps> = ({
   const isVertical = config?.position === "left" || config?.position === "right";
   const isCompact = view === "compact" || isVertical;
   const [isOpen, setIsOpen] = useState(false);
-  const anchorRef = useRef<HTMLDivElement>(null);
+  const anchorRef = useRef<HTMLElement>(null);
   const [idx, setIdx] = useState<number>(getInitialQuoteIdx);
   const [copied, setCopied] = useState(false);
 
@@ -114,28 +115,35 @@ export const KutipanHarianNavbarModule: React.FC<NavbarModuleProps> = ({
         isLightMode={isLight}
         wrapperClassName={isVertical ? "w-full" : ""}
       >
-        <div
+        <IosFancyTrigger
           ref={anchorRef}
+          moduleId="kutipan_harian"
+          variant={isCompact ? "compact" : "pill"}
+          isVertical={isVertical}
+          active={isOpen}
           onClick={handleToggle}
-          {...makeTriggerA11yProps(
-            handleToggle,
-            `${titleText}: ${currentQuote}`,
-            isOpen
-          )}
-          className={`flex items-center cursor-pointer select-none transition-all ${TRIGGER_FOCUS_RING} ${isCompact
-              ? isVertical
-                ? "gili-mod-compact gili-mod-vertical justify-center rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11]"
-                : "gili-mod-compact justify-center rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11]"
-              : "gili-mod-pill px-3 gap-2 rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.07]"
-            }`}
+          aria-label={`${titleText}: ${currentQuote}`}
+          aria-expanded={isOpen}
+          aria-haspopup="dialog"
+          className={TRIGGER_FOCUS_RING}
+          backdrop={
+            !isCompact ? (
+              <span className="absolute left-1.5 -top-1 font-serif text-[34px] leading-none text-white/15 select-none">
+                &ldquo;
+              </span>
+            ) : null
+          }
         >
-          <Quote size={15} className="text-[#f472b6] shrink-0" />
-          {!isCompact && (
-            <span className="text-[11px] italic text-zinc-200 truncate min-w-0 max-w-[165px]">
-              "{currentQuote}"
+          {isCompact ? (
+            <span className="relative z-[1] font-serif text-[26px] leading-none text-amber-100/80 pt-2 select-none">
+              &ldquo;
+            </span>
+          ) : (
+            <span className="relative z-[1] font-serif italic text-[11.5px] font-medium text-amber-50 truncate min-w-0 max-w-[155px] pl-1">
+              {currentQuote}
             </span>
           )}
-        </div>
+        </IosFancyTrigger>
       </Tooltip>
 
       <NavbarPopoverShell

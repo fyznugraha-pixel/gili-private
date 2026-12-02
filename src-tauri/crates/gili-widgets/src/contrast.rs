@@ -244,14 +244,28 @@ pub fn analyze_region_for_style(
         }
     };
     let card_lum = relative_luminance(card_base);
+    let custom_card_alpha = match style.card_color {
+        ColorRoleSource::Custom { color } => Some(color.a.clamp(0.15, 1.0)),
+        _ => None,
+    };
     let effective_lum = match style.background_mode {
         crate::config::BackgroundMode::None => avg_lum,
         crate::config::BackgroundMode::SubtleTint => {
             let a = style.tint_opacity.clamp(0.10, 0.25);
             card_lum * a + avg_lum * (1.0 - a)
         }
-        crate::config::BackgroundMode::Glass => card_lum * 0.54 + avg_lum * 0.46,
-        crate::config::BackgroundMode::Solid => card_lum,
+        crate::config::BackgroundMode::Glass => {
+            let a = custom_card_alpha
+                .map(|v| (v * 0.56).clamp(0.12, 0.78))
+                .unwrap_or(0.54);
+            card_lum * a + avg_lum * (1.0 - a)
+        }
+        crate::config::BackgroundMode::Solid => {
+            let a = custom_card_alpha
+                .map(|v| (v * 0.96).clamp(0.15, 0.96))
+                .unwrap_or(0.96);
+            card_lum * a + avg_lum * (1.0 - a)
+        }
     };
 
     let (rec_primary, rec_secondary) = auto_text_colors_for_luminance(effective_lum);
@@ -335,5 +349,18 @@ mod tests {
         let top_auto = analyze_region_for_style(Some(&sample), &auto_style, 0.0, 0.0, 1.0, 0.5);
         assert!(!top_auto.low_contrast_warning);
         assert!(top_auto.recommended_text_primary.r < 40);
+
+        // Low-opacity white Solid card on dark wallpaper keeps light recommended text
+        let low_alpha_white_solid = WidgetStyleConfig {
+            background_mode: crate::config::BackgroundMode::Solid,
+            card_color: ColorRoleSource::Custom {
+                color: RgbaColor::new(255, 255, 255, 0.15),
+            },
+            ..WidgetStyleConfig::default()
+        };
+        let bot_translucent =
+            analyze_region_for_style(Some(&sample), &low_alpha_white_solid, 0.0, 0.5, 1.0, 0.5);
+        assert!(bot_translucent.avg_luminance < 0.25);
+        assert!(bot_translucent.recommended_text_primary.r > 200);
     }
 }

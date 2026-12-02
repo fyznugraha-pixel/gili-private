@@ -8,7 +8,7 @@ import {
   getYesterdayLocalDateKey,
   useMinuteTick,
 } from "../../utils/dateTime";
-import { makeTriggerA11yProps, TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
+import { TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
 import { getNavbarTooltipSide, tx, useTaskbarLang } from "../../services/taskbarI18n";
 import type { Language } from "../../services/i18n";
 import {
@@ -17,6 +17,7 @@ import {
   HabitStreakRecord,
   parseHabitStreakRecord,
 } from "../../services/habitHistoryService";
+import { IosFancyTrigger } from "./IosFancyCard";
 
 type HabitStreakState = HabitStreakRecord;
 
@@ -58,7 +59,7 @@ export const StreakNavbarModule: React.FC<NavbarModuleProps> = ({
   const isVertical = config?.position === "left" || config?.position === "right";
   const isCompact = view === "compact" || isVertical;
   const [isOpen, setIsOpen] = useState(false);
-  const anchorRef = useRef<HTMLDivElement>(null);
+  const anchorRef = useRef<HTMLElement>(null);
   const [streak, setStreak] = useState<HabitStreakState>(() => loadInitialStreak(lang));
   const now = useMinuteTick(60_000);
 
@@ -91,6 +92,12 @@ export const StreakNavbarModule: React.FC<NavbarModuleProps> = ({
       ? `${streak.count} ${streak.count === 1 ? "day" : "days"}`
       : `${streak.count} hari`;
 
+  const recentSevenDays = Array.from({ length: 7 }, (_, i) => {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (6 - i));
+    const key = getLocalDateKey(d);
+    return Boolean(streak.history?.[key]);
+  });
+
   return (
     <>
       <Tooltip
@@ -104,44 +111,62 @@ export const StreakNavbarModule: React.FC<NavbarModuleProps> = ({
         isLightMode={isLight}
         wrapperClassName={isVertical ? "w-full" : undefined}
       >
-        <div
+        <IosFancyTrigger
           ref={anchorRef}
+          moduleId="streak_kebiasaan"
+          variant={isCompact ? "compact" : "pill"}
+          isVertical={isVertical}
+          active={isOpen}
           onClick={handleToggle}
-          {...makeTriggerA11yProps(
-            handleToggle,
-            `Streak ${streak.title} ${daysShort}`,
-            isOpen
-          )}
-          className={`flex items-center cursor-pointer select-none transition-all ${TRIGGER_FOCUS_RING} ${
-            isCompact
-              ? `gili-mod-compact${isVertical ? " gili-mod-vertical" : ""} justify-center rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11] relative`
-              : "gili-mod-pill px-3 gap-2 rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.07]"
-          }`}
+          aria-label={`Streak ${streak.title} ${daysShort}`}
+          aria-expanded={isOpen}
+          aria-haspopup="dialog"
+          className={TRIGGER_FOCUS_RING}
+          backdrop={
+            <span
+              className="absolute -right-2 -top-2 w-12 h-12 rounded-full opacity-30 blur-md"
+              style={{ background: "#fb923c" }}
+            />
+          }
         >
-          <Flame
-            size={17}
-            className={
-              checkedToday
-                ? isLight
-                  ? "text-amber-600 shrink-0"
-                  : "text-amber-400 shrink-0"
-                : "text-zinc-300 shrink-0"
-            }
-            fill={checkedToday ? "currentColor" : "none"}
-          />
           {isCompact ? (
-            <span className="gili-mod-badge absolute top-[1px] right-[1px] min-w-[14px] h-[14px] px-1 rounded-full bg-amber-500 text-[#09090b] text-[8.5px] font-bold flex items-center justify-center tabular-nums pointer-events-none">
-              {streak.count}
+            <span className="relative z-[1] flex flex-col items-center justify-center leading-none">
+              <Flame
+                size={15}
+                className={checkedToday ? "text-amber-300 shrink-0" : "text-orange-200/80 shrink-0"}
+                fill={checkedToday ? "currentColor" : "none"}
+              />
+              <span className="text-[8.5px] font-bold text-white tabular-nums mt-0.5">
+                {streak.count}{tx(lang, "d", "h")}
+              </span>
             </span>
           ) : (
-            <div className="flex flex-col leading-[1.15] min-w-0 max-w-[115px]">
-              <span className="text-[12px] font-bold text-white tabular-nums truncate">
-                {daysShort}
+            <span className="relative z-[1] flex flex-col justify-center gap-1 min-w-[92px]">
+              <span className="flex items-center justify-between gap-2 leading-none">
+                <span className="text-[13.5px] font-bold text-white tabular-nums">
+                  {streak.count}{tx(lang, "d", "h")}
+                </span>
+                <Flame
+                  size={14}
+                  className={checkedToday ? "text-amber-300 shrink-0" : "text-orange-200/75 shrink-0"}
+                  fill={checkedToday ? "currentColor" : "none"}
+                />
               </span>
-              <span className="text-[10px] text-zinc-300 truncate">{streak.title}</span>
-            </div>
+              <span className="flex items-center gap-[4px]">
+                {recentSevenDays.map((done, idx) => (
+                  <span
+                    key={idx}
+                    className={`w-[5.5px] h-[5.5px] rounded-full ${
+                      done
+                        ? "bg-[#fb923c] shadow-[0_0_5px_rgba(251,146,60,0.9)]"
+                        : "bg-orange-200/25"
+                    }`}
+                  />
+                ))}
+              </span>
+            </span>
           )}
-        </div>
+        </IosFancyTrigger>
       </Tooltip>
 
       <NavbarPopoverShell

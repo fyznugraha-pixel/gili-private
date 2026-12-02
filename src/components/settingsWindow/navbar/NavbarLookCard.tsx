@@ -5,7 +5,7 @@ import {
   NavbarStyle,
   NAVBAR_ACCENT_COLORS,
 } from "../../../types/navbar";
-import { Palette, Check, Square, Droplets, Compass, Lock } from "lucide-react";
+import { Check, Square, Droplets, Compass, Lock } from "lucide-react";
 import { hexToRgba } from "../../../services/navbarConfigService";
 import { useNotchTheme } from "../../../hooks/useNotchTheme";
 import { Language } from "../../../services/i18n";
@@ -14,6 +14,8 @@ import {
   PRESET_LIQUID_GLASS,
   PRESET_SOLID,
 } from "../../../utils/frostedGlass";
+import { TactileAppearanceIcon } from "../SettingsTactileIcons";
+import { NavbarCardHeader } from "./NavbarCardHeader";
 
 const ACCENT_COLOR_NAMES: Record<string, { id: string; en: string }> = {
   "#3882f6": { id: "Biru Safir", en: "Sapphire Blue" },
@@ -47,10 +49,10 @@ export const NavbarLookCard: React.FC<NavbarLookCardProps> = ({
   } = useNotchTheme();
 
   const cardBg = isLightMode
-    ? "bg-white border-black/[0.08] shadow-[0_2px_10px_rgba(0,0,0,0.03)]"
-    : "bg-[#121318] border-white/[0.07] shadow-[0_4px_20px_rgba(0,0,0,0.28)]";
-  const textTitle = isLightMode ? "text-neutral-900" : "text-white";
-  const textSub = isLightMode ? "text-neutral-500" : "text-zinc-400";
+    ? "bg-white border-black/[0.09] shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
+    : "bg-[#171921] border-white/[0.08] shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]";
+  const textTitle = isLightMode ? "text-[#14171F]" : "text-[#F3F4F8]";
+  const textSub = isLightMode ? "text-[#50586A]" : "text-[#9CA3B4]";
 
   const isFollowNotch =
     config.style === "followNotch" || config.background === "followNotch";
@@ -101,23 +103,18 @@ export const NavbarLookCard: React.FC<NavbarLookCardProps> = ({
   ];
 
   return (
-    <div className={`flex flex-col gap-4 p-5 rounded-[18px] border ${cardBg}`}>
-      {/* Title */}
-      <div className="flex items-center gap-3">
-        <div className="w-9 h-9 rounded-[10px] bg-purple-500/10 text-purple-500 flex items-center justify-center shrink-0">
-          <Palette size={18} />
-        </div>
-        <div className="flex flex-col">
-          <span className={`text-[13px] font-semibold ${textTitle}`}>
-            {isId ? "Tampilan & Gaya" : "Appearance & Style"}
-          </span>
-          <span className={`text-[11px] ${textSub}`}>
-            {isId
-              ? "Kustomisasi gaya material permukaan dock, warna latar, aksen, dan transparansi"
-              : "Customize dock surface material, background color, accent & opacity"}
-          </span>
-        </div>
-      </div>
+    <div className={`flex flex-col gap-4 p-5 rounded-[16px] border ${cardBg}`}>
+      <NavbarCardHeader
+        icon={<TactileAppearanceIcon size={17} />}
+        tone="amber"
+        title={isId ? "Tampilan & Gaya" : "Appearance & Style"}
+        subtitle={
+          isId
+            ? "Kustomisasi gaya material permukaan dock, warna latar, aksen, dan transparansi"
+            : "Customize dock surface material, background color, accent & opacity"
+        }
+        isLightMode={isLightMode}
+      />
 
       {/* 1. Style Selection (Artboard 83) */}
       <div className="flex flex-col gap-2">
@@ -131,6 +128,7 @@ export const NavbarLookCard: React.FC<NavbarLookCardProps> = ({
               <button
                 key={s.id}
                 type="button"
+                aria-pressed={isSelected}
                 onClick={() => {
                   const patch: Partial<NavbarConfig> = { style: s.id };
                   if (s.id === "followNotch") {
@@ -162,7 +160,7 @@ export const NavbarLookCard: React.FC<NavbarLookCardProps> = ({
                       }
                     : undefined
                 }
-                className={`flex flex-col items-start p-2.5 rounded-[11px] border text-left transition-all cursor-pointer ${
+                className={`flex flex-col items-start p-2.5 rounded-[11px] border text-left transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3B82F6] ${
                   isSelected
                     ? "shadow-sm"
                     : isLightMode
@@ -220,6 +218,7 @@ export const NavbarLookCard: React.FC<NavbarLookCardProps> = ({
               <button
                 key={bg.id}
                 type="button"
+                aria-pressed={isSelected}
                 onClick={() => {
                   const patch: Partial<NavbarConfig> = { background: bg.id };
                   if (bg.id === "followNotch") {
@@ -241,7 +240,7 @@ export const NavbarLookCard: React.FC<NavbarLookCardProps> = ({
                       }
                     : undefined
                 }
-                className={`flex flex-col items-start p-2.5 rounded-[11px] border text-left transition-all cursor-pointer ${
+                className={`flex flex-col items-start p-2.5 rounded-[11px] border text-left transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3B82F6] ${
                   isSelected
                     ? "shadow-sm"
                     : isLightMode
@@ -355,16 +354,29 @@ export const NavbarLookCard: React.FC<NavbarLookCardProps> = ({
         <div className="flex items-center gap-3">
           {NAVBAR_ACCENT_COLORS.map((hex) => {
             const isSelected = config.accent.toLowerCase() === hex.toLowerCase();
+            const colorMeta = ACCENT_COLOR_NAMES[hex.toLowerCase()];
+            const colorLabel = colorMeta
+              ? isId
+                ? colorMeta.id
+                : colorMeta.en
+              : hex;
             return (
               <button
                 key={hex}
                 type="button"
+                aria-label={
+                  isId
+                    ? `Pilih warna aksen ${colorLabel}`
+                    : `Select accent color ${colorLabel}`
+                }
+                title={colorLabel}
+                aria-pressed={isSelected}
                 onClick={() => onChange({ accent: hex })}
                 style={{
                   backgroundColor: hex,
                   boxShadow: isSelected ? `0 0 14px ${hex}` : undefined,
                 }}
-                className={`relative w-7 h-7 rounded-full flex items-center justify-center transition-all cursor-pointer ${
+                className={`relative w-7 h-7 rounded-full flex items-center justify-center transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3B82F6] ${
                   isSelected
                     ? isLightMode
                       ? "scale-110 ring-2 ring-neutral-900 ring-offset-2 ring-offset-[#f5f5f7]"
@@ -372,7 +384,11 @@ export const NavbarLookCard: React.FC<NavbarLookCardProps> = ({
                     : "hover:scale-105 opacity-80 hover:opacity-100"
                 }`}
               >
-                {isSelected && <Check size={14} className="text-white drop-shadow" />}
+                {isSelected && (
+                  <span className="text-white light-preserve-white flex items-center justify-center">
+                    <Check size={14} className="drop-shadow" aria-hidden="true" />
+                  </span>
+                )}
               </button>
             );
           })}

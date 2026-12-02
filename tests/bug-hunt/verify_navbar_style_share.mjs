@@ -89,6 +89,25 @@ async function runTests() {
     assert.equal(parsedFwRight.style.shape, "fullWidth");
     assert.equal(parsedFwRight.style.fullWidthAlign, "right");
 
+    const fwModuleZonesCode = shareService.encodeNavbarStyleCode(
+      {
+        ...senderConfig,
+        shape: "fullWidth",
+        fullWidthAlign: "center",
+        modules: [
+          { id: "startSearch", group: 1, enabled: true, view: "compact", fwZone: "left" },
+          { id: "pinnedApps", group: 1, enabled: true, view: "compact", fwZone: "center" },
+          { id: "pomodoro", group: 2, enabled: true, view: "full", fwZone: "right" },
+        ],
+      },
+      "Zone Pinning",
+      { includeModules: true }
+    );
+    const parsedFwZones = shareService.parseNavbarStyleShareInput(fwModuleZonesCode);
+    assert.equal(parsedFwZones.modules.find((m) => m.id === "startSearch")?.fwZone, "left");
+    assert.equal(parsedFwZones.modules.find((m) => m.id === "pinnedApps")?.fwZone, "center");
+    assert.equal(parsedFwZones.modules.find((m) => m.id === "pomodoro")?.fwZone, "right");
+
     // Strict allowlist check: no non-style keys may appear in exported/imported patch
     for (const forbiddenKey of [
       "enabled",
@@ -142,7 +161,7 @@ async function runTests() {
     assert.equal(sanitized.style.cornerRadius, 30);
     assert.equal(sanitized.style.distanceFromEdge, 0);
     assert.equal(sanitized.style.taskbarHeight, 36);
-    assert.equal(sanitized.style.iconSize, 56);
+    assert.equal(sanitized.style.iconSize, 34);
     assert.equal(sanitized.style.opacity, 20);
     assert.equal(sanitized.style.blur, 100);
     assert.equal(sanitized.style.style, "followNotch");

@@ -392,3 +392,20 @@ export function applyVisualThemeSelection(
     visual_style: themeId,
   };
 }
+
+export function resetStyleColorsToTheme(
+  current: WidgetStyleConfig,
+  themeId: WidgetVisualStyle
+): WidgetStyleConfig {
+  const found = WIDGET_VISUAL_THEMES.find((t) => t.id === themeId);
+  if (!found) return current;
+  const curated = found.curatedStyle;
+  return {
+    ...current,
+    background_mode: curated.background_mode ?? current.background_mode,
+    card_color: curated.card_color ?? current.card_color,
+    text_primary: curated.text_primary ?? current.text_primary,
+    text_secondary: curated.text_secondary ?? current.text_secondary,
+    accent: curated.accent ?? current.accent,
+  };
+}

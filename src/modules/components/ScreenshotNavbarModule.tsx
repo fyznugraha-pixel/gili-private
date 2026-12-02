@@ -7,6 +7,8 @@ import { Tooltip } from "../../components/ui/Tooltip";
 import { launchSystemTarget } from "../../services/taskbarLaunchService";
 import { makeTriggerA11yProps, TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
 import { getNavbarTooltipSide, tx, useTaskbarLang } from "../../services/taskbarI18n";
+import { IosFancyTrigger } from "./IosFancyCard";
+import { IosViewfinderCorners } from "./iosFancyVisuals";
 
 export const ScreenshotNavbarModule: React.FC<NavbarModuleProps> = ({
   view = "compact",
@@ -20,7 +22,7 @@ export const ScreenshotNavbarModule: React.FC<NavbarModuleProps> = ({
   const [isOpen, setIsOpen] = useState(false);
   const [suppressOuterTip, setSuppressOuterTip] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
-  const anchorRef = useRef<HTMLDivElement>(null);
+  const anchorRef = useRef<HTMLElement>(null);
 
   const showTempStatus = (msg: string) => {
     setStatusMsg(msg);
@@ -70,56 +72,67 @@ export const ScreenshotNavbarModule: React.FC<NavbarModuleProps> = ({
         isLightMode={isLight}
         wrapperClassName={isVertical ? "w-full" : undefined}
       >
-        <div
+        <IosFancyTrigger
           ref={anchorRef}
+          asDiv
+          moduleId="tangkap_layar"
+          variant={isCompact ? "compact" : "pill"}
+          isVertical={isVertical}
+          active={isOpen}
           onClick={handleToggle}
           {...makeTriggerA11yProps(
             handleToggle,
             tx(lang, "Screenshot", "Tangkap layar"),
             isOpen
           )}
-          className={`flex items-center cursor-pointer select-none transition-all ${TRIGGER_FOCUS_RING} ${
-            isCompact
-              ? `gili-mod-compact${isVertical ? " gili-mod-vertical" : ""} justify-center rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11]`
-              : "gili-mod-pill px-2.5 gap-1.5 rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.07]"
-          }`}
+          className={TRIGGER_FOCUS_RING}
+          backdrop={<IosViewfinderCorners />}
         >
-          <Camera size={16} className="text-zinc-200 shrink-0" />
-          {!isCompact && (
-            <div
-              className="flex items-center gap-1 ml-0.5"
-              onMouseEnter={() => setSuppressOuterTip(true)}
-              onMouseLeave={() => setSuppressOuterTip(false)}
-            >
-              <Tooltip
-                content={tx(lang, "Select Area (Snipping Tool)", "Pilih Area (Snipping Tool)")}
-                side={tooltipSide}
-                isLightMode={isLight}
+          {isCompact ? (
+            <span className="relative z-[1] flex items-center justify-center">
+              <Camera size={15} className="text-slate-100" />
+            </span>
+          ) : (
+            <span className="relative z-[1] flex items-center gap-2">
+              <span className="flex items-center gap-1.5">
+                <Camera size={14} className="text-slate-100 shrink-0" />
+                <span className="text-[11.5px] font-bold text-white">Snip</span>
+              </span>
+              <div
+                className="flex items-center gap-1"
+                onMouseEnter={() => setSuppressOuterTip(true)}
+                onMouseLeave={() => setSuppressOuterTip(false)}
               >
-                <button
-                  type="button"
-                  onClick={handleSnipArea}
-                  className={`px-2 py-1 rounded-[7px] bg-white/[0.09] hover:bg-white/[0.18] text-[10.5px] font-semibold text-white cursor-pointer transition-colors ${TRIGGER_FOCUS_RING}`}
+                <Tooltip
+                  content={tx(lang, "Select Area (Snipping Tool)", "Pilih Area (Snipping Tool)")}
+                  side={tooltipSide}
+                  isLightMode={isLight}
                 >
-                  Area
-                </button>
-              </Tooltip>
-              <Tooltip
-                content={tx(lang, "Capture Fullscreen", "Tangkap Layar Penuh")}
-                side={tooltipSide}
-                isLightMode={isLight}
-              >
-                <button
-                  type="button"
-                  onClick={handleFullscreenShot}
-                  className={`px-2 py-1 rounded-[7px] bg-white/[0.09] hover:bg-white/[0.18] text-[10.5px] font-semibold text-white cursor-pointer transition-colors ${TRIGGER_FOCUS_RING}`}
+                  <button
+                    type="button"
+                    onClick={handleSnipArea}
+                    className={`px-1.5 py-0.5 rounded-[6px] bg-white/[0.16] hover:bg-white/[0.28] text-[9.5px] font-semibold text-white cursor-pointer transition-colors ${TRIGGER_FOCUS_RING}`}
+                  >
+                    Area
+                  </button>
+                </Tooltip>
+                <Tooltip
+                  content={tx(lang, "Capture Fullscreen", "Tangkap Layar Penuh")}
+                  side={tooltipSide}
+                  isLightMode={isLight}
                 >
-                  {tx(lang, "Screen", "Layar")}
-                </button>
-              </Tooltip>
-            </div>
+                  <button
+                    type="button"
+                    onClick={handleFullscreenShot}
+                    className={`px-1.5 py-0.5 rounded-[6px] bg-white/[0.16] hover:bg-white/[0.28] text-[9.5px] font-semibold text-white cursor-pointer transition-colors ${TRIGGER_FOCUS_RING}`}
+                  >
+                    {tx(lang, "Screen", "Layar")}
+                  </button>
+                </Tooltip>
+              </div>
+            </span>
           )}
-        </div>
+        </IosFancyTrigger>
       </Tooltip>
 
       <NavbarPopoverShell

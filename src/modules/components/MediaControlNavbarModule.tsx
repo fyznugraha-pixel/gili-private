@@ -14,6 +14,7 @@ import {
 } from "../../services/artworkService";
 import { makeTriggerA11yProps, TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
 import { getNavbarTooltipSide, tx, useTaskbarLang } from "../../services/taskbarI18n";
+import { IosFancyTrigger } from "./IosFancyCard";
 
 export const MediaControlNavbarModule: React.FC<NavbarModuleProps> = ({
   view = "compact",
@@ -26,7 +27,7 @@ export const MediaControlNavbarModule: React.FC<NavbarModuleProps> = ({
   const isCompact = view === "compact" || isVertical;
   const [isOpen, setIsOpen] = useState(false);
   const [suppressOuterTip, setSuppressOuterTip] = useState(false);
-  const anchorRef = useRef<HTMLDivElement>(null);
+  const anchorRef = useRef<HTMLElement>(null);
   const [media, setMedia] = useState<MediaPayload | null>(null);
   const mediaRef = useRef<MediaPayload | null>(null);
 
@@ -131,33 +132,43 @@ export const MediaControlNavbarModule: React.FC<NavbarModuleProps> = ({
         isLightMode={isLight}
         wrapperClassName={isVertical ? "w-full" : undefined}
       >
-        <div
+        <IosFancyTrigger
           ref={anchorRef}
+          asDiv
+          moduleId="kontrol_media"
+          variant={isCompact ? "compact" : "pill"}
+          isVertical={isVertical}
+          active={isOpen}
           onClick={handleToggle}
           onContextMenu={(e) => {
             e.preventDefault();
             sendSmtc("toggle", e);
           }}
+          bottomProgress={
+            isPlaying ? { pct: 60, color: "rgba(255,255,255,0.75)" } : undefined
+          }
           {...makeTriggerA11yProps(
             handleToggle,
             `${tx(lang, "Media Controls", "Kontrol Media")} (${statusLabel})`,
             isOpen
           )}
-          className={`flex items-center cursor-pointer select-none transition-all ${TRIGGER_FOCUS_RING} ${
-            isCompact
-              ? `gili-mod-compact${isVertical ? " gili-mod-vertical" : ""} justify-center rounded-[12px] bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08]`
-              : "gili-mod-pill px-3 gap-3 rounded-[12px] bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] shadow-sm"
-          }`}
+          className={TRIGGER_FOCUS_RING}
         >
           {isCompact ? (
-            isPlaying ? (
-              <Pause size={15} className="fill-current text-white/95" />
-            ) : (
-              <Play size={15} className="ml-0.5 fill-current text-white/95" />
-            )
+            <span className="relative z-[1] flex items-center justify-center gap-[2px]">
+              <SkipBack size={7.5} className="text-white/55 fill-current" />
+              <span className="w-[21px] h-[21px] rounded-full bg-white/25 border border-white/35 text-white flex items-center justify-center shadow-sm">
+                {isPlaying ? (
+                  <Pause size={10} className="fill-current" />
+                ) : (
+                  <Play size={10} className="ml-0.5 fill-current" />
+                )}
+              </span>
+              <SkipForward size={7.5} className="text-white/55 fill-current" />
+            </span>
           ) : (
             <div
-              className="flex items-center gap-3"
+              className="relative z-[1] flex items-center gap-2.5"
               onMouseEnter={() => setSuppressOuterTip(true)}
               onMouseLeave={() => setSuppressOuterTip(false)}
             >
@@ -165,25 +176,21 @@ export const MediaControlNavbarModule: React.FC<NavbarModuleProps> = ({
                 <button
                   type="button"
                   onClick={(e) => sendSmtc("prev", e)}
-                  className={`text-white/75 hover:text-white transition-colors cursor-pointer active:scale-90 rounded ${TRIGGER_FOCUS_RING}`}
+                  className={`w-[20px] h-[20px] rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white/85 hover:text-white transition-all cursor-pointer active:scale-90 ${TRIGGER_FOCUS_RING}`}
                 >
-                  <SkipBack size={14} className="fill-current" />
+                  <SkipBack size={11} className="fill-current" />
                 </button>
               </Tooltip>
               <Tooltip content={toggleLabel} side={tooltipSide} isLightMode={isLight}>
                 <button
                   type="button"
                   onClick={(e) => sendSmtc("toggle", e)}
-                  className={`w-[min(28px,calc(var(--navbar-mod-size,40px)-6px))] h-[min(28px,calc(var(--navbar-mod-size,40px)-6px))] rounded-full flex items-center justify-center transition-all cursor-pointer shadow-sm active:scale-95 ${TRIGGER_FOCUS_RING} ${
-                    isLight
-                      ? "bg-zinc-900 text-[#ffffff] hover:bg-zinc-800"
-                      : "bg-white text-neutral-900 hover:bg-neutral-100"
-                  }`}
+                  className={`w-[min(27px,calc(var(--navbar-mod-size,40px)-7px))] h-[min(27px,calc(var(--navbar-mod-size,40px)-7px))] rounded-full bg-white/90 text-neutral-900 hover:bg-white flex items-center justify-center transition-all cursor-pointer shadow-sm active:scale-95 ${TRIGGER_FOCUS_RING}`}
                 >
                   {isPlaying ? (
-                    <Pause size={12} className="fill-current" />
+                    <Pause size={11} className="fill-current" />
                   ) : (
-                    <Play size={12} className="ml-0.5 fill-current" />
+                    <Play size={11} className="ml-0.5 fill-current" />
                   )}
                 </button>
               </Tooltip>
@@ -191,14 +198,14 @@ export const MediaControlNavbarModule: React.FC<NavbarModuleProps> = ({
                 <button
                   type="button"
                   onClick={(e) => sendSmtc("next", e)}
-                  className={`text-white/75 hover:text-white transition-colors cursor-pointer active:scale-90 rounded ${TRIGGER_FOCUS_RING}`}
+                  className={`w-[20px] h-[20px] rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white/85 hover:text-white transition-all cursor-pointer active:scale-90 ${TRIGGER_FOCUS_RING}`}
                 >
-                  <SkipForward size={14} className="fill-current" />
+                  <SkipForward size={11} className="fill-current" />
                 </button>
               </Tooltip>
             </div>
           )}
-        </div>
+        </IosFancyTrigger>
       </Tooltip>
 
       <NavbarPopoverShell

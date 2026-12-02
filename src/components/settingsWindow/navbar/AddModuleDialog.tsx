@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback } from "react";
+import React, { useState, useMemo, useCallback, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { NavbarConfig } from "../../../types/navbar";
 import { Language } from "../../../services/i18n";
@@ -6,7 +6,6 @@ import { useTaskbarLang, tx } from "../../../services/taskbarI18n";
 import {
   getLocalizedCategoryLabel,
   getLocalizedModuleMeta,
-  localizePreviewHtml,
 } from "../../../modules/moduleI18n";
 import type { NavbarModuleCategory } from "../../../modules/types";
 import {
@@ -14,6 +13,7 @@ import {
   getCatalogModule,
   CatalogModuleItem,
 } from "../../../modules/components/NavbarModuleUnifiedPreview";
+import { IosFancyModulePreview } from "../../../modules/components/IosFancyModulePreview";
 import {
   MODULE_ID_ALIASES,
   BUILTIN_MODULE_ID_SET,
@@ -45,19 +45,13 @@ const LocalizedModulePreview: React.FC<{
   lang: Language;
 }> = React.memo(({ moduleId, variant, lang }) => {
   const item = getCatalogModule(moduleId);
-  if (!item) {
-    return (
-      <div className="w-10 h-10 rounded-[12px] bg-white/10 flex items-center justify-center text-zinc-400 text-xs">
-        {moduleId.slice(0, 2).toUpperCase()}
-      </div>
-    );
-  }
-  const rawHtml = variant === "compact" ? item.tileHtml : item.pillHtml;
-  const htmlSnippet = localizePreviewHtml(rawHtml, lang);
+  const resolvedId = item?.id ?? moduleId;
   return (
-    <div
-      className="inline-flex shrink-0 select-none"
-      dangerouslySetInnerHTML={{ __html: htmlSnippet }}
+    <IosFancyModulePreview
+      moduleId={resolvedId}
+      variant={variant}
+      lang={lang}
+      className="pointer-events-none"
     />
   );
 });
@@ -122,13 +116,13 @@ const ModuleCard: React.FC<ModuleCardProps> = React.memo(
         style={{ contentVisibility: "auto", containIntrinsicSize: "0 165px" }}
         className={`transition-colors rounded-[12px] p-[10px] flex flex-col gap-[8px] overflow-hidden select-none border ${
           isLightMode
-            ? "bg-white hover:bg-neutral-50 border-black/[0.08] shadow-xs"
+            ? "bg-white hover:bg-neutral-50 border-black/[0.08] shadow-sm"
             : "bg-[#232329] hover:bg-[#27272e] border-transparent"
         }`}
       >
         {/* Interactive Dual Preview Box: Click Left for Icon (compact) or Right for Full */}
         <div
-          className={`h-[64px] rounded-[10px] bg-black px-2 flex items-center justify-center gap-2 overflow-hidden ${
+          className={`navbar-preview-dark h-[64px] rounded-[10px] bg-black px-2 flex items-center justify-center gap-2 overflow-hidden ${
             isLightMode ? "border border-black/10" : ""
           }`}
         >
@@ -141,10 +135,11 @@ const ModuleCard: React.FC<ModuleCardProps> = React.memo(
             <button
               type="button"
               aria-label={compactLabel}
+              aria-pressed={activeView === "compact"}
               onClick={() => onSelectView(item.id, "compact")}
-              className={`p-1 rounded-[12px] transition-all cursor-pointer flex items-center justify-center shrink-0 ${
+              className={`p-1 rounded-[12px] transition-all cursor-pointer flex items-center justify-center shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3B82F6] ${
                 activeView === "compact"
-                  ? "ring-1.5 ring-[#3882F6] bg-[#3882F6]/15 shadow-[0_0_12px_rgba(56,130,246,0.28)]"
+                  ? "ring-[1.5px] ring-[#3882F6] bg-[#3882F6]/15 shadow-[0_0_12px_rgba(56,130,246,0.28)]"
                   : "opacity-65 hover:opacity-100"
               }`}
             >
@@ -165,10 +160,11 @@ const ModuleCard: React.FC<ModuleCardProps> = React.memo(
             <button
               type="button"
               aria-label={fullLabel}
+              aria-pressed={activeView === "full"}
               onClick={() => onSelectView(item.id, "full")}
-              className={`p-1 rounded-[12px] transition-all cursor-pointer flex items-center justify-center min-w-0 max-w-full overflow-hidden ${
+              className={`p-1 rounded-[12px] transition-all cursor-pointer flex items-center justify-center min-w-0 max-w-full overflow-hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3B82F6] ${
                 activeView === "full"
-                  ? "ring-1.5 ring-[#3882F6] bg-[#3882F6]/15 shadow-[0_0_12px_rgba(56,130,246,0.28)]"
+                  ? "ring-[1.5px] ring-[#3882F6] bg-[#3882F6]/15 shadow-[0_0_12px_rgba(56,130,246,0.28)]"
                   : "opacity-65 hover:opacity-100"
               }`}
             >
@@ -262,7 +258,7 @@ const ModuleCard: React.FC<ModuleCardProps> = React.memo(
             >
               <button
                 type="button"
-                aria-label={removeTip}
+                aria-label={`${tx(lang, "Remove", "Hapus")} ${localizedMeta.name}`}
                 onClick={() => onRemove(item.id)}
                 className={`h-[30px] px-[9px] rounded-[8px] text-[11px] font-semibold inline-flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
                   isLightMode
@@ -401,6 +397,28 @@ export const AddModuleDialog: React.FC<AddModuleDialogProps> = ({
     [onAddModule]
   );
 
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const prevFocused = document.activeElement as HTMLElement | null;
+    const frame = window.requestAnimationFrame(() => {
+      searchInputRef.current?.focus();
+    });
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener("keydown", handleKeyDown);
+      prevFocused?.focus?.();
+    };
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   const addedCustomCount = config.modules.filter(
@@ -416,7 +434,7 @@ export const AddModuleDialog: React.FC<AddModuleDialogProps> = ({
   const modalContent = (
     <div
       className={`fixed inset-0 z-[9999] flex items-center justify-center p-4 select-none ${
-        isLightMode ? "bg-black/35 backdrop-blur-xs" : "bg-[#04060c]/85"
+        isLightMode ? "bg-black/35 backdrop-blur-[2px]" : "bg-[#04060c]/85"
       }`}
       onClick={onClose}
     >
@@ -478,6 +496,7 @@ export const AddModuleDialog: React.FC<AddModuleDialogProps> = ({
                 <path d="M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM21 21l-5-5" />
               </svg>
               <input
+                ref={searchInputRef}
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
@@ -527,11 +546,12 @@ export const AddModuleDialog: React.FC<AddModuleDialogProps> = ({
               <button
                 key={cat.id}
                 type="button"
+                aria-pressed={isActive}
                 onClick={() => setActiveCategory(cat.id)}
-                className={`h-[38px] rounded-[11px] px-4 flex items-center gap-2 text-[12.5px] font-semibold transition-all cursor-pointer shrink-0 ${
+                className={`h-[38px] rounded-[11px] px-4 flex items-center gap-2 text-[12.5px] font-semibold transition-all cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3B82F6] ${
                   isActive
                     ? isLightMode
-                      ? "bg-blue-500/12 text-blue-700 shadow-[inset_0_0_0_1px_rgba(37,99,235,0.45)]"
+                      ? "bg-blue-500/[0.12] text-blue-700 shadow-[inset_0_0_0_1px_rgba(37,99,235,0.45)]"
                       : "bg-[#1b2233] text-white shadow-[inset_0_0_0_1px_rgba(47,139,255,0.55)]"
                     : isLightMode
                     ? "bg-white text-neutral-600 shadow-[inset_0_0_0_1px_rgba(0,0,0,0.08)] hover:text-neutral-900"

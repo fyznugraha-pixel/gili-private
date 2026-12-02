@@ -11,20 +11,21 @@ use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    keybd_event, GetAsyncKeyState, KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP,
-    VK_CONTROL, VK_ESCAPE, VK_LBUTTON, VK_LWIN, VK_RBUTTON, VK_RWIN, VK_SHIFT,
+    keybd_event, GetAsyncKeyState, IsWindowEnabled, KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY,
+    KEYEVENTF_KEYUP, VK_CONTROL, VK_ESCAPE, VK_LBUTTON, VK_LWIN, VK_RBUTTON, VK_RWIN, VK_SHIFT,
     VK_SNAPSHOT,
 };
 use windows::Win32::UI::Shell::{SHAppBarMessage, ABM_REMOVE, APPBARDATA};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetClassNameW, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo,
-    GetLayeredWindowAttributes, GetTopWindow, GetWindow, GetWindowLongW, GetWindowPlacement,
-    GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible,
-    SetForegroundWindow, SetWindowLongW, SetWindowPos, ShowWindow, ShowWindowAsync, GUITHREADINFO,
-    GUI_INMENUMODE, GWL_EXSTYLE, GWL_STYLE, GW_HWNDNEXT, GW_HWNDPREV, GW_OWNER, HWND_TOPMOST,
-    LWA_ALPHA, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-    SWP_SHOWWINDOW, SW_MINIMIZE, SW_RESTORE, SW_SHOWNOACTIVATE, WINDOWPLACEMENT, WS_CAPTION,
-    WS_DISABLED, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    EnumWindows, FindWindowExW, GetAncestor, GetClassNameW, GetCursorPos, GetForegroundWindow,
+    GetGUIThreadInfo, GetLayeredWindowAttributes, GetSystemMetrics, GetWindow, GetWindowLongW,
+    GetWindowPlacement, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
+    IsWindow, IsWindowVisible, SetWindowLongW, SetWindowPos, ShowWindow, ShowWindowAsync,
+    GA_ROOT, GUITHREADINFO, GUI_INMENUMODE, GWL_EXSTYLE, GWL_STYLE, GW_HWNDPREV, GW_OWNER,
+    HWND_TOPMOST, LWA_ALPHA, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_SWAPBUTTON,
+    SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_NOZORDER, SWP_SHOWWINDOW, SW_MINIMIZE, SW_RESTORE, SW_SHOWNOACTIVATE, WINDOWPLACEMENT,
+    WS_CAPTION, WS_DISABLED, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
     WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_MAXIMIZE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
 };
 
@@ -657,33 +658,67 @@ pub fn on_external_foreground_observed(hwnd: isize) {
     let h = HWND(hwnd as *mut _);
     if is_trackable_fg_window(h) {
         LAST_EXTERNAL_FG_HWND.store(hwnd, Ordering::Relaxed);
+    } else if is_desktop_shell_class(h) {
+        LAST_EXTERNAL_FG_HWND.store(0, Ordering::Relaxed);
     }
 }
 
-pub(crate) fn is_topmost_visible_trackable_window(target: HWND) -> bool {
-    if target.0.is_null() {
+fn is_non_trackable_own_overlay(hwnd: HWND) -> bool {
+    if hwnd.0.is_null() {
         return false;
     }
     unsafe {
-        let mut cur = GetTopWindow(None).unwrap_or_default();
-        for _ in 0..64 {
-            if cur.0.is_null() {
-                break;
-            }
-            if IsWindowVisible(cur).as_bool()
-                && !IsIconic(cur).as_bool()
-                && !is_window_cloaked(cur)
-                && is_trackable_fg_window(cur)
-            {
-                return cur == target;
-            }
-            cur = GetWindow(cur, GW_HWNDNEXT).unwrap_or_default();
+        let root = {
+            let r = GetAncestor(hwnd, GA_ROOT);
+            if r.0.is_null() { hwnd } else { r }
+        };
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(root, Some(&mut pid));
+        if pid != std::process::id() {
+            return false;
         }
+        let mut title_buf = [0u16; 64];
+        let len = GetWindowTextW(root, &mut title_buf);
+        if len <= 0 {
+            return false;
+        }
+        let title = String::from_utf16_lossy(&title_buf[..len as usize]);
+        title == "Gili Navbar"
+            || title.starts_with("Gili Secondary Navbar")
+            || title == "Gili System Flyout"
     }
-    false
 }
 
-fn is_popup_menu_active() -> bool {
+unsafe fn is_xaml_popup_visible_onscreen(hwnd: HWND) -> bool {
+    if hwnd.0.is_null() || !IsWindowVisible(hwnd).as_bool() || is_window_cloaked(hwnd) {
+        return false;
+    }
+    let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+    if (ex & WS_EX_LAYERED.0) != 0 {
+        let mut alpha = 255u8;
+        let mut flags = Default::default();
+        if GetLayeredWindowAttributes(hwnd, None, Some(&mut alpha), Some(&mut flags)).is_ok()
+            && (flags & LWA_ALPHA).0 != 0
+            && alpha == 0
+        {
+            return false;
+        }
+    }
+    let mut rc = RECT::default();
+    if GetWindowRect(hwnd, &mut rc).is_err() {
+        return false;
+    }
+    if (rc.right - rc.left) < 16 || (rc.bottom - rc.top) < 16 {
+        return false;
+    }
+    let vs_x = GetSystemMetrics(SM_XVIRTUALSCREEN);
+    let vs_y = GetSystemMetrics(SM_YVIRTUALSCREEN);
+    let vs_r = vs_x + GetSystemMetrics(SM_CXVIRTUALSCREEN);
+    let vs_b = vs_y + GetSystemMetrics(SM_CYVIRTUALSCREEN);
+    rc.right > vs_x && rc.left < vs_r && rc.bottom > vs_y && rc.top < vs_b
+}
+
+pub(crate) fn is_popup_menu_active() -> bool {
     unsafe {
         let mut gui = GUITHREADINFO {
             cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
@@ -692,13 +727,54 @@ fn is_popup_menu_active() -> bool {
         if GetGUIThreadInfo(0, &mut gui).is_ok() && (gui.flags & GUI_INMENUMODE).0 != 0 {
             return true;
         }
-        if let Ok(menu_hwnd) = windows::Win32::UI::WindowsAndMessaging::FindWindowW(
-            windows::core::w!("#32768"),
-            None,
-        ) {
-            if !menu_hwnd.0.is_null() && IsWindowVisible(menu_hwnd).as_bool() {
+        let fg = GetForegroundWindow();
+        if !fg.0.is_null() {
+            let mut buf = [0u16; 48];
+            let len = GetClassNameW(fg, &mut buf);
+            if len > 0 {
+                let cls = String::from_utf16_lossy(&buf[..len as usize]);
+                if cls == "#32768"
+                    || (cls == "Xaml_WindowedPopupClass" && is_xaml_popup_visible_onscreen(fg))
+                {
+                    return true;
+                }
+            }
+        }
+        let mut prev_menu = HWND::default();
+        for _ in 0..32 {
+            let Ok(menu_hwnd) = FindWindowExW(
+                HWND::default(),
+                prev_menu,
+                windows::core::w!("#32768"),
+                None,
+            ) else {
+                break;
+            };
+            if menu_hwnd.0.is_null() {
+                break;
+            }
+            if IsWindowVisible(menu_hwnd).as_bool() {
                 return true;
             }
+            prev_menu = menu_hwnd;
+        }
+        let mut prev = HWND::default();
+        for _ in 0..32 {
+            let Ok(popup_hwnd) = FindWindowExW(
+                HWND::default(),
+                prev,
+                windows::core::w!("Xaml_WindowedPopupClass"),
+                None,
+            ) else {
+                break;
+            };
+            if popup_hwnd.0.is_null() {
+                break;
+            }
+            if is_xaml_popup_visible_onscreen(popup_hwnd) {
+                return true;
+            }
+            prev = popup_hwnd;
         }
     }
     false
@@ -1142,7 +1218,7 @@ fn is_cursor_near_navbar_edge(pt: POINT, sf: f64, geom: &NavbarHitGeometry) -> b
     if mon_r <= mon_l || mon_b <= mon_t {
         return true;
     }
-    let margin = (48.0 * sf).round().max(32.0) as i32;
+    let margin = (96.0 * sf).round().max(64.0) as i32;
     match geom.position.as_str() {
         "top" => pt.x >= mon_l && pt.x <= mon_r && pt.y >= mon_t && pt.y <= mon_t + margin,
         "left" => pt.y >= mon_t && pt.y <= mon_b && pt.x >= mon_l && pt.x <= mon_l + margin,
@@ -1158,6 +1234,8 @@ struct NavWinWatchState {
     was_window_covered: bool,
     was_auto_hide_enabled: bool,
     was_mouse_down: bool,
+    dock_lbutton_hold: bool,
+    prev_lbutton_down: bool,
     last_fs_fg_hwnd: isize,
     last_overlap_fg_hwnd: isize,
     desktop_reassert_ticks: u8,
@@ -1288,11 +1366,14 @@ fn start_navbar_cursor_watcher(app: tauri::AppHandle) {
         std::thread::spawn(move || {
             let mut watch_states: HashMap<String, NavWinWatchState> = HashMap::new();
             let mut tick: u32 = 0;
+            let mut last_slow_tick = std::time::Instant::now();
+            let mut any_near_edge = false;
             let mut last_polled_fg_hwnd: isize = 0;
 
             loop {
                 if !NAVBAR_ENABLED.load(Ordering::Relaxed) {
                     last_polled_fg_hwnd = 0;
+                    any_near_edge = false;
                     watch_states.clear();
                     std::thread::sleep(std::time::Duration::from_millis(250));
                     continue;
@@ -1306,6 +1387,7 @@ fn start_navbar_cursor_watcher(app: tauri::AppHandle) {
 
                 if nav_windows.is_empty() {
                     last_polled_fg_hwnd = 0;
+                    any_near_edge = false;
                     watch_states.clear();
                     std::thread::sleep(std::time::Duration::from_millis(250));
                     continue;
@@ -1315,8 +1397,14 @@ fn start_navbar_cursor_watcher(app: tauri::AppHandle) {
                     nav_windows.iter().any(|(wlabel, _)| wlabel == label)
                 });
 
-                std::thread::sleep(std::time::Duration::from_millis(25));
-                tick = tick.wrapping_add(1);
+                let sleep_ms = if any_near_edge { 8 } else { 25 };
+                std::thread::sleep(std::time::Duration::from_millis(sleep_ms));
+                let slow_tick_due = last_slow_tick.elapsed() >= std::time::Duration::from_millis(25);
+                if slow_tick_due {
+                    last_slow_tick = std::time::Instant::now();
+                    tick = tick.wrapping_add(1);
+                }
+                any_near_edge = false;
 
                 // Track the last active foreground window only when GetForegroundWindow() HWND changes.
                 let fg = unsafe { GetForegroundWindow() };
@@ -1334,6 +1422,8 @@ fn start_navbar_cursor_watcher(app: tauri::AppHandle) {
                     }
                     if trackable {
                         LAST_EXTERNAL_FG_HWND.store(fg_val, Ordering::Relaxed);
+                    } else if is_desktop_shell_class(fg) {
+                        LAST_EXTERNAL_FG_HWND.store(0, Ordering::Relaxed);
                     }
                     crate::backdrop_blur::invalidate_all_backdrops();
                 }
@@ -1350,13 +1440,24 @@ fn start_navbar_cursor_watcher(app: tauri::AppHandle) {
                 let fg_switched_to_desktop =
                     fg_is_desktop && !popup_menu_open && (fg_changed || desktop_zcheck_due);
                 let snipping_active = is_snipping_shortcut_or_overlay_active();
+                let primary_btn_vk = if unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0 {
+                    VK_RBUTTON
+                } else {
+                    VK_LBUTTON
+                };
+                let primary_btn_down = unsafe {
+                    (GetAsyncKeyState(primary_btn_vk.0 as i32) as u16 & 0x8000) != 0
+                };
 
                 for (label, win) in nav_windows {
+                    let state = watch_states.entry(label.clone()).or_default();
+                    let prev_lbutton_down = state.prev_lbutton_down;
+                    state.prev_lbutton_down = primary_btn_down;
+
                     if !win.is_visible().unwrap_or(false) {
+                        state.dock_lbutton_hold = false;
                         continue;
                     }
-
-                    let state = watch_states.entry(label.clone()).or_default();
                     if popup_menu_open {
                         state.desktop_reassert_ticks = 0;
                     } else if fg_switched_to_desktop {
@@ -1364,6 +1465,7 @@ fn start_navbar_cursor_watcher(app: tauri::AppHandle) {
                     }
 
                     let near_edge = state.was_in_dock
+                        || state.dock_lbutton_hold
                         || !popup_regions_map()
                             .lock()
                             .unwrap_or_else(|e| e.into_inner())
@@ -1374,12 +1476,15 @@ fn start_navbar_cursor_watcher(app: tauri::AppHandle) {
                             crate::effective_webview_scale(win.scale_factor().unwrap_or(1.0)),
                             &get_window_hit_geom(&label),
                         );
+                    if near_edge {
+                        any_near_edge = true;
+                    }
 
                     let fs_due = fg_raw != state.last_fs_fg_hwnd
                         || desktop_zcheck_due
                         || overlap_recheck_due
-                        || (near_edge && tick.is_multiple_of(8))
-                        || tick.is_multiple_of(20);
+                        || (slow_tick_due && near_edge && tick.is_multiple_of(8))
+                        || (slow_tick_due && tick.is_multiple_of(20));
                     if fs_due {
                         state.last_fs_fg_hwnd = fg_raw;
                         let is_fs = is_fullscreen_app_covering_navbar(&win);
@@ -1397,6 +1502,7 @@ fn start_navbar_cursor_watcher(app: tauri::AppHandle) {
                             if is_fs {
                                 set_overlay_click_through(&win, true);
                                 state.was_in_dock = false;
+                                state.dock_lbutton_hold = false;
                                 continue;
                             }
                         }
@@ -1407,12 +1513,15 @@ fn start_navbar_cursor_watcher(app: tauri::AppHandle) {
                     }
 
                     let mut burst_hit = false;
-                    if state.desktop_reassert_ticks > 0 {
+                    if slow_tick_due && state.desktop_reassert_ticks > 0 {
                         state.desktop_reassert_ticks -= 1;
                         burst_hit = matches!(state.desktop_reassert_ticks, 15 | 10 | 5 | 0);
                     }
                     if !popup_menu_open
-                        && (fg_changed || desktop_zcheck_due || burst_hit || tick.is_multiple_of(4))
+                        && (fg_changed
+                            || desktop_zcheck_due
+                            || burst_hit
+                            || (slow_tick_due && tick.is_multiple_of(4)))
                     {
                         let force_burst = burst_hit && fg_is_desktop;
                         let (was_iconic, _reasserted) =
@@ -1450,8 +1559,8 @@ fn start_navbar_cursor_watcher(app: tauri::AppHandle) {
                         let force_overlap =
                             just_enabled || overlap_fg_changed || overlap_recheck_due;
                         if force_overlap
-                            || (near_edge && tick.is_multiple_of(12))
-                            || tick.is_multiple_of(40)
+                            || (slow_tick_due && near_edge && tick.is_multiple_of(12))
+                            || (slow_tick_due && tick.is_multiple_of(40))
                         {
                             state.last_overlap_fg_hwnd = fg_raw;
                             #[cfg(windows)]
@@ -1474,11 +1583,25 @@ fn start_navbar_cursor_watcher(app: tauri::AppHandle) {
                         }
                     }
 
-                    let in_dock = if snipping_active {
+                    let raw_in_dock = if snipping_active {
                         false
                     } else {
                         calculate_navbar_hit(pt, win_pos, win_size, sf, &geom, &active_popups)
                     };
+
+                    // Keep the dock clickable until release ONLY when the primary press began inside the dock,
+                    // preventing external drags crossing the dock from latching and preventing WS_DISABLED mid-click cancel.
+                    if !snipping_active
+                        && primary_btn_down
+                        && !prev_lbutton_down
+                        && raw_in_dock
+                    {
+                        state.dock_lbutton_hold = true;
+                    } else if !primary_btn_down || snipping_active {
+                        state.dock_lbutton_hold = false;
+                    }
+
+                    let in_dock = !snipping_active && (raw_in_dock || state.dock_lbutton_hold);
 
                     if !active_popups.is_empty() && !snipping_active {
                         let mouse_down = unsafe {
@@ -2940,58 +3063,49 @@ pub async fn get_running_windows(known_hwnds: Option<Vec<isize>>) -> Vec<Running
     .unwrap_or_default()
 }
 
-fn activate_or_toggle_window_sync(hwnd: isize) {
+fn activate_or_toggle_window_sync(hwnd: isize, activate_only: bool) {
     let target = HWND(hwnd as *mut _);
-    unsafe {
-        use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+    let fg = unsafe { GetForegroundWindow() };
+    let last_ext = LAST_EXTERNAL_FG_HWND.load(Ordering::Relaxed);
+    let is_minimized = unsafe { IsIconic(target).as_bool() };
+    let target_enabled = unsafe { IsWindowEnabled(target).as_bool() };
+    let should_minimize = crate::window_dock_anim::should_toggle_minimize_window(
+        is_minimized,
+        target_enabled,
+        activate_only,
+        crate::window_dock_anim::is_hwnd_matching_target(fg, target),
+        is_non_trackable_own_overlay(fg),
+        last_ext,
+        hwnd,
+    );
 
-        let fg = GetForegroundWindow();
-        let last_ext = LAST_EXTERNAL_FG_HWND.load(Ordering::Relaxed);
-        let is_minimized = IsIconic(target).as_bool();
-        let fg_is_other_trackable = is_trackable_fg_window(fg) && fg != target;
-
-        if !is_minimized
-            && (fg == target
-                || (!fg_is_other_trackable
-                    && (last_ext == hwnd
-                        || (last_ext == 0 && is_topmost_visible_trackable_window(target)))))
-        {
-            crate::window_preview::capture_window_before_minimize(hwnd);
+    if should_minimize {
+        crate::window_preview::capture_window_before_minimize(hwnd);
+        unsafe {
             let _ = ShowWindowAsync(target, SW_MINIMIZE);
-            LAST_EXTERNAL_FG_HWND.store(0, Ordering::Relaxed);
-            request_overlap_recheck();
-            crate::backdrop_blur::invalidate_all_backdrops();
-        } else {
-            let fg_tid = GetWindowThreadProcessId(fg, None);
-            let cur_tid = GetCurrentThreadId();
-            let attached = if fg_tid != 0 && fg_tid != cur_tid {
-                AttachThreadInput(cur_tid, fg_tid, true).as_bool()
-            } else {
-                false
-            };
-
-            if is_minimized {
-                let _ = ShowWindowAsync(target, SW_RESTORE);
-            }
-            let _ = SetForegroundWindow(target);
-
-            if attached {
-                let _ = AttachThreadInput(cur_tid, fg_tid, false);
-            }
-            LAST_EXTERNAL_FG_HWND.store(hwnd, Ordering::Relaxed);
-            request_overlap_recheck();
-            crate::backdrop_blur::invalidate_all_backdrops();
         }
+        LAST_EXTERNAL_FG_HWND.store(0, Ordering::Relaxed);
+    } else if crate::window_dock_anim::activate_and_restore_hwnd(target) {
+        LAST_EXTERNAL_FG_HWND.store(hwnd, Ordering::Relaxed);
     }
+    request_overlap_recheck();
+    crate::backdrop_blur::invalidate_all_backdrops();
 }
 
 fn toggle_hwnd_with_optional_dock_anchor(
     app: &tauri::AppHandle,
     hwnd: isize,
     anchor_rect: Option<crate::window_dock_anim::DockAnchorRect>,
+    activate_only: bool,
 ) -> bool {
     let target = HWND(hwnd as *mut _);
-    if hwnd == 0 || unsafe { !IsWindow(target).as_bool() || !IsWindowVisible(target).as_bool() } {
+    if hwnd == 0
+        || unsafe {
+            !IsWindow(target).as_bool()
+                || !IsWindowVisible(target).as_bool()
+                || (!IsIconic(target).as_bool() && is_window_cloaked(target))
+        }
+    {
         return false;
     }
     let effective_anchor = anchor_rect.or_else(|| {
@@ -3002,22 +3116,22 @@ fn toggle_hwnd_with_optional_dock_anchor(
             app,
             hwnd,
             effective_anchor,
+            activate_only,
             &LAST_EXTERNAL_FG_HWND,
-            |fg, target| is_trackable_fg_window(fg) && fg != target,
-            is_topmost_visible_trackable_window,
+            is_non_trackable_own_overlay,
             || {
                 request_overlap_recheck();
                 crate::backdrop_blur::invalidate_all_backdrops();
             },
         );
     } else {
-        activate_or_toggle_window_sync(hwnd);
+        activate_or_toggle_window_sync(hwnd, activate_only);
     }
     true
 }
 
 pub(crate) fn activate_window_from_tray_fallback(app: &tauri::AppHandle, hwnd: isize) -> bool {
-    toggle_hwnd_with_optional_dock_anchor(app, hwnd, None)
+    toggle_hwnd_with_optional_dock_anchor(app, hwnd, None, true)
 }
 
 pub(crate) fn restore_hwnd_with_dock_anchor(
@@ -3050,9 +3164,11 @@ pub async fn activate_or_toggle_window(
     app: tauri::AppHandle,
     hwnd: isize,
     anchor_rect: Option<crate::window_dock_anim::DockAnchorRect>,
+    activate_only: Option<bool>,
 ) -> bool {
+    let activate_only_flag = activate_only.unwrap_or(false);
     tauri::async_runtime::spawn_blocking(move || {
-        toggle_hwnd_with_optional_dock_anchor(&app, hwnd, anchor_rect)
+        toggle_hwnd_with_optional_dock_anchor(&app, hwnd, anchor_rect, activate_only_flag)
     })
     .await
     .unwrap_or(false)
@@ -3202,7 +3318,7 @@ pub async fn trigger_file_explorer(
                     .find(|w| w.process_name.eq_ignore_ascii_case("explorer.exe"))
             })
         {
-            toggle_hwnd_with_optional_dock_anchor(&app, exp.hwnd, anchor_rect);
+            toggle_hwnd_with_optional_dock_anchor(&app, exp.hwnd, anchor_rect, false);
             return;
         }
         unsafe {
@@ -3231,7 +3347,7 @@ pub async fn trigger_task_manager(
             .iter()
             .find(|w| w.process_name.eq_ignore_ascii_case("Taskmgr.exe"))
         {
-            toggle_hwnd_with_optional_dock_anchor(&app, tm.hwnd, anchor_rect);
+            toggle_hwnd_with_optional_dock_anchor(&app, tm.hwnd, anchor_rect, false);
             return;
         }
         unsafe {
@@ -3259,7 +3375,7 @@ pub async fn launch_target(
                 w.process_name.eq_ignore_ascii_case("SystemSettings.exe")
                     && (w.is_minimized || w.is_active)
             }) {
-                toggle_hwnd_with_optional_dock_anchor(&app, settings_win.hwnd, anchor_rect);
+                toggle_hwnd_with_optional_dock_anchor(&app, settings_win.hwnd, anchor_rect, false);
                 return;
             }
         }

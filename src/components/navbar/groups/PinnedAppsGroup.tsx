@@ -8,7 +8,12 @@ import { NavbarIconTheme, NavbarPosition } from "../../../types/navbar";
 import { hexToRgba } from "../../../services/navbarConfigService";
 import { renderAppIcon, normalizeIconUrl } from "./appIcons";
 import { useWindowsPinnedApps } from "../../../hooks/useWindowsPinnedApps";
-import { getRunningAppMeta, isBrowserPwaShortcut, matchesPinnedApp } from "./pinnedAppsHelpers";
+import {
+  getRunningAppMeta,
+  isBrowserPwaShortcut,
+  matchesPinnedApp,
+  shouldStartAppReorderDrag,
+} from "./pinnedAppsHelpers";
 import {
   registerNavbarPopup,
   unregisterNavbarPopup,
@@ -87,6 +92,7 @@ function areRunningWindowsEqual(
 interface PinnedAppsGroupProps {
   apps?: NavbarAppItem[];
   slotSize?: number;
+  maxSlotSize?: number;
   iconSize?: number;
   iconTheme?: NavbarIconTheme;
   position?: NavbarPosition;
@@ -171,6 +177,7 @@ const DEFAULT_PINNED_APPS: NavbarAppItem[] = [
 export const PinnedAppsGroup: React.FC<PinnedAppsGroupProps> = ({
   apps = DEFAULT_PINNED_APPS,
   slotSize,
+  maxSlotSize,
   iconSize = 40,
   iconTheme = "fluent",
   position = "bottom",
@@ -248,6 +255,8 @@ export const PinnedAppsGroup: React.FC<PinnedAppsGroupProps> = ({
   const dragSessionRef = useRef<{
     id: string;
     app: NavbarAppItem;
+    pointerId: number;
+    captureEl: HTMLElement | null;
     startX: number;
     startY: number;
     pointerX: number;
@@ -258,6 +267,10 @@ export const PinnedAppsGroup: React.FC<PinnedAppsGroupProps> = ({
     shiftKey: boolean;
     lastSwapAt: number;
   } | null>(null);
+  const onAppClickRef = useRef(onAppClick);
+  onAppClickRef.current = onAppClick;
+  const lastPointerClickHandledRef = useRef<{ id: string; at: number } | null>(null);
+  const lastDragEndedAtRef = useRef<number>(0);
 
   const latestStateRef = useRef<{
     liveApps: NavbarAppItem[];
@@ -271,8 +284,11 @@ export const PinnedAppsGroup: React.FC<PinnedAppsGroupProps> = ({
     isVertical: false,
   });
 
-  const effectiveSlotSize = Math.max(24, slotSize ?? iconSize);
-  const maxArtworkPx = Math.max(16, effectiveSlotSize - 6);
+  const baseSlot = Math.max(24, slotSize ?? iconSize);
+  const maxAllowedSlot = Math.max(baseSlot, maxSlotSize ?? baseSlot);
+  const targetIconPx = Math.max(24, Math.min(maxAllowedSlot, Math.round(iconSize)));
+  const effectiveSlotSize = Math.max(baseSlot, targetIconPx);
+  const maxArtworkPx = targetIconPx;
   const isVertical = position === "left" || position === "right";
   const { pinnedApps: windowsPinnedApps } = useWindowsPinnedApps(true);
 
@@ -589,18 +605,42 @@ export const PinnedAppsGroup: React.FC<PinnedAppsGroupProps> = ({
     }
   }, [customOrder, draggingAppId]);
 
+  const resetDragVisuals = (drag: NonNullable<typeof dragSessionRef.current>) => {
+    try {
+      if (drag.captureEl?.hasPointerCapture?.(drag.pointerId)) {
+        drag.captureEl.releasePointerCapture(drag.pointerId);
+      }
+    } catch {}
+    const innerEl = innerRefs.current.get(drag.id);
+    if (innerEl) {
+      innerEl.style.transition = "";
+      innerEl.style.transform = "";
+    }
+    dragSessionRef.current = null;
+    if (drag.hasMoved) {
+      lastDragEndedAtRef.current = performance.now();
+      void unregisterNavbarPopup("drag:pinned");
+    }
+    setDraggingAppId(null);
+  };
+
   // Window-level drag tracking with layout-neutral offsetLeft/offsetWidth (zero oscillation)
   useEffect(() => {
     const handleWinPointerMove = (e: PointerEvent) => {
       const drag = dragSessionRef.current;
-      if (!drag) return;
+      if (!drag || e.pointerId !== drag.pointerId) return;
+
+      if (e.buttons === 0) {
+        resetDragVisuals(drag);
+        return;
+      }
 
       drag.pointerX = e.clientX;
       drag.pointerY = e.clientY;
 
       const dx = e.clientX - drag.startX;
       const dy = e.clientY - drag.startY;
-      if (!drag.hasMoved && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) {
+      if (!drag.hasMoved && shouldStartAppReorderDrag(dx, dy, latestStateRef.current.isVertical)) {
         drag.hasMoved = true;
         setDraggingAppId(drag.id);
         setHoveredAppId(null);
@@ -674,39 +714,61 @@ export const PinnedAppsGroup: React.FC<PinnedAppsGroupProps> = ({
       }
     };
 
-    const handleWinPointerUp = () => {
+    const handleWinPointerUp = (e: PointerEvent) => {
       const drag = dragSessionRef.current;
-      if (!drag) return;
-      const innerEl = innerRefs.current.get(drag.id);
-      if (innerEl) {
-        innerEl.style.transition = "";
-        innerEl.style.transform = "";
-      }
-      dragSessionRef.current = null;
+      if (!drag || e.pointerId !== drag.pointerId) return;
+      const wasMoved = drag.hasMoved;
+      const targetEl = slotRefs.current.get(drag.id) ?? innerRefs.current.get(drag.id);
+      const releaseRect = targetEl?.getBoundingClientRect();
+      resetDragVisuals(drag);
 
-      if (drag.hasMoved) {
-        void unregisterNavbarPopup("drag:pinned");
-      } else {
-        setContextMenuAppId(null);
-        onAppClick?.(drag.app, drag.shiftKey, getAppAnchorRect(drag.id));
+      if (wasMoved) {
+        return;
       }
-      setDraggingAppId(null);
+
+      // Cancel press if the user pulled significantly off the button before releasing.
+      if (releaseRect && releaseRect.width > 0 && releaseRect.height > 0) {
+        const padX = latestStateRef.current.isVertical ? 28 : 12;
+        const padY = latestStateRef.current.isVertical ? 12 : 28;
+        const inside =
+          e.clientX >= releaseRect.left - padX &&
+          e.clientX <= releaseRect.right + padX &&
+          e.clientY >= releaseRect.top - padY &&
+          e.clientY <= releaseRect.bottom + padY;
+        if (!inside) {
+          lastDragEndedAtRef.current = performance.now();
+          return;
+        }
+      }
+
+      lastPointerClickHandledRef.current = { id: drag.id, at: performance.now() };
+      setContextMenuAppId(null);
+      onAppClickRef.current?.(drag.app, drag.shiftKey, getAppAnchorRect(drag.id));
+    };
+
+    const handleWinPointerCancel = (e: PointerEvent) => {
+      const drag = dragSessionRef.current;
+      if (!drag || e.pointerId !== drag.pointerId) return;
+      resetDragVisuals(drag);
     };
 
     window.addEventListener("pointermove", handleWinPointerMove);
     window.addEventListener("pointerup", handleWinPointerUp);
-    window.addEventListener("pointercancel", handleWinPointerUp);
+    window.addEventListener("pointercancel", handleWinPointerCancel);
     return () => {
       window.removeEventListener("pointermove", handleWinPointerMove);
       window.removeEventListener("pointerup", handleWinPointerUp);
-      window.removeEventListener("pointercancel", handleWinPointerUp);
+      window.removeEventListener("pointercancel", handleWinPointerCancel);
       void unregisterNavbarPopup("drag:pinned");
     };
-  }, [onAppClick, effectiveSlotSize]);
+  }, [effectiveSlotSize]);
 
   const handlePointerDown = (e: React.PointerEvent, app: NavbarAppItem) => {
     if (isPreview || e.button !== 0) return;
     e.stopPropagation();
+    if (dragSessionRef.current) {
+      resetDragVisuals(dragSessionRef.current);
+    }
     if (hoverTimeoutRef.current) {
       clearTimeout(hoverTimeoutRef.current);
       hoverTimeoutRef.current = null;
@@ -715,14 +777,20 @@ export const PinnedAppsGroup: React.FC<PinnedAppsGroupProps> = ({
       setHoveredAppId(null);
       onPreviewStateChange?.(false);
     }
+    const captureEl = e.currentTarget as HTMLElement;
+    try {
+      captureEl.setPointerCapture(e.pointerId);
+    } catch {}
     const slotEl = slotRefs.current.get(app.id);
     const rect = slotEl
       ? slotEl.getBoundingClientRect()
-      : (e.currentTarget as HTMLElement).getBoundingClientRect();
+      : captureEl.getBoundingClientRect();
 
     dragSessionRef.current = {
       id: app.id,
       app,
+      pointerId: e.pointerId,
+      captureEl,
       startX: e.clientX,
       startY: e.clientY,
       pointerX: e.clientX,
@@ -963,7 +1031,11 @@ export const PinnedAppsGroup: React.FC<PinnedAppsGroupProps> = ({
                     setHoveredAppId(null);
                     onPreviewStateChange?.(false);
                     if (hwnd) {
-                      invoke("activate_or_toggle_window", { hwnd, anchorRect })
+                      invoke("activate_or_toggle_window", {
+                        hwnd,
+                        anchorRect,
+                        activateOnly: true,
+                      })
                         .then(() => {
                           window.dispatchEvent(new CustomEvent("gili_sync_running_windows"));
                         })
@@ -1020,6 +1092,21 @@ export const PinnedAppsGroup: React.FC<PinnedAppsGroupProps> = ({
                 draggable={false}
                 onDragStart={(e) => e.preventDefault()}
                 onPointerDown={(e) => handlePointerDown(e, app)}
+                onLostPointerCapture={(e) => {
+                  const drag = dragSessionRef.current;
+                  if (drag && drag.pointerId === e.pointerId) {
+                    resetDragVisuals(drag);
+                  }
+                }}
+                onClick={(e) => {
+                  if (isPreview) return;
+                  const now = performance.now();
+                  if (now - lastDragEndedAtRef.current < 250) return;
+                  const handled = lastPointerClickHandledRef.current;
+                  if (handled && handled.id === app.id && now - handled.at < 350) return;
+                  setContextMenuAppId(null);
+                  onAppClickRef.current?.(app, e.shiftKey, getAppAnchorRect(app.id));
+                }}
                 onAuxClick={(e) => {
                   if (e.button === 1) {
                     e.preventDefault();
@@ -1076,10 +1163,10 @@ export const PinnedAppsGroup: React.FC<PinnedAppsGroupProps> = ({
                     }}
                     className={
                       isVertical
-                        ? `absolute top-1/2 -translate-y-1/2 ${
+                        ? `absolute z-10 top-1/2 -translate-y-1/2 ${
                             position === "right" ? "right-[2px]" : "left-[2px]"
                           } w-[3px] h-[14px] rounded-[2px] pointer-events-none transition-all duration-200`
-                        : `absolute left-1/2 -translate-x-1/2 ${
+                        : `absolute z-10 left-1/2 -translate-x-1/2 ${
                             position === "top" ? "top-[2px]" : "bottom-[2px]"
                           } w-[14px] h-[3px] rounded-[2px] pointer-events-none transition-all duration-200`
                     }
@@ -1095,10 +1182,10 @@ export const PinnedAppsGroup: React.FC<PinnedAppsGroupProps> = ({
                     }}
                     className={
                       isVertical
-                        ? `absolute top-1/2 -translate-y-1/2 ${
+                        ? `absolute z-10 top-1/2 -translate-y-1/2 ${
                             position === "right" ? "right-[3px]" : "left-[3px]"
                           } w-[4px] h-[4px] rounded-full pointer-events-none transition-all duration-200`
-                        : `absolute left-1/2 -translate-x-1/2 ${
+                        : `absolute z-10 left-1/2 -translate-x-1/2 ${
                             position === "top" ? "top-[3px]" : "bottom-[3px]"
                           } w-[4px] h-[4px] rounded-full pointer-events-none transition-all duration-200`
                     }

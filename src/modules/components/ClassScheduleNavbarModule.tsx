@@ -3,9 +3,10 @@ import { BookOpen, Plus, Trash2 } from "lucide-react";
 import { NavbarModuleProps } from "../registry";
 import { NavbarPopoverShell, useNavbarIsLightSurface } from "./NavbarPopoverShell";
 import { useMinuteTick } from "../../utils/dateTime";
-import { makeTriggerA11yProps, TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
+import { TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
 import { getNavbarTooltipSide, tx, useTaskbarLang } from "../../services/taskbarI18n";
 import { Tooltip } from "../../components/ui/Tooltip";
+import { IosFancyTrigger } from "./IosFancyCard";
 
 interface ClassItem {
   id: string;
@@ -53,7 +54,7 @@ export const ClassScheduleNavbarModule: React.FC<NavbarModuleProps> = ({
   const [subject, setSubject] = useState("");
   const [room, setRoom] = useState("");
   const [time, setTime] = useState("09:00");
-  const anchorRef = useRef<HTMLDivElement>(null);
+  const anchorRef = useRef<HTMLElement>(null);
   const now = useMinuteTick(60_000);
 
   const persist = (next: ClassItem[]) => {
@@ -123,50 +124,56 @@ export const ClassScheduleNavbarModule: React.FC<NavbarModuleProps> = ({
         isLightMode={isLight}
         wrapperClassName={isVertical ? "w-full" : ""}
       >
-        <div
+        <IosFancyTrigger
           ref={anchorRef}
+          moduleId="jadwal_kelas"
+          variant={isCompact ? "compact" : "pill"}
+          isVertical={isVertical}
+          active={isOpen}
           onClick={handleToggle}
-          {...makeTriggerA11yProps(handleToggle, tx(lang, "Class schedule", "Jadwal kelas"), isOpen)}
-          className={`flex items-center cursor-pointer select-none transition-all ${TRIGGER_FOCUS_RING} ${
-            isCompact
-              ? isVertical
-                ? "gili-mod-compact gili-mod-vertical justify-center rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11] relative"
-                : "gili-mod-compact justify-center rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11] relative"
-              : "gili-mod-pill px-3 gap-2 rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.07]"
-          }`}
+          aria-label={tx(lang, "Class schedule", "Jadwal kelas")}
+          aria-expanded={isOpen}
+          aria-haspopup="dialog"
+          className={TRIGGER_FOCUS_RING}
+          backdrop={
+            <span className="absolute left-3.5 top-0 bottom-0 w-[1.5px] bg-sky-300/25" />
+          }
         >
-          <BookOpen size={16} className="text-blue-400 shrink-0" />
           {isCompact ? (
-            nextClass && (
-              <span className="gili-mod-badge absolute top-[1px] right-[1px] px-1 h-[14px] rounded-full bg-[#3882F6] text-[#ffffff] text-[8.5px] font-bold flex items-center justify-center tabular-nums pointer-events-none">
-                {nextClass.time.replace(":", ".")}
+            <span className="relative z-[1] flex flex-col items-center justify-center leading-none">
+              <BookOpen size={14} className="text-sky-200 shrink-0" />
+              <span className="text-[8px] font-bold text-white tabular-nums mt-0.5">
+                {nextClass ? nextClass.time : items.length}
               </span>
-            )
+            </span>
           ) : (
-            <div className="flex flex-col leading-[1.15] min-w-0 max-w-[140px]">
-              <span className="text-[12px] font-semibold text-white truncate">
-                {nextClass
-                  ? nextClass.subject
-                  : items.length > 0
-                  ? tx(lang, "Classes done", "Kelas selesai")
-                  : tx(lang, "Class schedule", "Jadwal kelas")}
-              </span>
-              <span className="text-[10px] text-zinc-300 truncate">
-                {nextClass
-                  ? minutesUntil !== null && minutesUntil <= 90
-                    ? tx(
-                        lang,
-                        `${nextClass.room} · in ${minutesUntil}m`,
-                        `${nextClass.room} · ${minutesUntil}m lagi`
-                      )
-                    : `${nextClass.room} · ${nextClass.time}`
-                  : items.length > 0
-                  ? tx(lang, `${items.length} saved classes`, `${items.length} jadwal tersimpan`)
-                  : tx(lang, "Add schedule", "Tambah jadwal")}
-              </span>
-            </div>
+            <span className="relative z-[1] flex items-center gap-2.5 min-w-0">
+              <span className="w-[7px] h-[7px] rounded-full bg-[#38bdf8] shadow-[0_0_8px_#38bdf8] shrink-0" />
+              <div className="flex flex-col leading-[1.15] min-w-0 max-w-[140px] text-left">
+                <span className="text-[12px] font-bold text-white truncate">
+                  {nextClass
+                    ? nextClass.subject
+                    : items.length > 0
+                    ? tx(lang, "Classes done", "Kelas selesai")
+                    : tx(lang, "Class schedule", "Jadwal kelas")}
+                </span>
+                <span className="text-[9.5px] text-sky-100/80 truncate tabular-nums">
+                  {nextClass
+                    ? minutesUntil !== null && minutesUntil <= 90
+                      ? tx(
+                          lang,
+                          `${nextClass.room} · in ${minutesUntil}m`,
+                          `${nextClass.room} · ${minutesUntil}m lagi`
+                        )
+                      : `${nextClass.time} · ${nextClass.room}`
+                    : items.length > 0
+                    ? tx(lang, `${items.length} saved classes`, `${items.length} jadwal tersimpan`)
+                    : tx(lang, "Add schedule", "Tambah jadwal")}
+                </span>
+              </div>
+            </span>
           )}
-        </div>
+        </IosFancyTrigger>
       </Tooltip>
 
       <NavbarPopoverShell

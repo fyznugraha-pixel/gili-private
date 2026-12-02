@@ -281,8 +281,8 @@ export const AppIcon: React.FC<{
   const clampArtwork = (rawPx: number) =>
     maxSize ? Math.min(maxSize, rawPx) : rawPx;
 
-  const innerSize = clampArtwork(Math.max(13, Math.round(iconSize * 0.55)));
-  const squircleSize = clampArtwork(Math.max(17, Math.round(iconSize * 0.7)));
+  const targetSize = clampArtwork(Math.max(16, Math.round(iconSize)));
+  const squircleSize = clampArtwork(Math.max(18, Math.round(iconSize)));
 
   if (theme === "ios") {
     return <>{renderMacOSAppIcon(app, squircleSize)}</>;
@@ -303,11 +303,10 @@ export const AppIcon: React.FC<{
   }
 
   if (theme === "windows") {
-    const nativePx = clampArtwork(Math.max(14, Math.round(iconSize * 0.6)));
-    return <>{renderResolvedGlyph(app, nativePx, true, true, maxSize)}</>;
+    return <>{renderResolvedGlyph(app, targetSize, true, true, maxSize)}</>;
   }
 
-  return <>{renderResolvedGlyph(app, innerSize, false, false, maxSize)}</>;
+  return <>{renderResolvedGlyph(app, targetSize, false, false, maxSize)}</>;
 };
 
 export const renderAppIcon = (

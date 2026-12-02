@@ -5,8 +5,10 @@ import { listen } from "@tauri-apps/api/event";
 import { NavbarModuleProps } from "../registry";
 import { NavbarPopoverShell, useNavbarIsLightSurface } from "./NavbarPopoverShell";
 import { Tooltip } from "../../components/ui/Tooltip";
-import { makeTriggerA11yProps, TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
+import { TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
 import { getNavbarTooltipSide, tx, useTaskbarLang } from "../../services/taskbarI18n";
+import { IosFancyTrigger } from "./IosFancyCard";
+import { IosPrivacyShieldSvg } from "./iosFancyVisuals";
 
 interface PrivacyEventPayload {
   cam: boolean;
@@ -23,7 +25,7 @@ export const PrivacyCamMicNavbarModule: React.FC<NavbarModuleProps> = ({
   const isVertical = config?.position === "left" || config?.position === "right";
   const isCompact = view === "compact" || isVertical;
   const [isOpen, setIsOpen] = useState(false);
-  const anchorRef = useRef<HTMLDivElement>(null);
+  const anchorRef = useRef<HTMLElement>(null);
   const [camActive, setCamActive] = useState(false);
   const [micActive, setMicActive] = useState(false);
 
@@ -94,77 +96,72 @@ export const PrivacyCamMicNavbarModule: React.FC<NavbarModuleProps> = ({
         isLightMode={isLight}
         wrapperClassName={isVertical ? "w-full" : undefined}
       >
-        <div
+        <IosFancyTrigger
           ref={anchorRef}
+          moduleId="privasi_kamera_mic"
+          variant={isCompact ? "compact" : "pill"}
+          isVertical={isVertical}
+          active={isOpen || anyActive}
           onClick={handleToggle}
-          {...makeTriggerA11yProps(handleToggle, privacyAria, isOpen)}
-          className={`relative flex items-center cursor-pointer select-none transition-all ${TRIGGER_FOCUS_RING} ${
-            isCompact
-              ? `gili-mod-compact${isVertical ? " gili-mod-vertical" : ""} justify-center rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11]`
-              : `gili-mod-pill px-3 gap-2 rounded-[12px] border ${
-                  anyActive
-                    ? isLight
-                      ? "bg-emerald-600/15 border-emerald-600/35"
-                      : "bg-emerald-500/15 border-emerald-500/35"
-                    : "bg-white/[0.06] hover:bg-white/[0.11] border-white/[0.07]"
-                }`
-          }`}
+          aria-label={privacyAria}
+          aria-expanded={isOpen}
+          aria-haspopup="dialog"
+          className={TRIGGER_FOCUS_RING}
         >
-          <Camera
-            size={14}
-            className={
-              anyActive
-                ? isLight
-                  ? "text-emerald-700 shrink-0"
-                  : "text-emerald-400 shrink-0"
-                : "text-zinc-300 shrink-0"
-            }
-          />
           {isCompact ? (
-            <span
-              className={`absolute top-1.5 right-1.5 w-[7px] h-[7px] rounded-full ${
-                anyActive ? "bg-emerald-400" : "bg-zinc-500"
-              }`}
-            />
-          ) : (
-            <>
-              <Mic
-                size={14}
-                className={
-                  micActive
-                    ? isLight
-                      ? "text-emerald-700 shrink-0"
-                      : "text-emerald-400 shrink-0"
-                    : "text-zinc-400 shrink-0"
-                }
-              />
-              <div className="flex flex-col leading-[1.15] min-w-0 max-w-[115px]">
+            <span className="relative z-[1] flex flex-col items-center justify-center gap-1 leading-none">
+              <IosPrivacyShieldSvg size={18} />
+              <span className="flex items-center gap-1.5">
                 <span
-                  className={`text-[11px] font-semibold truncate ${
-                    anyActive
-                      ? isLight
-                        ? "text-emerald-700"
-                        : "text-emerald-200"
-                      : "text-white"
+                  className={`w-[5.5px] h-[5.5px] rounded-full ${
+                    camActive
+                      ? "bg-[#4ade80] shadow-[0_0_6px_#4ade80]"
+                      : "bg-[#4ade80]/45"
                   }`}
-                >
-                  {anyActive
-                    ? tx(lang, "In Use", "Sedang Aktif")
-                    : tx(lang, "Privacy Safe", "Privasi Aman")}
-                </span>
-                <span className="text-[9.5px] text-zinc-400 truncate">
-                  {camActive && micActive
-                    ? tx(lang, "Camera & Mic", "Kamera & Mik")
-                    : camActive
-                    ? tx(lang, "Camera active", "Kamera aktif")
-                    : micActive
-                    ? tx(lang, "Mic active", "Mikrofon aktif")
-                    : tx(lang, "Camera & Mic off", "Kamera & Mik mati")}
-                </span>
-              </div>
-            </>
+                />
+                <span
+                  className={`w-[5.5px] h-[5.5px] rounded-full ${
+                    micActive
+                      ? "bg-[#fbbf24] shadow-[0_0_6px_#fbbf24]"
+                      : "bg-[#fbbf24]/45"
+                  }`}
+                />
+              </span>
+            </span>
+          ) : (
+            <span className="relative z-[1] flex items-center gap-2">
+              <span
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                  camActive
+                    ? "bg-emerald-500/25 border-emerald-400/50 text-emerald-200"
+                    : "bg-emerald-500/10 border-emerald-400/20 text-emerald-200/80"
+                }`}
+              >
+                <span
+                  className={`w-[5px] h-[5px] rounded-full bg-[#4ade80] ${
+                    camActive ? "shadow-[0_0_6px_#4ade80]" : "opacity-60"
+                  }`}
+                />
+                {tx(lang, "Cam", "Kam")}
+              </span>
+              <span
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                  micActive
+                    ? "bg-amber-500/25 border-amber-400/50 text-amber-200"
+                    : "bg-amber-500/10 border-amber-400/20 text-amber-200/80"
+                }`}
+              >
+                <span
+                  className={`w-[5px] h-[5px] rounded-full bg-[#fbbf24] ${
+                    micActive ? "shadow-[0_0_6px_#fbbf24]" : "opacity-60"
+                  }`}
+                />
+                Mic
+              </span>
+              <IosPrivacyShieldSvg size={16} />
+            </span>
           )}
-        </div>
+        </IosFancyTrigger>
       </Tooltip>
 
       <NavbarPopoverShell
@@ -172,7 +169,7 @@ export const PrivacyCamMicNavbarModule: React.FC<NavbarModuleProps> = ({
         onClose={() => setIsOpen(false)}
         anchorRef={anchorRef}
         title={tx(lang, "Camera & Mic Privacy", "Privasi Kamera & Mikrofon")}
-        moduleId="privasi_kamera_mik"
+        moduleId="privasi_kamera_mic"
         currentView={view}
         config={config}
         width={268}

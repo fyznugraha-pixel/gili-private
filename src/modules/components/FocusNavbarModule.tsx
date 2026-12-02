@@ -6,6 +6,7 @@ import { NavbarPopoverShell, useNavbarIsLightSurface } from "./NavbarPopoverShel
 import { makeTriggerA11yProps, TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
 import { getNavbarTooltipSide, tx, useTaskbarLang } from "../../services/taskbarI18n";
 import { Tooltip } from "../../components/ui/Tooltip";
+import { IosFancyTrigger } from "./IosFancyCard";
 
 export const FocusNavbarModule: React.FC<NavbarModuleProps> = ({
   view = "compact",
@@ -18,7 +19,7 @@ export const FocusNavbarModule: React.FC<NavbarModuleProps> = ({
   const isCompact = view === "compact" || isVertical;
   const [isOpen, setIsOpen] = useState(false);
   const [suppressOuterTip, setSuppressOuterTip] = useState(false);
-  const anchorRef = useRef<HTMLDivElement>(null);
+  const anchorRef = useRef<HTMLElement>(null);
   const [dnd, setDnd] = useState(false);
 
   const syncDnd = useCallback(async () => {
@@ -69,8 +70,21 @@ export const FocusNavbarModule: React.FC<NavbarModuleProps> = ({
         isLightMode={isLight}
         wrapperClassName={isVertical ? "w-full" : ""}
       >
-        <div
+        <IosFancyTrigger
           ref={anchorRef}
+          asDiv
+          moduleId="mode_fokus"
+          variant={isCompact ? "compact" : "pill"}
+          isVertical={isVertical}
+          active={isOpen || dnd}
+          backgroundOverride={
+            dnd
+              ? "linear-gradient(135deg, #2e1a66 0%, #4c2ba3 55%, #1f1247 100%)"
+              : "linear-gradient(135deg, #1b1830 0%, #2a2448 55%, #161426 100%)"
+          }
+          borderOverride={
+            dnd ? "rgba(167, 139, 250, 0.55)" : "rgba(167, 139, 250, 0.25)"
+          }
           onClick={handleTogglePopover}
           {...makeTriggerA11yProps(
             handleTogglePopover,
@@ -81,42 +95,24 @@ export const FocusNavbarModule: React.FC<NavbarModuleProps> = ({
             ),
             isOpen
           )}
-          className={`flex items-center cursor-pointer select-none transition-all ${TRIGGER_FOCUS_RING} ${
-            isCompact
-              ? `gili-mod-compact${isVertical ? " gili-mod-vertical" : ""} justify-center rounded-[12px] ${
-                  dnd
-                    ? "bg-purple-500/20 border border-purple-500/40"
-                    : "bg-white/[0.06] hover:bg-white/[0.11]"
-                }`
-              : `gili-mod-pill px-3 gap-2.5 rounded-[12px] border ${
-                  dnd
-                    ? "bg-purple-500/20 border-purple-500/40"
-                    : "bg-white/[0.06] hover:bg-white/[0.11] border-white/[0.07]"
-                }`
-          }`}
+          className={TRIGGER_FOCUS_RING}
         >
-          <Moon
-            size={15}
-            className={dnd ? "text-[#c084fc] shrink-0" : "text-zinc-300 shrink-0"}
-          />
-          {!isCompact && (
-            <>
-              <div className="flex flex-col leading-[1.15] min-w-0 max-w-[95px]">
-                <span
-                  className={`text-[11.5px] font-semibold truncate ${
-                    dnd ? "text-[#e9d5ff]" : "text-white"
-                  }`}
-                >
-                  {tx(lang, "Focus", "Fokus")}
-                </span>
-                <span
-                  className={`text-[10px] truncate ${
-                    dnd ? "text-[#c084fc]" : "text-zinc-400"
-                  }`}
-                >
-                  {dnd ? tx(lang, "On · muted", "Aktif · bisu") : tx(lang, "Off", "Nonaktif")}
-                </span>
-              </div>
+          {isCompact ? (
+            <span className="relative z-[1] w-[26px] h-[26px] rounded-full bg-[#6d4aff]/35 flex items-center justify-center">
+              <Moon
+                size={15}
+                fill={dnd ? "currentColor" : "none"}
+                className={dnd ? "text-white" : "text-purple-200"}
+              />
+            </span>
+          ) : (
+            <span className="relative z-[1] flex items-center gap-2.5">
+              <span className="w-[22px] h-[22px] rounded-full bg-[#6d4aff] flex items-center justify-center shrink-0 shadow-sm">
+                <Moon size={12} fill="currentColor" className="text-white" />
+              </span>
+              <span className="text-[12px] font-bold text-white truncate">
+                {tx(lang, "Focus", "Fokus")}
+              </span>
               <div
                 onMouseEnter={() => setSuppressOuterTip(true)}
                 onMouseLeave={() => setSuppressOuterTip(false)}
@@ -130,21 +126,21 @@ export const FocusNavbarModule: React.FC<NavbarModuleProps> = ({
                     type="button"
                     onClick={toggleDnd}
                     aria-label={tx(lang, "Toggle Focus Mode", "Alihkan Mode Fokus")}
-                    className={`w-[26px] h-[15px] rounded-full relative transition-colors cursor-pointer shrink-0 ${TRIGGER_FOCUS_RING} ${
-                      dnd ? "bg-[#a855f7]" : isLight ? "bg-zinc-300" : "bg-zinc-700"
+                    className={`w-[28px] h-[16px] rounded-full relative transition-colors cursor-pointer shrink-0 ${TRIGGER_FOCUS_RING} ${
+                      dnd ? "bg-[#7c5cff]" : "bg-white/20"
                     }`}
                   >
                     <span
-                      className={`absolute top-[2px] w-[11px] h-[11px] rounded-full bg-white transition-all ${
+                      className={`absolute top-[2px] w-[12px] h-[12px] rounded-full bg-white shadow transition-all ${
                         dnd ? "right-[2px]" : "left-[2px]"
                       }`}
                     />
                   </button>
                 </Tooltip>
               </div>
-            </>
+            </span>
           )}
-        </div>
+        </IosFancyTrigger>
       </Tooltip>
 
       <NavbarPopoverShell

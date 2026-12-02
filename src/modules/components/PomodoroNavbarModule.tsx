@@ -1,12 +1,14 @@
 import React, { useState, useRef } from "react";
 import { Play, Pause, RotateCcw } from "lucide-react";
 import { NavbarModuleProps } from "../registry";
-import { NavbarPopoverShell, CircularRingSvg, useNavbarIsLightSurface } from "./NavbarPopoverShell";
+import { NavbarPopoverShell, useNavbarIsLightSurface } from "./NavbarPopoverShell";
 import { Tooltip } from "../../components/ui/Tooltip";
 import { makeTriggerA11yProps, TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
 import { getNavbarTooltipSide, tx, useTaskbarLang } from "../../services/taskbarI18n";
 import { usePomodoro } from "../../hooks/usePomodoro";
 import { formatPomodoroTime } from "../../services/pomodoroService";
+import { IosFancyTrigger } from "./IosFancyCard";
+import { IosProgressRing } from "./iosFancyVisuals";
 
 export const PomodoroNavbarModule: React.FC<NavbarModuleProps> = ({
   view = "compact",
@@ -19,7 +21,7 @@ export const PomodoroNavbarModule: React.FC<NavbarModuleProps> = ({
   const isCompact = view === "compact" || isVertical;
   const [isOpen, setIsOpen] = useState(false);
   const [suppressOuterTip, setSuppressOuterTip] = useState(false);
-  const anchorRef = useRef<HTMLDivElement>(null);
+  const anchorRef = useRef<HTMLElement>(null);
   const pomo = usePomodoro({ isSecondary: true });
 
   const toggleRun = (e?: React.MouseEvent) => {
@@ -58,38 +60,61 @@ export const PomodoroNavbarModule: React.FC<NavbarModuleProps> = ({
         isLightMode={isLight}
         wrapperClassName={isVertical ? "w-full" : undefined}
       >
-        <div
+        <IosFancyTrigger
           ref={anchorRef}
+          asDiv
+          moduleId="pomodoro"
+          variant={isCompact ? "compact" : "pill"}
+          isVertical={isVertical}
+          active={isOpen}
+          backgroundOverride={
+            isFocus
+              ? undefined
+              : "linear-gradient(135deg, #0b3324 0%, #115e40 55%, #082319 100%)"
+          }
+          borderOverride={
+            isFocus ? undefined : "rgba(52, 211, 153, 0.42)"
+          }
           onClick={handleToggle}
-          {...makeTriggerA11yProps(
-            handleToggle,
-            `Pomodoro ${timeStr}`,
-            isOpen
-          )}
-          className={`flex items-center cursor-pointer select-none transition-all ${TRIGGER_FOCUS_RING} ${
-            isCompact
-              ? `gili-mod-compact${isVertical ? " gili-mod-vertical" : ""} justify-center rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11]`
-              : "gili-mod-pill px-3 gap-2.5 rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.07]"
-          }`}
+          {...makeTriggerA11yProps(handleToggle, `Pomodoro ${timeStr}`, isOpen)}
+          className={TRIGGER_FOCUS_RING}
         >
-          <CircularRingSvg
-            size={22}
-            strokeWidth={2.5}
-            progress={progress}
-            color={ringColor}
-          />
-          {!isCompact && (
-            <>
-              <div className="flex flex-col leading-[1.15] min-w-0 max-w-[100px]">
-                <span className="text-[12px] font-bold text-white tabular-nums truncate">
+          {isCompact ? (
+            <span className="relative z-[1] flex items-center justify-center">
+              <IosProgressRing
+                pct={progress * 100}
+                size={27}
+                strokeWidth={2.5}
+                color={ringColor}
+              >
+                <span className="text-[8.5px] font-bold text-white tabular-nums">
+                  {Math.max(1, Math.ceil(pomo.remainingSec / 60))}m
+                </span>
+              </IosProgressRing>
+            </span>
+          ) : (
+            <span className="relative z-[1] flex items-center gap-2.5 min-w-0">
+              <span className="flex flex-col justify-center min-w-[74px] gap-[3px]">
+                <span className="text-[14.5px] font-bold text-white tabular-nums leading-none tracking-tight">
                   {timeStr}
                 </span>
-                <span className="text-[10px] text-zinc-400 truncate">
-                  {modeStatusLabel}
+                <span className="flex items-center gap-1.5">
+                  <span className="relative flex-1 h-[5px] rounded-full bg-black/30 overflow-hidden">
+                    <span
+                      className="block h-full rounded-full transition-all duration-300"
+                      style={{
+                        width: `${Math.max(5, Math.min(100, Math.round(progress * 100)))}%`,
+                        background: isFocus ? "#ff7b72" : "#34d399",
+                      }}
+                    />
+                  </span>
+                  <span className="text-[7.5px] font-bold text-white/85 tabular-nums leading-none">
+                    {Math.round(progress * 100)}%
+                  </span>
                 </span>
-              </div>
+              </span>
               <div
-                className="shrink-0 ml-0.5 flex items-center"
+                className="shrink-0 flex items-center"
                 onMouseEnter={() => setSuppressOuterTip(true)}
                 onMouseLeave={() => setSuppressOuterTip(false)}
               >
@@ -97,15 +122,15 @@ export const PomodoroNavbarModule: React.FC<NavbarModuleProps> = ({
                   <button
                     type="button"
                     onClick={toggleRun}
-                    className={`w-5 h-5 rounded-full bg-white/[0.08] hover:bg-white/[0.16] flex items-center justify-center text-zinc-200 transition-colors cursor-pointer ${TRIGGER_FOCUS_RING}`}
+                    className={`w-[23px] h-[23px] rounded-full bg-white/[0.18] hover:bg-white/[0.28] flex items-center justify-center text-white transition-colors cursor-pointer ${TRIGGER_FOCUS_RING}`}
                   >
-                    {pomo.isRunning ? <Pause size={10} /> : <Play size={10} />}
+                    {pomo.isRunning ? <Pause size={11} /> : <Play size={11} />}
                   </button>
                 </Tooltip>
               </div>
-            </>
+            </span>
           )}
-        </div>
+        </IosFancyTrigger>
       </Tooltip>
 
       <NavbarPopoverShell

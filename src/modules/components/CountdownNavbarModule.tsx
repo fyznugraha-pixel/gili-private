@@ -1,13 +1,10 @@
 import React, { useMemo, useRef, useState } from "react";
 import { CalendarClock } from "lucide-react";
 import { NavbarModuleProps } from "../registry";
-import {
-  NavbarPopoverShell,
-  CircularRingSvg,
-  useNavbarIsLightSurface,
-} from "./NavbarPopoverShell";
+import { NavbarPopoverShell, useNavbarIsLightSurface } from "./NavbarPopoverShell";
+import { IosFancyTrigger } from "./IosFancyCard";
 import { getLocalDateKey, useMinuteTick } from "../../utils/dateTime";
-import { makeTriggerA11yProps, TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
+import { TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
 import { dateLocale, getNavbarTooltipSide, tx, useTaskbarLang } from "../../services/taskbarI18n";
 import { Tooltip } from "../../components/ui/Tooltip";
 
@@ -76,7 +73,7 @@ export const CountdownNavbarModule: React.FC<NavbarModuleProps> = ({
   const isVertical = config?.position === "left" || config?.position === "right";
   const isCompact = view === "compact" || isVertical;
   const [isOpen, setIsOpen] = useState(false);
-  const anchorRef = useRef<HTMLDivElement>(null);
+  const anchorRef = useRef<HTMLElement>(null);
   const [data, setData] = useState<CountdownState>(() =>
     loadInitialCountdown(tx(lang, "Focus Target", "Target Fokus"))
   );
@@ -158,43 +155,57 @@ export const CountdownNavbarModule: React.FC<NavbarModuleProps> = ({
         isLightMode={isLight}
         wrapperClassName={isVertical ? "w-full" : ""}
       >
-        <div
+        <IosFancyTrigger
           ref={anchorRef}
+          moduleId="hitung_mundur"
+          variant={isCompact ? "compact" : "pill"}
+          isVertical={isVertical}
+          active={isOpen}
           onClick={handleToggle}
-          {...makeTriggerA11yProps(
-            handleToggle,
-            tx(lang, `Countdown ${data.title}`, `Hitung mundur ${data.title}`),
-            isOpen
-          )}
-          className={`flex items-center cursor-pointer select-none transition-all ${TRIGGER_FOCUS_RING} ${
-            isCompact
-              ? isVertical
-                ? "gili-mod-compact gili-mod-vertical justify-center rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11] relative"
-                : "gili-mod-compact justify-center rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11] relative"
-              : "gili-mod-pill px-3 gap-2.5 rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.07]"
-          }`}
+          aria-label={tx(lang, `Countdown ${data.title}`, `Hitung mundur ${data.title}`)}
+          aria-expanded={isOpen}
+          aria-haspopup="dialog"
+          className={TRIGGER_FOCUS_RING}
         >
           {isCompact ? (
-            <div className="flex flex-col items-center leading-none">
-              <span className="text-[13px] font-bold text-white tabular-nums">
-                {badgeText}
+            <span className="relative z-[1] flex flex-col items-center justify-center leading-none">
+              <span className="text-[11.5px] font-black text-[#c7d2fe] tabular-nums tracking-tight">
+                {diffDays !== null && diffDays > 0
+                  ? tx(lang, `${diffDays}d`, `H-${diffDays}`)
+                  : badgeText}
               </span>
-              <span className="text-[8px] font-semibold text-zinc-400">
-                {tx(lang, "target", "target")}
+              <span className="mt-1 w-[22px] h-[2.5px] rounded-full bg-white/20 overflow-hidden">
+                <span
+                  className="block h-full bg-[#a5b4fc]"
+                  style={{ width: `${ringPercent}%` }}
+                />
               </span>
-            </div>
+            </span>
           ) : (
-            <>
-              <CircularRingSvg size={24} strokeWidth={2.5} percent={ringPercent} color={ringColor} />
-              <div className="flex flex-col leading-[1.15] min-w-0 max-w-[130px]">
-                <span className="text-[12px] font-semibold text-white truncate">
+            <span className="relative z-[1] flex flex-col justify-center gap-1 min-w-[96px]">
+              <span className="flex items-baseline gap-2 leading-none">
+                <span className="text-[14px] font-black text-[#a5b4fc] tabular-nums shrink-0">
+                  {diffDays !== null && diffDays > 0
+                    ? tx(lang, `${diffDays}d`, `H-${diffDays}`)
+                    : badgeText}
+                </span>
+                <span className="text-[11px] font-semibold text-white truncate max-w-[92px]">
                   {data.title}
                 </span>
-                <span className="text-[10px] text-zinc-300 truncate">{statusText}</span>
-              </div>
-            </>
+              </span>
+              <span className="relative w-full h-[3.5px] rounded-full bg-white/15">
+                <span
+                  className="block h-full rounded-full bg-[#818cf8]"
+                  style={{ width: `${ringPercent}%` }}
+                />
+                <span
+                  className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-[6px] h-[6px] rounded-full bg-white shadow"
+                  style={{ left: `${ringPercent}%` }}
+                />
+              </span>
+            </span>
           )}
-        </div>
+        </IosFancyTrigger>
       </Tooltip>
 
       <NavbarPopoverShell

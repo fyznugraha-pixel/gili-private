@@ -1025,6 +1025,15 @@ pub fn sticky_note_metrics(frame: RectF, note_style: &str) -> StickyNoteMetrics 
 }
 
 /// Paper Sticky Note widget: custom free paper color, natural curved silhouette, & inline editing (S, M, L)
+pub(crate) fn parse_sticky_custom_ink(settings: &serde_json::Value) -> Option<RgbaColor> {
+    settings
+        .get("text_color")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("auto"))
+        .and_then(|hex| RgbaColor::from_hex(hex, 0.96))
+}
+
 pub fn build_paper_sticky_note(ctx: &WidgetBuildCtx<'_>) -> Vec<SceneNode> {
     let en = is_english(ctx);
     let settings = &ctx.instance.settings;
@@ -1059,8 +1068,12 @@ pub fn build_paper_sticky_note(ctx: &WidgetBuildCtx<'_>) -> Vec<SceneNode> {
         .map(str::trim_end)
         .unwrap_or("");
 
+    let custom_ink = parse_sticky_custom_ink(settings);
+
     let lum = crate::contrast::relative_luminance(paper_color);
-    let (ink_primary, ink_muted, line_color) = if lum > 0.36 {
+    let (ink_primary, ink_muted, line_color) = if let Some(ink) = custom_ink {
+        (ink, ink.with_alpha(0.60), ink.with_alpha(0.14))
+    } else if lum > 0.36 {
         (
             RgbaColor::new(0x1C, 0x19, 0x14, 0.96),
             RgbaColor::new(0x2A, 0x24, 0x1A, 0.56),
@@ -1237,5 +1250,88 @@ pub fn create_next_sticky_note_slot(
                 "text": "",
             }),
         }],
+    }
+}
+
+#[cfg(test)]
+mod sticky_note_color_tests {
+    use super::*;
+    use crate::config::WidgetStyleConfig;
+    use crate::providers::WidgetDataHub;
+    use crate::widgets::resolve_palette;
+
+    fn make_ctx<'a>(
+        inst: &'a WidgetInstance,
+        hub: &'a WidgetDataHub,
+        pal: crate::widgets::ResolvedPalette,
+    ) -> WidgetBuildCtx<'a> {
+        WidgetBuildCtx {
+            slot_id: "slot_sticky_test",
+            frame: RectF::new(0.0, 0.0, 160.0, 160.0),
+            size: WidgetSize::Small,
+            pal,
+            instance: inst,
+            hub,
+            elapsed_secs: 0.0,
+        }
+    }
+
+    #[test]
+    fn paper_sticky_note_honors_custom_text_color_and_auto_fallback() {
+        let hub = WidgetDataHub::default();
+        let analysis = crate::contrast::WallpaperRegionAnalysis {
+            avg_luminance: 0.2,
+            recommended_text_primary: RgbaColor::new(255, 255, 255, 1.0),
+            recommended_text_secondary: RgbaColor::new(255, 255, 255, 0.8),
+            dominant_accent: RgbaColor::new(56, 130, 246, 1.0),
+            palette: vec![],
+            low_contrast_warning: false,
+            measured_contrast_ratio: 10.0,
+            wallpaper_available: true,
+        };
+        let pal = resolve_palette(&WidgetStyleConfig::default(), &analysis);
+
+        let custom_inst = WidgetInstance {
+            instance_id: "w1".to_string(),
+            widget_type: "paper_sticky_note".to_string(),
+            style_override: None,
+            settings: serde_json::json!({
+                "paper_color": "#FFF07C",
+                "text_color": "#1D4ED8",
+                "title": "Test",
+                "text": "Hello",
+            }),
+        };
+        let custom_nodes = build_paper_sticky_note(&make_ctx(&custom_inst, &hub, pal));
+        let custom_text_colors: Vec<(u8, u8, u8)> = custom_nodes
+            .iter()
+            .filter_map(|n| match n {
+                SceneNode::Text { color, .. } => Some((color.r, color.g, color.b)),
+                _ => None,
+            })
+            .collect();
+        assert!(!custom_text_colors.is_empty());
+        assert!(custom_text_colors.iter().all(|&c| c == (0x1D, 0x4E, 0xD8)));
+
+        let auto_inst = WidgetInstance {
+            instance_id: "w2".to_string(),
+            widget_type: "paper_sticky_note".to_string(),
+            style_override: None,
+            settings: serde_json::json!({
+                "paper_color": "#FFF07C",
+                "title": "Test",
+                "text": "Hello",
+            }),
+        };
+        let auto_nodes = build_paper_sticky_note(&make_ctx(&auto_inst, &hub, pal));
+        let auto_text_colors: Vec<(u8, u8, u8)> = auto_nodes
+            .iter()
+            .filter_map(|n| match n {
+                SceneNode::Text { color, .. } => Some((color.r, color.g, color.b)),
+                _ => None,
+            })
+            .collect();
+        assert!(!auto_text_colors.is_empty());
+        assert!(auto_text_colors.iter().all(|&c| c == (0x1C, 0x19, 0x14)));
     }
 }

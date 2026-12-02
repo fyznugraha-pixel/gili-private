@@ -3,9 +3,10 @@ import { Eye, Pause, Play, RotateCcw } from "lucide-react";
 import { NavbarModuleProps } from "../registry";
 import {
   NavbarPopoverShell,
-  CircularRingSvg,
   useNavbarIsLightSurface,
 } from "./NavbarPopoverShell";
+import { IosFancyTrigger } from "./IosFancyCard";
+import { IosProgressRing } from "./iosFancyVisuals";
 import { getLocalDateKey } from "../../utils/dateTime";
 import { makeTriggerA11yProps, TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
 import { getNavbarTooltipSide, tx, useTaskbarLang } from "../../services/taskbarI18n";
@@ -97,7 +98,7 @@ export const IstirahatMataNavbarModule: React.FC<NavbarModuleProps> = ({
   const isCompact = view === "compact" || isVertical;
   const [isOpen, setIsOpen] = useState(false);
   const [suppressOuterTip, setSuppressOuterTip] = useState(false);
-  const anchorRef = useRef<HTMLDivElement>(null);
+  const anchorRef = useRef<HTMLElement>(null);
   const [state, setState] = useState<EyeRestState>(loadInitialEyeRest);
 
   const persist = (next: EyeRestState) => {
@@ -186,7 +187,6 @@ export const IstirahatMataNavbarModule: React.FC<NavbarModuleProps> = ({
   const secs = state.secondsLeft % 60;
   const timeStr = `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
   const progress = state.totalSeconds > 0 ? state.secondsLeft / state.totalSeconds : 1;
-  const ringColor = state.mode === "break" ? "#34d399" : "#38bdf8";
   const handleToggle = () => setIsOpen((v) => !v);
 
   const outerTip =
@@ -211,39 +211,40 @@ export const IstirahatMataNavbarModule: React.FC<NavbarModuleProps> = ({
         isLightMode={isLight}
         wrapperClassName={isVertical ? "w-full" : ""}
       >
-        <div
+        <IosFancyTrigger
           ref={anchorRef}
+          asDiv
+          moduleId="istirahat_mata"
+          variant={isCompact ? "compact" : "pill"}
+          isVertical={isVertical}
+          active={isOpen}
           onClick={handleToggle}
           {...makeTriggerA11yProps(
             handleToggle,
             tx(lang, `Eye rest ${timeStr}`, `Istirahat mata ${timeStr}`),
             isOpen
           )}
-          className={`flex items-center cursor-pointer select-none transition-all ${TRIGGER_FOCUS_RING} ${
-            isCompact
-              ? isVertical
-                ? "gili-mod-compact gili-mod-vertical justify-center rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11] relative"
-                : "gili-mod-compact justify-center rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11] relative"
-              : "gili-mod-pill px-3 gap-2.5 rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.07]"
-          }`}
+          className={TRIGGER_FOCUS_RING}
         >
-          <CircularRingSvg size={24} strokeWidth={2.5} progress={progress} color={ringColor}>
-            <Eye size={10} style={{ color: ringColor }} />
-          </CircularRingSvg>
-          {!isCompact && (
-            <>
-              <div className="flex flex-col leading-[1.15] min-w-0 max-w-[105px]">
-                <span className="text-[12px] font-semibold text-white tabular-nums truncate">
-                  {state.mode === "break"
-                    ? tx(lang, `Look far ${state.secondsLeft}s`, `Lihat jauh ${state.secondsLeft}d`)
-                    : timeStr}
-                </span>
-                <span className="text-[10px] text-zinc-300 truncate">
-                  {state.isRunning
-                    ? tx(lang, "20-20-20 active", "20-20-20 aktif")
-                    : tx(lang, "Paused", "Dijeda")}
-                </span>
-              </div>
+          {isCompact ? (
+            <span className="relative z-[1] flex items-center justify-center">
+              <IosProgressRing
+                pct={progress * 100}
+                size={28}
+                strokeWidth={2.5}
+                color="#ffffff"
+              >
+                <Eye size={12} className="text-white" />
+              </IosProgressRing>
+            </span>
+          ) : (
+            <span className="relative z-[1] flex items-center gap-2.5">
+              <Eye size={15} className="text-white shrink-0" />
+              <span className="text-[11.5px] font-bold text-white tabular-nums truncate">
+                {state.mode === "break"
+                  ? tx(lang, `Look far ${state.secondsLeft}s`, `Lihat jauh ${state.secondsLeft}d`)
+                  : `${mins}m ${tx(lang, "left", "lagi")}`}
+              </span>
               <div
                 onMouseEnter={() => setSuppressOuterTip(true)}
                 onMouseLeave={() => setSuppressOuterTip(false)}
@@ -265,15 +266,26 @@ export const IstirahatMataNavbarModule: React.FC<NavbarModuleProps> = ({
                         ? tx(lang, "Pause eye reminder", "Jeda pengingat mata")
                         : tx(lang, "Start eye reminder", "Mulai pengingat mata")
                     }
-                    className={`w-5 h-5 rounded-full bg-white/[0.08] hover:bg-white/[0.16] flex items-center justify-center text-zinc-200 cursor-pointer ml-0.5 shrink-0 ${TRIGGER_FOCUS_RING}`}
+                    className={`relative flex items-center justify-center cursor-pointer rounded-full ${TRIGGER_FOCUS_RING}`}
                   >
-                    {state.isRunning ? <Pause size={10} /> : <Play size={10} />}
+                    <IosProgressRing
+                      pct={progress * 100}
+                      size={23}
+                      strokeWidth={2.3}
+                      color="#ffffff"
+                    >
+                      {state.isRunning ? (
+                        <Pause size={8} className="text-white" />
+                      ) : (
+                        <Play size={8} className="ml-[0.5px] text-white" />
+                      )}
+                    </IosProgressRing>
                   </button>
                 </Tooltip>
               </div>
-            </>
+            </span>
           )}
-        </div>
+        </IosFancyTrigger>
       </Tooltip>
 
       <NavbarPopoverShell

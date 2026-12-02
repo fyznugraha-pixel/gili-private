@@ -62,6 +62,7 @@ import {
   SettingsWindowSection,
   SIDEBAR_SECTIONS,
 } from "./SettingsSidebar";
+import { TactileIconWell } from "./SettingsTactileIcons";
 const TabsManagerView = React.lazy(() =>
   import("./TabsManagerView").then((m) => ({ default: m.TabsManagerView }))
 );
@@ -150,7 +151,7 @@ export const SettingsWindowApp: React.FC = () => {
   }, []);
 
   const [store, setStore] = useState<Store | null>(null);
-  const [currentAppVersion, setCurrentAppVersion] = useState("5.3.0");
+  const [currentAppVersion, setCurrentAppVersion] = useState("5.3.1");
 
   // Preferences State
   const [tabsPrefs, setTabsPrefs] = useState<NotchTabsPreferences>(() => loadTabsPreferences());
@@ -723,9 +724,6 @@ export const SettingsWindowApp: React.FC = () => {
             setOptSoundFx(Boolean(value));
             setSoundEffectsEnabled(Boolean(value));
             break;
-          case "opt_idle_layout":
-            setIdleLayout(parseIdleLayout(value));
-            break;
           default:
             break;
         }
@@ -1261,21 +1259,57 @@ export const SettingsWindowApp: React.FC = () => {
     win.destroy().catch(() => win.close().catch(() => {}));
   };
 
+  const isPinnedNavbarView = activeSection === "navbar" && !searchQuery.trim();
+  const sectionTitleHeader = (
+    <div
+      className={`flex items-center justify-between pb-3.5 mb-0.5 border-b ${
+        isLightMode ? "border-black/[0.08]" : "border-white/[0.08]"
+      }`}
+    >
+      <div className="flex items-center gap-3.5">
+        <TactileIconWell
+          isLightMode={isLightMode}
+          isActive
+          tone={currentSectionMeta.tone}
+          size="lg"
+        >
+          {currentSectionMeta.icon}
+        </TactileIconWell>
+        <div className="flex flex-col">
+          <h1
+            className={`text-[19px] font-bold tracking-tight leading-tight ${
+              isLightMode ? "text-[#14171F]" : "text-[#F3F4F8]"
+            }`}
+          >
+            {isId ? currentSectionMeta.labelId : currentSectionMeta.labelEn}
+          </h1>
+          <p
+            className={`text-[12px] mt-0.5 ${
+              isLightMode ? "text-[#50586A]" : "text-[#9CA3B4]"
+            }`}
+          >
+            {isId ? currentSectionMeta.subId : currentSectionMeta.subEn}
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+
   return (
     <div
       className={`w-screen h-screen overflow-hidden flex flex-col select-none ${
         isLightMode
-          ? "light bg-[#f5f5f7] text-[#1d1d1f]"
-          : "bg-[#0c0c10] text-white"
+          ? "light bg-[#F4F5F7] text-[#14171F]"
+          : "bg-[#0D0E12] text-[#F3F4F8]"
       }`}
     >
       {/* Top Frameless Window Titlebar */}
       <header
         data-tauri-drag-region
-        className={`h-[44px] shrink-0 w-full flex items-center justify-between pl-4 pr-2.5 border-b ${
+        className={`h-[44px] shrink-0 w-full flex items-center justify-between pl-3.5 pr-2.5 border-b ${
           isLightMode
-            ? "bg-[#ebebef]/95 border-black/[0.08]"
-            : "bg-[#141419]/95 border-white/[0.07]"
+            ? "bg-[#ECEEF2] border-black/[0.08]"
+            : "bg-[#12141A] border-white/[0.08]"
         }`}
       >
         {/* Left: Sidebar Toggle + Gili Logo + Window Title */}
@@ -1307,16 +1341,16 @@ export const SettingsWindowApp: React.FC = () => {
                   : "Hide navigation menu"
               }
               onClick={handleToggleSidebarCollapse}
-              className={`w-7 h-7 rounded-[7px] flex items-center justify-center transition-colors cursor-pointer ${
+              className={`w-7 h-7 rounded-[7px] flex items-center justify-center transition-colors active:scale-[0.96] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3B82F6] ${
                 isLightMode
-                  ? "text-neutral-600 hover:text-neutral-900 hover:bg-black/[0.07]"
-                  : "text-zinc-400 hover:text-white hover:bg-white/[0.08]"
+                  ? "text-[#4A5264] hover:text-[#14171F] hover:bg-black/[0.06]"
+                  : "text-[#9CA3B4] hover:text-[#F3F4F8] hover:bg-white/[0.08]"
               }`}
             >
               {isSidebarCollapsed ? (
-                <PanelLeftOpen size={16} strokeWidth={2} />
+                <PanelLeftOpen size={16} strokeWidth={2} aria-hidden="true" />
               ) : (
-                <PanelLeftClose size={16} strokeWidth={2} />
+                <PanelLeftClose size={16} strokeWidth={2} aria-hidden="true" />
               )}
             </button>
           </Tooltip>
@@ -1324,12 +1358,14 @@ export const SettingsWindowApp: React.FC = () => {
             <img
               src="/logo/LOGO-GILI.png"
               alt="Gili"
+              width={20}
+              height={20}
               draggable={false}
               className="w-5 h-5 rounded-[5px] object-contain shrink-0 pointer-events-none"
             />
             <span
               data-tauri-drag-region
-              className={`text-[13px] font-semibold tracking-tight ${isLightMode ? "text-neutral-800" : "text-zinc-100"}`}
+              className={`text-[13px] font-semibold tracking-tight ${isLightMode ? "text-[#14171F]" : "text-[#F3F4F8]"}`}
             >
               {isId ? "Pengaturan Gili" : "Gili Settings"}
             </span>
@@ -1343,13 +1379,13 @@ export const SettingsWindowApp: React.FC = () => {
               type="button"
               aria-label={isId ? "Minimalkan" : "Minimize"}
               onClick={() => getCurrentWindow().minimize()}
-              className={`w-8 h-7 rounded-[8px] flex items-center justify-center transition-colors cursor-pointer ${
+              className={`w-8 h-7 rounded-[8px] flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3B82F6] ${
                 isLightMode
-                  ? "text-neutral-600 hover:text-neutral-900 hover:bg-black/[0.07]"
-                  : "text-zinc-400 hover:text-white hover:bg-white/[0.08]"
+                  ? "text-[#4A5264] hover:text-[#14171F] hover:bg-black/[0.06]"
+                  : "text-[#9CA3B4] hover:text-[#F3F4F8] hover:bg-white/[0.08]"
               }`}
             >
-              <Minus size={15} strokeWidth={2} />
+              <Minus size={15} strokeWidth={2} aria-hidden="true" />
             </button>
           </Tooltip>
           <Tooltip
@@ -1363,13 +1399,17 @@ export const SettingsWindowApp: React.FC = () => {
               type="button"
               aria-label={isMaximized ? (isId ? "Pulihkan" : "Restore") : (isId ? "Maksimalkan" : "Maximize")}
               onClick={handleToggleMaximize}
-              className={`w-8 h-7 rounded-[8px] flex items-center justify-center transition-colors cursor-pointer ${
+              className={`w-8 h-7 rounded-[8px] flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3B82F6] ${
                 isLightMode
-                  ? "text-neutral-600 hover:text-neutral-900 hover:bg-black/[0.07]"
-                  : "text-zinc-400 hover:text-white hover:bg-white/[0.08]"
+                  ? "text-[#4A5264] hover:text-[#14171F] hover:bg-black/[0.06]"
+                  : "text-[#9CA3B4] hover:text-[#F3F4F8] hover:bg-white/[0.08]"
               }`}
             >
-              {isMaximized ? <Minimize2 size={13} strokeWidth={2} /> : <Maximize2 size={13} strokeWidth={2} />}
+              {isMaximized ? (
+                <Minimize2 size={13} strokeWidth={2} aria-hidden="true" />
+              ) : (
+                <Maximize2 size={13} strokeWidth={2} aria-hidden="true" />
+              )}
             </button>
           </Tooltip>
           <Tooltip content={isId ? "Tutup" : "Close"} side="bottom" allowFlip isLightMode={isLightMode}>
@@ -1377,13 +1417,13 @@ export const SettingsWindowApp: React.FC = () => {
               type="button"
               aria-label={isId ? "Tutup" : "Close"}
               onClick={handleCloseWindow}
-              className={`w-8 h-7 rounded-[8px] flex items-center justify-center transition-colors cursor-pointer ${
+              className={`w-8 h-7 rounded-[8px] flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3B82F6] ${
                 isLightMode
-                  ? "text-neutral-600 hover:bg-[#e81123] hover:text-white"
-                  : "text-zinc-400 hover:bg-[#e81123] hover:text-white"
+                  ? "text-[#4A5264] hover:bg-[#e81123] hover:text-white"
+                  : "text-[#9CA3B4] hover:bg-[#e81123] hover:text-white"
               }`}
             >
-              <X size={15} strokeWidth={2} />
+              <X size={15} strokeWidth={2} aria-hidden="true" />
             </button>
           </Tooltip>
         </div>
@@ -1407,203 +1447,182 @@ export const SettingsWindowApp: React.FC = () => {
         />
 
         <main
-          className={`flex-1 h-full overflow-y-auto overflow-x-hidden settings-scroll px-6 py-5 ${
-            isLightMode ? "bg-[#f5f5f7]" : "bg-[#0c0c10]"
-          }`}
+          className={`flex-1 h-full ${
+            isPinnedNavbarView
+              ? "flex flex-col overflow-hidden"
+              : "overflow-y-auto overflow-x-hidden settings-scroll px-6 py-5"
+          } ${isLightMode ? "bg-[#F4F5F7]" : "bg-[#0D0E12]"}`}
         >
-          <div className="w-full flex flex-col gap-4 transition-all duration-200 ease-in-out">
+          <div
+            className={`w-full flex flex-col ${
+              isPinnedNavbarView
+                ? "flex-1 min-h-0"
+                : "gap-4 transition-all duration-200 ease-in-out"
+            }`}
+          >
             {/* Section Title Header */}
-            {!searchQuery.trim() && (
-              <div
-                className={`flex items-center justify-between pb-3.5 mb-0.5 border-b ${
-                  isLightMode ? "border-black/[0.08]" : "border-white/[0.07]"
-                }`}
-              >
-                <div className="flex items-center gap-3.5">
-                  <div
-                    className={`w-10 h-10 rounded-[12px] flex items-center justify-center text-white shadow-md shrink-0 ${currentSectionMeta.bgClass}`}
-                  >
-                    {currentSectionMeta.icon}
-                  </div>
-                  <div className="flex flex-col">
-                    <h1
-                      className={`text-[19px] font-bold tracking-tight leading-tight ${
-                        isLightMode ? "text-neutral-900" : "text-white"
-                      }`}
+            {!isPinnedNavbarView && !searchQuery.trim() && sectionTitleHeader}
+
+                {/* Dynamic Section Content */}
+                <React.Suspense fallback={null}>
+                  <AnimatePresence mode="wait">
+                  {searchQuery.trim().length > 0 ? (
+                    <motion.div
+                      key="search-results"
+                      variants={sectionVariants}
+                      initial="initial"
+                      animate="animate"
+                      exit="exit"
+                      className="w-full"
                     >
-                      {isId ? currentSectionMeta.labelId : currentSectionMeta.labelEn}
-                    </h1>
-                    <p
-                      className={`text-[12px] mt-0.5 ${
-                        isLightMode ? "text-neutral-500" : "text-zinc-400"
-                      }`}
+                      <SearchResults
+                        searchQuery={searchQuery}
+                        isTaskbarProLocked={taskbarProLocked}
+                        onNavigateTab={(subtab) => {
+                          setSearchQuery("");
+                          if (subtab === "general") setActiveSection("general");
+                          else if (subtab === "appearance") setActiveSection("appearance");
+                          else if (subtab === "idle") setActiveSection("idle");
+                          else if (subtab === "modules") setActiveSection("notifications");
+                          else if (subtab === "advanced") setActiveSection("system");
+                          else if (subtab === "navbar") setActiveSection("navbar");
+                        }}
+                        optLanguage={optLanguage}
+                        onChangeLanguage={handleChangeLanguage}
+                        isAutostart={isAutostart}
+                        onToggleAutostart={handleToggleAutostart}
+                        showGreeting={showGreeting}
+                        onToggleGreeting={handleToggleGreeting}
+                        greetingNameMode={greetingNameMode}
+                        onChangeGreetingNameMode={handleChangeGreetingNameMode}
+                        customGreetingName={customGreetingName}
+                        onChangeCustomGreetingName={handleChangeCustomGreetingName}
+                        optAutoCompact={optAutoCompact}
+                        onToggleAutoCompact={handleToggleAutoCompact}
+                        optAutoCompactMode={optAutoCompactMode}
+                        onChangeAutoCompactMode={handleChangeAutoCompactMode}
+                        optNotifTime={optNotifTime}
+                        onChangeNotifTime={handleChangeNotifTime}
+                        optNotifSound={optNotifSound}
+                        onChangeNotifSound={handleChangeNotifSound}
+                        optCloseDelay={optCloseDelay}
+                        onChangeCloseDelay={handleChangeCloseDelay}
+                        optTheme={optTheme}
+                        onChangeTheme={handleChangeTheme}
+                        notchShape={notchShape}
+                        onChangeNotchShape={handleChangeNotchShape}
+                        islandTopOffset={islandTopOffset}
+                        onChangeIslandTopOffset={handleChangeIslandTopOffset}
+                        optPosition={optPosition}
+                        onChangePosition={handleChangePosition}
+                        isLightMode={isLightMode}
+                        optFontSize={optFontSize}
+                        onChangeFontSize={handleChangeFontSize}
+                        optIdleSize={optIdleSize}
+                        onChangeIdleSize={handleChangeIdleSize}
+                        optIdleStyle={optIdleStyle}
+                        onChangeIdleStyle={handleChangeIdleStyle}
+                        optTabSize={optTabSize}
+                        onChangeTabSize={handleChangeTabSize}
+                        optEars={optEars}
+                        onToggleEars={handleToggleEars}
+                        optOpacity={optOpacity}
+                        onChangeOpacity={handleChangeOpacity}
+                        optBlur={optBlur}
+                        onChangeBlur={handleChangeBlur}
+                        optAnimSpeed={optAnimSpeed}
+                        onChangeAnimSpeed={handleChangeAnimSpeed}
+                        optVolume={optVolume}
+                        onToggleVolume={handleToggleVolume}
+                        optClipboard={optClipboard}
+                        onToggleClipboard={handleToggleClipboard}
+                        optOcr={optOcr}
+                        onToggleOcr={handleToggleOcr}
+                        optMedia={optMedia}
+                        onToggleMedia={handleToggleMedia}
+                        optSoundFx={optSoundFx}
+                        onToggleSoundFx={handleToggleSoundFx}
+                        currentAppVersion={currentAppVersion}
+                        isStoreManaged={isPackagedMsix}
+                        updateStatus={updateStatus}
+                        updateInfo={updateInfo}
+                        downloadProgress={downloadProgress}
+                        onCheckUpdate={handleCheckUpdate}
+                        onInstallUpdate={handleInstallUpdate}
+                        clearTempStatus={clearTempStatus}
+                        clearedResult={clearedResult}
+                        onClearTempFiles={handleClearTempFiles}
+                        onTestNotification={() => {
+                          invoke("trigger_notch_action", { action: "test_notification" }).catch(() => {});
+                        }}
+                        onClose={handleCloseWindow}
+                      />
+                    </motion.div>
+                  ) : (
+                    <motion.div
+                      key={activeSection}
+                      variants={sectionVariants}
+                      initial="initial"
+                      animate="animate"
+                      exit="exit"
+                      className={isPinnedNavbarView ? "w-full flex-1 min-h-0 flex flex-col" : "w-full"}
                     >
-                      {isId ? currentSectionMeta.subId : currentSectionMeta.subEn}
-                    </p>
-                  </div>
-                </div>
-              </div>
-            )}
+                      {activeSection === "tabs" && (
+                        <TabsManagerView
+                          prefs={tabsPrefs}
+                          onChangePrefs={handleChangeTabsPrefs}
+                          optLanguage={optLanguage}
+                          isLightMode={isLightMode}
+                        />
+                      )}
 
-            {/* Dynamic Section Content */}
-            <React.Suspense fallback={null}>
-              <AnimatePresence mode="wait">
-              {searchQuery.trim().length > 0 ? (
-                <motion.div
-                  key="search-results"
-                  variants={sectionVariants}
-                  initial="initial"
-                  animate="animate"
-                  exit="exit"
-                  className="w-full"
-                >
-                  <SearchResults
-                    searchQuery={searchQuery}
-                    isTaskbarProLocked={taskbarProLocked}
-                    onNavigateTab={(subtab) => {
-                      setSearchQuery("");
-                      if (subtab === "general") setActiveSection("general");
-                      else if (subtab === "appearance") setActiveSection("appearance");
-                      else if (subtab === "idle") setActiveSection("idle");
-                      else if (subtab === "modules") setActiveSection("notifications");
-                      else if (subtab === "advanced") setActiveSection("system");
-                      else if (subtab === "navbar") setActiveSection("navbar");
-                    }}
-                    optLanguage={optLanguage}
-                    onChangeLanguage={handleChangeLanguage}
-                    isAutostart={isAutostart}
-                    onToggleAutostart={handleToggleAutostart}
-                    showGreeting={showGreeting}
-                    onToggleGreeting={handleToggleGreeting}
-                    greetingNameMode={greetingNameMode}
-                    onChangeGreetingNameMode={handleChangeGreetingNameMode}
-                    customGreetingName={customGreetingName}
-                    onChangeCustomGreetingName={handleChangeCustomGreetingName}
-                    optAutoCompact={optAutoCompact}
-                    onToggleAutoCompact={handleToggleAutoCompact}
-                    optAutoCompactMode={optAutoCompactMode}
-                    onChangeAutoCompactMode={handleChangeAutoCompactMode}
-                    optNotifTime={optNotifTime}
-                    onChangeNotifTime={handleChangeNotifTime}
-                    optNotifSound={optNotifSound}
-                    onChangeNotifSound={handleChangeNotifSound}
-                    optCloseDelay={optCloseDelay}
-                    onChangeCloseDelay={handleChangeCloseDelay}
-                    optTheme={optTheme}
-                    onChangeTheme={handleChangeTheme}
-                    notchShape={notchShape}
-                    onChangeNotchShape={handleChangeNotchShape}
-                    islandTopOffset={islandTopOffset}
-                    onChangeIslandTopOffset={handleChangeIslandTopOffset}
-                    optPosition={optPosition}
-                    onChangePosition={handleChangePosition}
-                    isLightMode={isLightMode}
-                    optFontSize={optFontSize}
-                    onChangeFontSize={handleChangeFontSize}
-                    optIdleSize={optIdleSize}
-                    onChangeIdleSize={handleChangeIdleSize}
-                    optIdleStyle={optIdleStyle}
-                    onChangeIdleStyle={handleChangeIdleStyle}
-                    optTabSize={optTabSize}
-                    onChangeTabSize={handleChangeTabSize}
-                    optEars={optEars}
-                    onToggleEars={handleToggleEars}
-                    optOpacity={optOpacity}
-                    onChangeOpacity={handleChangeOpacity}
-                    optBlur={optBlur}
-                    onChangeBlur={handleChangeBlur}
-                    optAnimSpeed={optAnimSpeed}
-                    onChangeAnimSpeed={handleChangeAnimSpeed}
-                    optVolume={optVolume}
-                    onToggleVolume={handleToggleVolume}
-                    optClipboard={optClipboard}
-                    onToggleClipboard={handleToggleClipboard}
-                    optOcr={optOcr}
-                    onToggleOcr={handleToggleOcr}
-                    optMedia={optMedia}
-                    onToggleMedia={handleToggleMedia}
-                    optSoundFx={optSoundFx}
-                    onToggleSoundFx={handleToggleSoundFx}
-                    currentAppVersion={currentAppVersion}
-                    isStoreManaged={isPackagedMsix}
-                    updateStatus={updateStatus}
-                    updateInfo={updateInfo}
-                    downloadProgress={downloadProgress}
-                    onCheckUpdate={handleCheckUpdate}
-                    onInstallUpdate={handleInstallUpdate}
-                    clearTempStatus={clearTempStatus}
-                    clearedResult={clearedResult}
-                    onClearTempFiles={handleClearTempFiles}
-                    onTestNotification={() => {
-                      invoke("trigger_notch_action", { action: "test_notification" }).catch(() => {});
-                    }}
-                    onClose={handleCloseWindow}
-                  />
-                </motion.div>
-              ) : (
-                <motion.div
-                  key={activeSection}
-                  variants={sectionVariants}
-                  initial="initial"
-                  animate="animate"
-                  exit="exit"
-                  className="w-full"
-                >
-                  {activeSection === "tabs" && (
-                    <TabsManagerView
-                      prefs={tabsPrefs}
-                      onChangePrefs={handleChangeTabsPrefs}
-                      optLanguage={optLanguage}
-                      isLightMode={isLightMode}
-                    />
-                  )}
+                      {activeSection === "appearance" && (
+                        <AppearanceTab
+                          optTheme={optTheme}
+                          onChangeTheme={handleChangeTheme}
+                          notchShape={notchShape}
+                          onChangeNotchShape={handleChangeNotchShape}
+                          islandTopOffset={islandTopOffset}
+                          onChangeIslandTopOffset={handleChangeIslandTopOffset}
+                          optPosition={optPosition}
+                          onChangePosition={handleChangePosition}
+                          targetMonitor={optTargetMonitor}
+                          onChangeTargetMonitor={handleChangeTargetMonitor}
+                          showPositionSetting={true}
+                          isLightMode={isLightMode}
+                          optFontSize={optFontSize}
+                          onChangeFontSize={handleChangeFontSize}
+                          optIdleSize={optIdleSize}
+                          onChangeIdleSize={handleChangeIdleSize}
+                          optTabSize={optTabSize}
+                          onChangeTabSize={handleChangeTabSize}
+                          optEars={optEars}
+                          onToggleEars={handleToggleEars}
+                          optOpacity={optOpacity}
+                          onChangeOpacity={handleChangeOpacity}
+                          optBlur={optBlur}
+                          onChangeBlur={handleChangeBlur}
+                          optIdleColorEnabled={optIdleColorEnabled}
+                          onChangeIdleColorEnabled={handleChangeIdleColorEnabled}
+                          optIdleColor={optIdleColor}
+                          onChangeIdleColor={handleChangeIdleColor}
+                          optIdleTextColorEnabled={optIdleTextColorEnabled}
+                          onChangeIdleTextColorEnabled={handleChangeIdleTextColorEnabled}
+                          optIdleTextColor={optIdleTextColor}
+                          onChangeIdleTextColor={handleChangeIdleTextColor}
+                          optLanguage={optLanguage}
+                          optAnimSpeed={optAnimSpeed}
+                          onChangeAnimSpeed={handleChangeAnimSpeed}
+                        />
+                      )}
 
-                  {activeSection === "appearance" && (
-                    <AppearanceTab
-                      optTheme={optTheme}
-                      onChangeTheme={handleChangeTheme}
-                      notchShape={notchShape}
-                      onChangeNotchShape={handleChangeNotchShape}
-                      islandTopOffset={islandTopOffset}
-                      onChangeIslandTopOffset={handleChangeIslandTopOffset}
-                      optPosition={optPosition}
-                      onChangePosition={handleChangePosition}
-                      targetMonitor={optTargetMonitor}
-                      onChangeTargetMonitor={handleChangeTargetMonitor}
-                      showPositionSetting={true}
-                      isLightMode={isLightMode}
-                      optFontSize={optFontSize}
-                      onChangeFontSize={handleChangeFontSize}
-                      optIdleSize={optIdleSize}
-                      onChangeIdleSize={handleChangeIdleSize}
-                      optTabSize={optTabSize}
-                      onChangeTabSize={handleChangeTabSize}
-                      optEars={optEars}
-                      onToggleEars={handleToggleEars}
-                      optOpacity={optOpacity}
-                      onChangeOpacity={handleChangeOpacity}
-                      optBlur={optBlur}
-                      onChangeBlur={handleChangeBlur}
-                      optIdleColorEnabled={optIdleColorEnabled}
-                      onChangeIdleColorEnabled={handleChangeIdleColorEnabled}
-                      optIdleColor={optIdleColor}
-                      onChangeIdleColor={handleChangeIdleColor}
-                      optIdleTextColorEnabled={optIdleTextColorEnabled}
-                      onChangeIdleTextColorEnabled={handleChangeIdleTextColorEnabled}
-                      optIdleTextColor={optIdleTextColor}
-                      onChangeIdleTextColor={handleChangeIdleTextColor}
-                      optLanguage={optLanguage}
-                      optAnimSpeed={optAnimSpeed}
-                      onChangeAnimSpeed={handleChangeAnimSpeed}
-                    />
-                  )}
-
-                  {activeSection === "navbar" && (
-                    <NavbarSettingsTab
-                      isLightMode={isLightMode}
-                      optLanguage={optLanguage}
-                    />
-                  )}
+                      {activeSection === "navbar" && (
+                        <NavbarSettingsTab
+                          isLightMode={isLightMode}
+                          optLanguage={optLanguage}
+                          sectionHeader={sectionTitleHeader}
+                        />
+                      )}
 
                   {activeSection === "widgets" && (
                     <DesktopWidgetsTab
@@ -1684,7 +1703,7 @@ export const SettingsWindowApp: React.FC = () => {
                           <SettingRow
                             isLightMode={isLightMode}
                             icon={<Clock size={18} />}
-                            iconBgClass={isLightMode ? "bg-[#ff375f]/12" : "bg-[#2e161c]"}
+                            iconBgClass={isLightMode ? "bg-[#ff375f]/[0.12]" : "bg-[#2e161c]"}
                             iconColorClass="text-[#ff375f]"
                             title={t("settings_notif_duration")}
                             subtitle={t("settings_notif_duration_desc")}
@@ -1704,7 +1723,7 @@ export const SettingsWindowApp: React.FC = () => {
                           <SettingRow
                             isLightMode={isLightMode}
                             icon={<Volume2 size={18} />}
-                            iconBgClass={isLightMode ? "bg-[#af52de]/12" : "bg-[#26182e]"}
+                            iconBgClass={isLightMode ? "bg-[#af52de]/[0.12]" : "bg-[#26182e]"}
                             iconColorClass="text-[#af52de]"
                             title={t("settings_notif_sound")}
                             subtitle={t("settings_notif_sound_desc")}
@@ -1721,7 +1740,7 @@ export const SettingsWindowApp: React.FC = () => {
                           <SettingRow
                             isLightMode={isLightMode}
                             icon={<Send size={18} />}
-                            iconBgClass={isLightMode ? "bg-[#bf5af2]/12" : "bg-[#241c30]"}
+                            iconBgClass={isLightMode ? "bg-[#bf5af2]/[0.12]" : "bg-[#241c30]"}
                             iconColorClass="text-[#bf5af2]"
                             title={t("settings_adv_test_notif")}
                             subtitle={t("settings_adv_test_notif_desc")}

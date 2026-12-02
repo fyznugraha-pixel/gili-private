@@ -18,6 +18,60 @@ interface ChangelogEntry {
 
 const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "5.3.1",
+    date: "2 Dec 2026",
+    highlights: [
+      {
+        icon: <LayoutGrid size={14} />,
+        titleId: "Desain Baru 40 Modul Taskbar Bergaya iOS Fancy Full-Card",
+        titleEn: "Redesigned All 40 Taskbar Modules with iOS Fancy Full-Card UI",
+        descId: "Merombak seluruh 40 modul Gili Taskbar (mode Full Pill dan Compact Icon 1:1) serta pratinjau di Galeri & Susunan Modul ke tampilan kartu penuh bergaya iOS yang mengisi penuh tinggi taskbar dengan sudut 8px dan spasi natural tanpa garis pembatas. Dilengkapi kartu Sedang Diputar dengan cover penuh di sisi kiri, latar blur atmosferik ala media player Notch, tombol kaca cembung, dan bilah progres putih inset; awan cuaca 3D berlapis; fader vertikal Mixer Suara; kalkulator 2x2 bergaya iOS; serta blok Kalender Mini yang menempel penuh di tepi kiri.",
+        descEn: "Upgrades all 40 Gili Taskbar modules across Full Pill and 1:1 Compact Icon views plus Settings Gallery and Module Order previews to cohesive iOS-inspired full-card tiles that fill the full taskbar height with an 8px corner radius and natural divider-free spacing. Features a flush left album cover with Notch-matched blurred artwork backdrop, embossed glass controls, and inset progress bar on Now Playing; layered 3D Weather clouds; compact Sound Mixer Control Center faders; an iOS 2x2 Calculator card; and a flush left Mini Calendar block.",
+        badge: "new",
+      },
+      {
+        icon: <Bot size={14} />,
+        titleId: "Rendering Markdown Lebih Rapi di AI Chat & Panel Cepat Notch",
+        titleEn: "Cleaner Markdown Formatting in AI Chat & Quick Notch Panel",
+        descId: "Menambahkan parser dan renderer Markdown khusus untuk percakapan AI di panel penuh maupun Quick AI Chat Notch sehingga heading, daftar bernomor, kutipan, gaya teks tebal/miring, garis pemisah, dan blok kode streaming tampil terstruktur rapi.",
+        descEn: "Adds a dedicated Markdown parser and renderer shared across full AI Chat and the Quick AI Chat Notch card so headings, lists, blockquotes, inline emphasis, horizontal rules, and streaming code blocks render cleanly.",
+        badge: "improve",
+      },
+      {
+        icon: <PanelBottom size={14} />,
+        titleId: "Perbaikan Posisi Tengah Taskbar Full Width Ala Windows 11",
+        titleEn: "True Windows 11 Centered Full-Width Taskbar Layout",
+        descId: "Menyempurnakan mode rata tengah pada Taskbar Full Width agar Start, Pencarian, dan ikon aplikasi berada tepat di tengah layar seperti taskbar Windows 11. Sinkronisasi zona Kiri/Tengah/Kanan antara aplikasi pinned dan aplikasi aktif kini dijaga otomatis, susunan grup tetap terjaga saat drag-and-drop modul, dan zona modul lama dibersihkan saat berpindah perataan.",
+        descEn: "Refines Full-Width Center alignment so Start, Search, and app icons sit cleanly in the middle of the bar like Windows 11. Pinned and running apps now stay synced in the same zone, module drag-and-drop preserves group order, and stale per-module zone overrides clear cleanly when switching alignment.",
+        badge: "fix",
+      },
+      {
+        icon: <MousePointerClick size={14} />,
+        titleId: "Perbaikan Klik Kanan Desktop & Menu Konteks Windows Saat Gili Aktif",
+        titleEn: "Desktop Right-Click & Context Menu Pass-Through Fix",
+        descId: "Membatasi area tangkapan klik overlay Widget Desktop hanya pada kotak widget aktif menggunakan Win32 window region sesuai DPI, skala teks, dan rotasi agar klik kanan desktop (Refresh, Display settings, dll) serta klik area kosong wallpaper langsung tembus ke Windows. Penanganan tombol mouse utama dan deteksi menu konteks Windows/XAML pada Taskbar juga diperbaiki.",
+        descEn: "Restricts the Desktop Widgets overlay hit area strictly to active widget bounds via DPI-, text-scale-, and rotation-aware Win32 window regions so right-clicking the desktop (Refresh, Display settings, etc.) and clicking empty wallpaper pass straight through to Windows. Also fixes left-handed primary button handling and Windows/XAML context menu detection on the Taskbar.",
+        badge: "fix",
+      },
+      {
+        icon: <AppWindow size={14} />,
+        titleId: "Perbaikan Membuka, Restore & Fokus Aplikasi dari Taskbar",
+        titleEn: "Reliable Taskbar App Launching, Restoring & Focus Activation",
+        descId: "Memperbaiki kasus aplikasi di Taskbar yang terkadang tidak terbuka atau tidak muncul ke depan, termasuk aplikasi Store/UWP (seperti Spotify, Netflix, dan WhatsApp) yang foldernya berubah setelah update, aplikasi Squirrel (seperti Discord), dan klik dari Hidden Tray. Menambahkan ambang gerak sebelum drag dimulai, perlindungan jendela dengan dialog modal, perbaikan refcount animasi Genie, serta menutup kebocoran handle ikon WM_GETICON.",
+        descEn: "Fixes taskbar apps occasionally failing to open or come to the foreground, including Store/UWP packages (such as Spotify, Netflix, and WhatsApp) whose versioned folders change after updates, Squirrel apps (such as Discord), and clicks from Hidden Tray. Adds a drag threshold so normal clicks are not cancelled, protects windows showing modal dialogs, fixes Genie animation refcounting, and stops WM_GETICON handle leaks.",
+        badge: "fix",
+      },
+      {
+        icon: <Palette size={14} />,
+        titleId: "Pembaruan Pemilih Warna HSV, Warna Kartu Kustom & Tinta Sticky Note",
+        titleEn: "Upgraded HSV Color Wheel, Custom Card Colors & Sticky Note Ink",
+        descId: "Memperbarui pemilih warna HSV dengan navigasi keyboard, drag warna yang menjaga kecerahan warna gelap maupun netral, dan pilihan warna tinta/teks kustom pada Sticky Note termasuk saat mengetik langsung di kertas. Menyelaraskan perhitungan kontras WCAG serta transparansi warna kartu antara pratinjau Pengaturan dan renderer Direct2D di seluruh 18 tema widget serta memperbaiki kontras teks di Light Mode.",
+        descEn: "Upgrades the HSV color wheel with keyboard support, hue dragging that preserves dark and neutral luminance, and custom Sticky Note text color support including during live in-paper editing. Aligns WCAG luminance and custom card opacity between Settings previews and the Direct2D renderer across all 18 widget themes, and fixes Light Mode text contrast in the editors.",
+        badge: "improve",
+      },
+    ],
+  },
+  {
     version: "5.3.0",
     date: "29 Nov 2026",
     highlights: [
@@ -1303,10 +1357,16 @@ const CHANGELOG: ChangelogEntry[] = [
   },
 ];
 
-const BADGE_STYLE: Record<string, string> = {
+const BADGE_STYLE_DARK: Record<string, string> = {
   new: "bg-[#30d158]/15 text-[#30d158]",
   fix: "bg-[#ff9f0a]/15 text-[#ff9f0a]",
   improve: "bg-[#0a84ff]/15 text-[#8db8ff]",
+};
+
+const BADGE_STYLE_LIGHT: Record<string, string> = {
+  new: "bg-emerald-600/15 text-emerald-700",
+  fix: "bg-amber-600/15 text-amber-800",
+  improve: "bg-blue-600/15 text-blue-700",
 };
 
 const BADGE_LABEL_ID: Record<string, string> = {
@@ -1449,8 +1509,9 @@ export const AboutView: React.FC<AboutViewProps> = ({ appVersion, optLanguage, i
                 {/* Version Header */}
                 <button
                   type="button"
+                  aria-expanded={isExpanded}
                   onClick={() => toggle(entry.version)}
-                  className={`w-full flex items-center justify-between px-4 py-3 cursor-pointer transition-colors ${isLightMode ? "hover:bg-black/[0.03]" : "hover:bg-white/[0.03]"}`}
+                  className={`w-full flex items-center justify-between px-4 py-3 cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#3B82F6] ${isLightMode ? "hover:bg-black/[0.03]" : "hover:bg-white/[0.03]"}`}
                 >
                   <div className="flex items-center gap-2.5">
                     <span className={`text-[14px] font-bold tracking-tight ${isLightMode ? "text-neutral-900" : "text-white"}`}>
@@ -1485,7 +1546,11 @@ export const AboutView: React.FC<AboutViewProps> = ({ appVersion, optLanguage, i
                               {isId ? item.titleId : item.titleEn}
                             </span>
                             {item.badge && (
-                              <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full tracking-wide uppercase ${BADGE_STYLE[item.badge]}`}>
+                              <span
+                                className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full tracking-wide uppercase ${
+                                  (isLightMode ? BADGE_STYLE_LIGHT : BADGE_STYLE_DARK)[item.badge]
+                                }`}
+                              >
                                 {isId ? BADGE_LABEL_ID[item.badge] : BADGE_LABEL_EN[item.badge]}
                               </span>
                             )}

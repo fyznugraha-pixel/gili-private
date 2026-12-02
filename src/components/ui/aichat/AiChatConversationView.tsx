@@ -17,6 +17,7 @@ import {
 import { Tooltip } from "../Tooltip";
 import { AiBrandLogo, detectAiBrand } from "./AiBrandLogos";
 import { AiNotchActionCard } from "./AiNotchActionCard";
+import { AiMarkdownContent } from "./AiMarkdownContent";
 import { t } from "../../../services/i18n";
 import { isGiliFreeEnabled } from "../../../services/giliFreeService";
 import {
@@ -268,7 +269,7 @@ export const AiChatConversationView: React.FC<AiChatConversationViewProps> = ({
                       }
                     }}
                     rows={Math.min(6, Math.max(2, editDraft.split("\n").length))}
-                    className="w-full bg-black/40 border border-white/12 rounded-[12px] p-2.5 text-[13px] text-white leading-relaxed resize-none focus:outline-none focus:border-blue-500/80 font-sans select-text no-scrollbar"
+                    className="w-full bg-black/40 border border-white/[0.12] rounded-[12px] p-2.5 text-[13px] text-white leading-relaxed resize-none focus:outline-none focus:border-blue-500/80 font-sans select-text no-scrollbar"
                     placeholder={t("aichat_edit_prompt_placeholder")}
                   />
                   <div className="flex items-center justify-between pt-0.5">
@@ -410,7 +411,7 @@ export const AiChatConversationView: React.FC<AiChatConversationViewProps> = ({
                     <button
                       type="button"
                       onClick={onRetryLast}
-                      className="h-8 px-3.5 rounded-full border border-white/12 bg-white/[0.06] hover:bg-white/[0.12] text-[#e4e4e7] text-[12.5px] font-medium flex items-center gap-1.5 cursor-pointer active:scale-95 transition-all"
+                      className="h-8 px-3.5 rounded-full border border-white/[0.12] bg-white/[0.06] hover:bg-white/[0.12] text-[#e4e4e7] text-[12.5px] font-medium flex items-center gap-1.5 cursor-pointer active:scale-95 transition-all"
                     >
                       <RotateCw size={12} strokeWidth={2.2} />
                       {t("aichat_retry")}
@@ -491,19 +492,13 @@ export const AiChatConversationView: React.FC<AiChatConversationViewProps> = ({
               ) : message.content ? (
                 <div
                   data-no-swipe="true"
-                  className="text-[13.5px] leading-relaxed text-[#f4f4f5] break-words whitespace-pre-wrap select-text"
+                  className="text-[13.5px] leading-relaxed text-[#f4f4f5] break-words select-text"
                 >
-                  {message.content}
-                  {isCurrentlyStreaming && (
-                    <span
-                      aria-hidden="true"
-                      style={{
-                        background: accentColor,
-                        boxShadow: `0 0 8px ${accentColor}`,
-                      }}
-                      className="inline-block w-[2px] h-4 ml-0.5 align-[-3px] rounded-sm animate-pulse"
-                    />
-                  )}
+                  <AiMarkdownContent
+                    content={message.content}
+                    isStreaming={isCurrentlyStreaming}
+                    accentColor={accentColor}
+                  />
                 </div>
               ) : null}
 

@@ -1,13 +1,14 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
-import { Cpu } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { NavbarModuleProps } from "../registry";
 import { NavbarPopoverShell, useNavbarIsLightSurface } from "./NavbarPopoverShell";
-import { makeTriggerA11yProps, TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
+import { TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
 import { getNavbarTooltipSide, tx, useTaskbarLang } from "../../services/taskbarI18n";
 import { Tooltip } from "../../components/ui/Tooltip";
 import { useSystemTemperatureUnit } from "../../hooks/useTemperatureUnit";
 import { formatTemperature } from "../../utils/temperatureUnit";
+import { IosFancyTrigger } from "./IosFancyCard";
+import { IosThermalArcGauge } from "./iosFancyVisuals";
 
 interface GpuTelemetry {
   name: string;
@@ -30,20 +31,13 @@ export const GpuTempNavbarModule: React.FC<NavbarModuleProps> = ({
   const isVertical = config?.position === "left" || config?.position === "right";
   const isCompact = view === "compact" || isVertical;
   const [isOpen, setIsOpen] = useState(false);
-  const anchorRef = useRef<HTMLDivElement>(null);
+  const anchorRef = useRef<HTMLElement>(null);
   const [gpu, setGpu] = useState<GpuTelemetry | null>(null);
-  const [history, setHistory] = useState<number[]>([]);
 
   const loadGpu = useCallback(async () => {
     try {
       const data = await invoke<GpuTelemetry>("get_gpu_telemetry");
       setGpu(data);
-      if (typeof data?.usage_pct === "number") {
-        setHistory((prev) => [
-          ...prev.slice(-5),
-          Math.max(4, Math.min(100, data.usage_pct!)),
-        ]);
-      }
     } catch {}
   }, []);
 
@@ -71,16 +65,23 @@ export const GpuTempNavbarModule: React.FC<NavbarModuleProps> = ({
       ? `${gpu.vram_total_gb} GB`
       : "N/A";
 
-  const bars =
-    history.length >= 6
-      ? history
-      : [...Array(6 - history.length).fill(gpu?.usage_pct ?? 8), ...history];
-
   const triggerTip = tx(
     lang,
     `${gpu?.name || "GPU"} · Load ${loadLabel} · Temp ${tempLabel}`,
     `${gpu?.name || "GPU"} · Beban ${loadLabel} · Suhu ${tempLabel}`
   );
+
+  const tempC = typeof gpu?.temp_c === "number" ? gpu.temp_c : null;
+  const thermalPct =
+    tempC !== null
+      ? Math.max(12, Math.min(100, Math.round((tempC / 95) * 100)))
+      : Math.max(10, Math.min(100, gpu?.usage_pct ?? 20));
+  const gpuBgOverride =
+    tempC !== null && tempC >= 78
+      ? "linear-gradient(135deg, #5c1616 0%, #8f1d1d 55%, #380b0b 100%)"
+      : tempC !== null && tempC < 50
+      ? "linear-gradient(135deg, #0c3b38 0%, #115e59 55%, #072624 100%)"
+      : undefined;
 
   return (
     <>
@@ -91,59 +92,54 @@ export const GpuTempNavbarModule: React.FC<NavbarModuleProps> = ({
         isLightMode={isLight}
         wrapperClassName={isVertical ? "w-full" : ""}
       >
-        <div
+        <IosFancyTrigger
           ref={anchorRef}
+          moduleId="gpu_suhu"
+          variant={isCompact ? "compact" : "pill"}
+          isVertical={isVertical}
+          active={isOpen}
+          backgroundOverride={gpuBgOverride}
           onClick={handleToggle}
-          {...makeTriggerA11yProps(
-            handleToggle,
-            tx(
-              lang,
-              `GPU ${gpu?.name || ""}: Load ${loadLabel}, Temp ${tempLabel}`,
-              `GPU ${gpu?.name || ""}: Beban ${loadLabel}, Suhu ${tempLabel}`
-            ),
-            isOpen
+          aria-label={tx(
+            lang,
+            `GPU ${gpu?.name || ""}: Load ${loadLabel}, Temp ${tempLabel}`,
+            `GPU ${gpu?.name || ""}: Beban ${loadLabel}, Suhu ${tempLabel}`
           )}
-          className={`relative flex items-center cursor-pointer select-none transition-all ${TRIGGER_FOCUS_RING} ${
-            isCompact
-              ? isVertical
-                ? "gili-mod-compact gili-mod-vertical justify-center rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11]"
-                : "gili-mod-compact justify-center rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11]"
-              : "gili-mod-pill px-3 gap-2.5 rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.07]"
-          }`}
+          aria-expanded={isOpen}
+          aria-haspopup="dialog"
+          className={TRIGGER_FOCUS_RING}
         >
           {isCompact ? (
-            <>
-              <Cpu size={15} className="text-[#fb923c]" />
-              <span className="gili-mod-badge absolute top-[1px] right-[1px] px-1 h-[14px] rounded-full bg-[#f97316] text-[8.5px] font-bold text-[#ffffff] flex items-center justify-center tabular-nums pointer-events-none">
-                {typeof gpu?.temp_c === "number"
-                  ? formatTemperature(gpu.temp_c, tempUnit, { showUnit: false })
+            <span className="relative z-[1] flex flex-col items-center justify-center leading-none">
+              <span className="text-[11px] font-extrabold text-amber-200 tabular-nums mb-0.5">
+                {tempC !== null
+                  ? formatTemperature(tempC, tempUnit, { showUnit: false })
                   : loadLabel}
               </span>
-            </>
+              <IosThermalArcGauge pct={thermalPct} />
+            </span>
           ) : (
-            <>
-              <div className="flex items-end gap-[2px] h-[15px] shrink-0">
-                {bars.map((val, idx) => (
-                  <i
-                    key={idx}
-                    style={{ height: `${Math.max(3, Math.round((val / 100) * 15))}px` }}
-                    className={`w-[2.5px] rounded-[1px] ${
-                      idx === bars.length - 1 ? "bg-[#fb923c]" : "bg-[#f97316]"
-                    }`}
-                  />
-                ))}
-              </div>
-              <div className="flex flex-col leading-[1.15] min-w-0 max-w-[130px]">
-                <span className="text-[11.5px] font-bold text-white tabular-nums truncate">
+            <span className="relative z-[1] flex flex-col justify-center gap-1 min-w-[104px]">
+              <span className="flex items-baseline justify-between gap-3 leading-none">
+                <span className="text-[14px] font-extrabold text-amber-300 tabular-nums">
+                  {tempLabel}
+                </span>
+                <span className="text-[10px] font-semibold text-white/90 tabular-nums">
                   GPU {loadLabel}
                 </span>
-                <span className="text-[10px] text-[#fb923c] tabular-nums truncate">
-                  {tempLabel} · VRAM {vramLabel}
-                </span>
-              </div>
-            </>
+              </span>
+              <span className="w-full h-[5px] rounded-full bg-white/15 overflow-hidden">
+                <span
+                  className="block h-full rounded-full transition-all duration-300"
+                  style={{
+                    width: `${thermalPct}%`,
+                    background: "linear-gradient(90deg, #fde047 0%, #fb923c 55%, #ef4444 100%)",
+                  }}
+                />
+              </span>
+            </span>
           )}
-        </div>
+        </IosFancyTrigger>
       </Tooltip>
 
       <NavbarPopoverShell

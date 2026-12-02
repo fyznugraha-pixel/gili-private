@@ -1,8 +1,10 @@
 import React from "react";
 import { NavbarConfig, NavbarIconTheme } from "../../../types/navbar";
-import { AppWindow, Check } from "lucide-react";
+import { Check } from "lucide-react";
 import { hexToRgba } from "../../../services/navbarConfigService";
 import { Language } from "../../../services/i18n";
+import { TactileAppTilesIcon } from "../SettingsTactileIcons";
+import { NavbarCardHeader } from "./NavbarCardHeader";
 import {
   FluentExplorerIcon,
   FluentVSCodeIcon,
@@ -43,11 +45,11 @@ export const NavbarIconThemeCard: React.FC<NavbarIconThemeCardProps> = ({
     .slice(0, 3);
 
   const cardBg = isLightMode
-    ? "bg-white border-black/[0.08] shadow-[0_2px_10px_rgba(0,0,0,0.03)]"
-    : "bg-[#121318] border-white/[0.07] shadow-[0_4px_20px_rgba(0,0,0,0.28)]";
-  const previewTrayBg = isLightMode ? "bg-black/10" : "bg-black/25";
-  const textTitle = isLightMode ? "text-neutral-900" : "text-white";
-  const textSub = isLightMode ? "text-neutral-500" : "text-zinc-400";
+    ? "bg-white border-black/[0.09] shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
+    : "bg-[#171921] border-white/[0.08] shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]";
+  const previewTrayBg = isLightMode ? "bg-black/[0.08]" : "bg-[#0D0E12]";
+  const textTitle = isLightMode ? "text-[#14171F]" : "text-[#F3F4F8]";
+  const textSub = isLightMode ? "text-[#50586A]" : "text-[#9CA3B4]";
 
   const renderStyledPreview = (variant: StyledIconVariant) => (
     <div
@@ -245,23 +247,18 @@ export const NavbarIconThemeCard: React.FC<NavbarIconThemeCardProps> = ({
   ];
 
   return (
-    <div className={`flex flex-col gap-3.5 p-5 rounded-[18px] border ${cardBg}`}>
-      {/* Header */}
-      <div className="flex items-center gap-3">
-        <div className="w-9 h-9 rounded-[10px] bg-blue-500/10 text-blue-400 flex items-center justify-center shrink-0">
-          <AppWindow size={18} />
-        </div>
-        <div className="flex flex-col">
-          <span className={`text-[13px] font-semibold ${textTitle}`}>
-            {isId ? "Tema Ikon Aplikasi" : "App Icon Themes"}
-          </span>
-          <span className={`text-[11px] ${textSub}`}>
-            {isId
-              ? "Pilih gaya visual ikon aplikasi pada dock sesuai tampilan taskbar"
-              : "Choose visual icon style for dock apps to match your taskbar"}
-          </span>
-        </div>
-      </div>
+    <div className={`flex flex-col gap-3.5 p-5 rounded-[16px] border ${cardBg}`}>
+      <NavbarCardHeader
+        icon={<TactileAppTilesIcon size={17} />}
+        tone="teal"
+        title={isId ? "Tema Ikon Aplikasi" : "App Icon Themes"}
+        subtitle={
+          isId
+            ? "Pilih gaya visual ikon aplikasi pada dock sesuai tampilan taskbar"
+            : "Choose visual icon style for dock apps to match your taskbar"
+        }
+        isLightMode={isLightMode}
+      />
 
       {/* Interactive Theme Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5">
@@ -271,6 +268,7 @@ export const NavbarIconThemeCard: React.FC<NavbarIconThemeCardProps> = ({
             <button
               key={t.id}
               type="button"
+              aria-pressed={isSelected}
               onClick={() => onChange({ iconTheme: t.id })}
               style={
                 isSelected
@@ -281,7 +279,7 @@ export const NavbarIconThemeCard: React.FC<NavbarIconThemeCardProps> = ({
                     }
                   : undefined
               }
-              className={`flex flex-col justify-between p-3 rounded-[12px] border text-left transition-all cursor-pointer relative ${
+              className={`flex flex-col justify-between p-3 rounded-[12px] border text-left transition-all cursor-pointer relative focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3B82F6] ${
                 isSelected
                   ? "shadow-sm"
                   : isLightMode
@@ -293,9 +291,9 @@ export const NavbarIconThemeCard: React.FC<NavbarIconThemeCardProps> = ({
               {isSelected && (
                 <span
                   style={{ backgroundColor: config.accent }}
-                  className="absolute top-2.5 right-2.5 w-4 h-4 rounded-full text-white flex items-center justify-center shadow-sm"
+                  className="absolute top-2.5 right-2.5 w-4 h-4 rounded-full text-white light-preserve-white flex items-center justify-center shadow-sm"
                 >
-                  <Check size={11} strokeWidth={3} />
+                  <Check size={11} strokeWidth={3} aria-hidden="true" />
                 </span>
               )}
 

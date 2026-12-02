@@ -216,6 +216,14 @@ export function sanitizeNavbarStylePatch(
     customColor = "#0f172a";
   }
 
+  const taskbarHeight = clampInt(
+    raw.taskbarHeight,
+    36,
+    64,
+    clampInt(fallbackConfig.taskbarHeight, 36, 64, DEFAULT_NAVBAR_CONFIG.taskbarHeight)
+  );
+  const maxIconPx = Math.max(28, taskbarHeight - 2);
+
   return {
     recognizedFields,
     style: {
@@ -233,17 +241,12 @@ export function sanitizeNavbarStylePatch(
         40,
         clampInt(fallbackConfig.distanceFromEdge, 0, 40, DEFAULT_NAVBAR_CONFIG.distanceFromEdge)
       ),
-      taskbarHeight: clampInt(
-        raw.taskbarHeight,
-        36,
-        64,
-        clampInt(fallbackConfig.taskbarHeight, 36, 64, DEFAULT_NAVBAR_CONFIG.taskbarHeight)
-      ),
+      taskbarHeight,
       iconSize: clampInt(
         raw.iconSize,
         24,
-        56,
-        clampInt(fallbackConfig.iconSize, 24, 56, DEFAULT_NAVBAR_CONFIG.iconSize)
+        maxIconPx,
+        clampInt(fallbackConfig.iconSize, 24, maxIconPx, DEFAULT_NAVBAR_CONFIG.iconSize)
       ),
       iconSpacing,
       style,
@@ -306,7 +309,19 @@ export function sanitizeNavbarModules(rawModules: unknown): NavbarModuleConfig[]
         : 2;
     const enabled = typeof candidate.enabled === "boolean" ? candidate.enabled : true;
     const view = candidate.view === "full" ? "full" : "compact";
-    filtered.push({ id: rawId, group, enabled, view });
+    const fwZone =
+      candidate.fwZone === "left" ||
+      candidate.fwZone === "center" ||
+      candidate.fwZone === "right"
+        ? candidate.fwZone
+        : undefined;
+    filtered.push({
+      id: rawId,
+      group,
+      enabled,
+      view,
+      ...(fwZone ? { fwZone } : {}),
+    });
   }
 
   if (filtered.length === 0) return undefined;

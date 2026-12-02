@@ -1272,17 +1272,17 @@ html.light .bg-white\/60,
   background-color: rgba(0, 0, 0, 0.45) !important;
 }
 
-/* Nav Round Buttons (Prev, Next, Settings) */
-html.light .w-6.h-6.rounded-full,
-.light .w-6.h-6.rounded-full,
-#notch-pill.light .w-6.h-6.rounded-full {
+/* Nav Round Buttons (Prev, Next, Settings) — exclude colored buttons & color swatches */
+html.light .w-6.h-6.rounded-full:not([class*="bg-blue-"]):not([class*="bg-red-"]):not([class*="bg-emerald-"]):not([class*="bg-[#"]):not([style*="background"]),
+.light .w-6.h-6.rounded-full:not([class*="bg-blue-"]):not([class*="bg-red-"]):not([class*="bg-emerald-"]):not([class*="bg-[#"]):not([style*="background"]),
+#notch-pill.light .w-6.h-6.rounded-full:not([class*="bg-blue-"]):not([class*="bg-red-"]):not([class*="bg-emerald-"]):not([class*="bg-[#"]):not([style*="background"]) {
   background-color: rgba(0, 0, 0, 0.06) !important;
   color: #1d1d1f !important;
   border-color: rgba(0, 0, 0, 0.06) !important;
 }
-html.light .w-6.h-6.rounded-full:hover,
-.light .w-6.h-6.rounded-full:hover,
-#notch-pill.light .w-6.h-6.rounded-full:hover {
+html.light .w-6.h-6.rounded-full:not([class*="bg-blue-"]):not([class*="bg-red-"]):not([class*="bg-emerald-"]):not([class*="bg-[#"]):not([style*="background"]):hover,
+.light .w-6.h-6.rounded-full:not([class*="bg-blue-"]):not([class*="bg-red-"]):not([class*="bg-emerald-"]):not([class*="bg-[#"]):not([style*="background"]):hover,
+#notch-pill.light .w-6.h-6.rounded-full:not([class*="bg-blue-"]):not([class*="bg-red-"]):not([class*="bg-emerald-"]):not([class*="bg-[#"]):not([style*="background"]):hover {
   background-color: rgba(0, 0, 0, 0.12) !important;
 }
 
@@ -1765,19 +1765,96 @@ html.light [class*="text-[#fbbf24]"],
 }
 
 /* Maintain Crisp White Text on Solid Primary Colored Buttons in Light Mode */
-html.light :not([class*="/"]):is([class*="bg-[#3882F6]"], [class*="bg-[#007aff]"], [class*="bg-[#0a84ff]"], [class*="bg-[#34c759]"], [class*="bg-[#30d158]"], [class*="bg-[#ff3b30]"], [class*="bg-[#ff453a]"], [class*="bg-blue-600"], [class*="bg-blue-500"], [class*="bg-red-500"], [class*="bg-emerald-500"]),
-.light :not([class*="/"]):is([class*="bg-[#3882F6]"], [class*="bg-[#007aff]"], [class*="bg-[#0a84ff]"], [class*="bg-[#34c759]"], [class*="bg-[#30d158]"], [class*="bg-[#ff3b30]"], [class*="bg-[#ff453a]"], [class*="bg-blue-600"], [class*="bg-blue-500"], [class*="bg-red-500"], [class*="bg-emerald-500"]),
-#notch-pill.light :not([class*="/"]):is([class*="bg-[#3882F6]"], [class*="bg-[#007aff]"], [class*="bg-[#0a84ff]"], [class*="bg-[#34c759]"], [class*="bg-[#30d158]"], [class*="bg-[#ff3b30]"], [class*="bg-[#ff453a]"], [class*="bg-blue-600"], [class*="bg-blue-500"], [class*="bg-red-500"], [class*="bg-emerald-500"]) {
+html.light :not([class*="/"]):is(.light-preserve-white, [class*="bg-[#3882F6]"], [class*="bg-[#1D64E0]"], [class*="bg-[#2f8bff]"], [class*="bg-[#5865F2]"], [class*="bg-[#007aff]"], [class*="bg-[#0a84ff]"], [class*="bg-[#34c759]"], [class*="bg-[#30d158]"], [class*="bg-[#ff3b30]"], [class*="bg-[#ff453a]"], [class*="bg-blue-600"], [class*="bg-blue-500"], [class*="bg-red-600"], [class*="bg-red-500"], [class*="bg-emerald-500"]),
+.light :not([class*="/"]):is(.light-preserve-white, [class*="bg-[#3882F6]"], [class*="bg-[#1D64E0]"], [class*="bg-[#2f8bff]"], [class*="bg-[#5865F2]"], [class*="bg-[#007aff]"], [class*="bg-[#0a84ff]"], [class*="bg-[#34c759]"], [class*="bg-[#30d158]"], [class*="bg-[#ff3b30]"], [class*="bg-[#ff453a]"], [class*="bg-blue-600"], [class*="bg-blue-500"], [class*="bg-red-600"], [class*="bg-red-500"], [class*="bg-emerald-500"]),
+#notch-pill.light :not([class*="/"]):is(.light-preserve-white, [class*="bg-[#3882F6]"], [class*="bg-[#1D64E0]"], [class*="bg-[#2f8bff]"], [class*="bg-[#5865F2]"], [class*="bg-[#007aff]"], [class*="bg-[#0a84ff]"], [class*="bg-[#34c759]"], [class*="bg-[#30d158]"], [class*="bg-[#ff3b30]"], [class*="bg-[#ff453a]"], [class*="bg-blue-600"], [class*="bg-blue-500"], [class*="bg-red-600"], [class*="bg-red-500"], [class*="bg-emerald-500"]),
+html.light .light-preserve-white,
+.light .light-preserve-white {
   color: #ffffff !important;
 }
 
-html.light :not([class*="/"]):is([class*="bg-[#3882F6]"], [class*="bg-[#007aff]"], [class*="bg-[#0a84ff]"], [class*="bg-[#34c759]"], [class*="bg-[#30d158]"], [class*="bg-[#ff3b30]"], [class*="bg-[#ff453a]"], [class*="bg-blue-600"], [class*="bg-blue-500"]) span,
-html.light :not([class*="/"]):is([class*="bg-[#3882F6]"], [class*="bg-[#007aff]"], [class*="bg-[#0a84ff]"], [class*="bg-[#34c759]"], [class*="bg-[#30d158]"], [class*="bg-[#ff3b30]"], [class*="bg-[#ff453a]"], [class*="bg-blue-600"], [class*="bg-blue-500"]) svg,
-.light :not([class*="/"]):is([class*="bg-[#3882F6]"], [class*="bg-[#007aff]"], [class*="bg-[#0a84ff]"], [class*="bg-[#34c759]"], [class*="bg-[#30d158]"], [class*="bg-[#ff3b30]"], [class*="bg-[#ff453a]"], [class*="bg-blue-600"], [class*="bg-blue-500"]) span,
-.light :not([class*="/"]):is([class*="bg-[#3882F6]"], [class*="bg-[#007aff]"], [class*="bg-[#0a84ff]"], [class*="bg-[#34c759]"], [class*="bg-[#30d158]"], [class*="bg-[#ff3b30]"], [class*="bg-[#ff453a]"], [class*="bg-blue-600"], [class*="bg-blue-500"]) svg,
-#notch-pill.light :not([class*="/"]):is([class*="bg-[#3882F6]"], [class*="bg-[#007aff]"], [class*="bg-[#0a84ff]"], [class*="bg-[#34c759]"], [class*="bg-[#30d158]"], [class*="bg-[#ff3b30]"], [class*="bg-[#ff453a]"], [class*="bg-blue-600"], [class*="bg-blue-500"]) span,
-#notch-pill.light :not([class*="/"]):is([class*="bg-[#3882F6]"], [class*="bg-[#007aff]"], [class*="bg-[#0a84ff]"], [class*="bg-[#34c759]"], [class*="bg-[#30d158]"], [class*="bg-[#ff3b30]"], [class*="bg-[#ff453a]"], [class*="bg-blue-600"], [class*="bg-blue-500"]) svg {
+html.light :not([class*="/"]):is(.light-preserve-white, [class*="bg-[#3882F6]"], [class*="bg-[#1D64E0]"], [class*="bg-[#2f8bff]"], [class*="bg-[#5865F2]"], [class*="bg-[#007aff]"], [class*="bg-[#0a84ff]"], [class*="bg-[#34c759]"], [class*="bg-[#30d158]"], [class*="bg-[#ff3b30]"], [class*="bg-[#ff453a]"], [class*="bg-blue-600"], [class*="bg-blue-500"], [class*="bg-red-600"], [class*="bg-red-500"]) span,
+html.light :not([class*="/"]):is(.light-preserve-white, [class*="bg-[#3882F6]"], [class*="bg-[#1D64E0]"], [class*="bg-[#2f8bff]"], [class*="bg-[#5865F2]"], [class*="bg-[#007aff]"], [class*="bg-[#0a84ff]"], [class*="bg-[#34c759]"], [class*="bg-[#30d158]"], [class*="bg-[#ff3b30]"], [class*="bg-[#ff453a]"], [class*="bg-blue-600"], [class*="bg-blue-500"], [class*="bg-red-600"], [class*="bg-red-500"]) svg,
+.light :not([class*="/"]):is(.light-preserve-white, [class*="bg-[#3882F6]"], [class*="bg-[#1D64E0]"], [class*="bg-[#2f8bff]"], [class*="bg-[#5865F2]"], [class*="bg-[#007aff]"], [class*="bg-[#0a84ff]"], [class*="bg-[#34c759]"], [class*="bg-[#30d158]"], [class*="bg-[#ff3b30]"], [class*="bg-[#ff453a]"], [class*="bg-blue-600"], [class*="bg-blue-500"], [class*="bg-red-600"], [class*="bg-red-500"]) span,
+.light :not([class*="/"]):is(.light-preserve-white, [class*="bg-[#3882F6]"], [class*="bg-[#1D64E0]"], [class*="bg-[#2f8bff]"], [class*="bg-[#5865F2]"], [class*="bg-[#007aff]"], [class*="bg-[#0a84ff]"], [class*="bg-[#34c759]"], [class*="bg-[#30d158]"], [class*="bg-[#ff3b30]"], [class*="bg-[#ff453a]"], [class*="bg-blue-600"], [class*="bg-blue-500"], [class*="bg-red-600"], [class*="bg-red-500"]) svg,
+#notch-pill.light :not([class*="/"]):is(.light-preserve-white, [class*="bg-[#3882F6]"], [class*="bg-[#1D64E0]"], [class*="bg-[#2f8bff]"], [class*="bg-[#5865F2]"], [class*="bg-[#007aff]"], [class*="bg-[#0a84ff]"], [class*="bg-[#34c759]"], [class*="bg-[#30d158]"], [class*="bg-[#ff3b30]"], [class*="bg-[#ff453a]"], [class*="bg-blue-600"], [class*="bg-blue-500"], [class*="bg-red-600"], [class*="bg-red-500"]) span,
+#notch-pill.light :not([class*="/"]):is(.light-preserve-white, [class*="bg-[#3882F6]"], [class*="bg-[#1D64E0]"], [class*="bg-[#2f8bff]"], [class*="bg-[#5865F2]"], [class*="bg-[#007aff]"], [class*="bg-[#0a84ff]"], [class*="bg-[#34c759]"], [class*="bg-[#30d158]"], [class*="bg-[#ff3b30]"], [class*="bg-[#ff453a]"], [class*="bg-blue-600"], [class*="bg-blue-500"], [class*="bg-red-600"], [class*="bg-red-500"]) svg,
+html.light .light-preserve-white span,
+html.light .light-preserve-white svg,
+.light .light-preserve-white span,
+.light .light-preserve-white svg {
   color: #ffffff !important;
+}
+
+/* Protect dark taskbar module previews & live preview stage from global Light Mode text/bg inversions */
+html.light .navbar-preview-dark .text-white,
+.light .navbar-preview-dark .text-white {
+  color: #ffffff !important;
+}
+html.light .navbar-preview-dark .text-white\/95,
+.light .navbar-preview-dark .text-white\/95 {
+  color: rgba(255, 255, 255, 0.95) !important;
+}
+html.light .navbar-preview-dark .text-white\/90,
+.light .navbar-preview-dark .text-white\/90 {
+  color: rgba(255, 255, 255, 0.9) !important;
+}
+html.light .navbar-preview-dark .text-white\/85,
+.light .navbar-preview-dark .text-white\/85 {
+  color: rgba(255, 255, 255, 0.85) !important;
+}
+html.light .navbar-preview-dark .text-white\/80,
+.light .navbar-preview-dark .text-white\/80 {
+  color: rgba(255, 255, 255, 0.8) !important;
+}
+html.light .navbar-preview-dark .text-white\/75,
+.light .navbar-preview-dark .text-white\/75 {
+  color: rgba(255, 255, 255, 0.75) !important;
+}
+html.light .navbar-preview-dark .text-white\/70,
+.light .navbar-preview-dark .text-white\/70 {
+  color: rgba(255, 255, 255, 0.7) !important;
+}
+html.light .navbar-preview-dark .text-white\/65,
+html.light .navbar-preview-dark .text-white\/60,
+.light .navbar-preview-dark .text-white\/65,
+.light .navbar-preview-dark .text-white\/60 {
+  color: rgba(255, 255, 255, 0.65) !important;
+}
+html.light .navbar-preview-dark .text-zinc-100,
+.light .navbar-preview-dark .text-zinc-100 {
+  color: #f4f4f5 !important;
+}
+html.light .navbar-preview-dark .text-zinc-200,
+.light .navbar-preview-dark .text-zinc-200 {
+  color: #e4e4e7 !important;
+}
+html.light .navbar-preview-dark .text-zinc-300,
+.light .navbar-preview-dark .text-zinc-300 {
+  color: #d4d4d8 !important;
+}
+html.light .navbar-preview-dark .text-zinc-400,
+.light .navbar-preview-dark .text-zinc-400 {
+  color: #a1a1aa !important;
+}
+html.light .navbar-preview-dark [class*="text-[#8db8ff]"],
+.light .navbar-preview-dark [class*="text-[#8db8ff]"] {
+  color: #8db8ff !important;
+}
+html.light .navbar-preview-dark [class*="bg-white/10"],
+.light .navbar-preview-dark [class*="bg-white/10"] {
+  background-color: rgba(255, 255, 255, 0.1) !important;
+  color: inherit !important;
+}
+html.light .navbar-preview-dark [class*="bg-white/15"],
+.light .navbar-preview-dark [class*="bg-white/15"] {
+  background-color: rgba(255, 255, 255, 0.15) !important;
+  color: inherit !important;
+}
+html.light .navbar-preview-dark [class*="bg-white/20"],
+.light .navbar-preview-dark [class*="bg-white/20"] {
+  background-color: rgba(255, 255, 255, 0.2) !important;
+  color: inherit !important;
 }
 
 /* Selected Idle Option Icon in Light Mode: Crisp Blue Icon on White Tile */

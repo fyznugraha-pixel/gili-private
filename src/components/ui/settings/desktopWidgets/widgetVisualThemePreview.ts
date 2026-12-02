@@ -4,6 +4,7 @@ import type {
   WidgetStyleConfig,
   WidgetVisualStyle,
 } from "../../../../services/desktopWidgetsService";
+import { computePreviewCardAlpha } from "./hsvColorHelpers";
 
 export interface PreviewThemePresentation {
   outerStyle: React.CSSProperties;
@@ -18,12 +19,7 @@ export function getThemedPreviewPresentation(
   accentCss: string
 ): PreviewThemePresentation {
   const visualStyle: WidgetVisualStyle = style.visual_style ?? "modern";
-  const bgAlpha =
-    style.background_mode === "subtle_tint"
-      ? style.tint_opacity
-      : style.background_mode === "glass"
-        ? 0.52
-        : 0.96;
+  const bgAlpha = computePreviewCardAlpha(style);
   const fillCss = `rgba(${baseCard.r}, ${baseCard.g}, ${baseCard.b}, ${bgAlpha})`;
   const isLightFill = baseCard.r * 0.299 + baseCard.g * 0.587 + baseCard.b * 0.114 > 140;
 
@@ -93,7 +89,7 @@ export function getThemedPreviewPresentation(
           clipPath:
             "polygon(12px 0, calc(100% - 12px) 0, 100% 12px, 100% calc(100% - 12px), calc(100% - 12px) 100%, 12px 100%, 0 calc(100% - 12px), 0 12px)",
           backgroundImage:
-            "linear-gradient(to right, rgba(34,211,238,0.08) 1px, transparent 1px), linear-gradient(to bottom, rgba(34,211,238,0.08) 1px, transparent 1px)",
+            `linear-gradient(to right, color-mix(in srgb, ${accentCss} 10%, transparent) 1px, transparent 1px), linear-gradient(to bottom, color-mix(in srgb, ${accentCss} 10%, transparent) 1px, transparent 1px)`,
           backgroundSize: "18px 18px",
           boxShadow: `inset 0 0 0 1.2px ${accentCss}`,
         },
@@ -188,8 +184,9 @@ export function getThemedPreviewPresentation(
           borderRadius: 7,
           backgroundColor: fillCss,
           border: isLightFill ? "2px solid #1E222C" : "2px solid rgba(232,236,244,0.82)",
-          backgroundImage:
-            "repeating-linear-gradient(to bottom, transparent 0 17px, rgba(37,99,235,0.08) 17px 18px)",
+          backgroundImage: isLightFill
+            ? `repeating-linear-gradient(to bottom, transparent 0 17px, color-mix(in srgb, ${accentCss} 10%, transparent) 17px 18px)`
+            : "repeating-linear-gradient(to bottom, transparent 0 17px, rgba(255,255,255,0.07) 17px 18px)",
         },
         progressTrackStyle: {
           borderRadius: 3,
@@ -212,7 +209,7 @@ export function getThemedPreviewPresentation(
           border: `1.5px solid ${accentCss}`,
           backgroundImage:
             "repeating-linear-gradient(to bottom, rgba(0,0,0,0.22) 0 1px, transparent 1px 3.5px)",
-          boxShadow: "inset 0 0 12px rgba(57,255,136,0.14)",
+          boxShadow: `inset 0 0 12px color-mix(in srgb, ${accentCss} 18%, transparent)`,
         },
         progressTrackStyle: {
           borderRadius: 2,
@@ -319,14 +316,14 @@ export function getThemedPreviewPresentation(
       return {
         outerStyle: {
           borderRadius: 10,
-          boxShadow: "0 0 12px rgba(255,46,151,0.45)",
+          boxShadow: `0 0 12px color-mix(in srgb, ${accentCss} 45%, transparent)`,
         },
         surfaceStyle: {
           borderRadius: 10,
           backgroundColor: fillCss,
           border: `1.6px solid ${accentCss}`,
           backgroundImage:
-            "linear-gradient(to bottom, transparent 62%, rgba(255,46,151,0.16) 62%, rgba(0,240,255,0.16) 100%)",
+            `linear-gradient(to bottom, transparent 62%, color-mix(in srgb, ${accentCss} 18%, transparent) 62%, rgba(0,240,255,0.16) 100%)`,
           boxShadow: "inset 0 0 0 1px rgba(0,240,255,0.42)",
         },
         progressTrackStyle: {
@@ -366,7 +363,7 @@ export function getThemedPreviewPresentation(
           clipPath:
             "polygon(8px 0, calc(100% - 8px) 0, 100% 8px, 100% calc(100% - 8px), calc(100% - 8px) 100%, 8px 100%, 0 calc(100% - 8px), 0 8px)",
           backgroundImage:
-            "linear-gradient(135deg, rgba(255,255,255,0.10) 0 24%, transparent 24% 76%, rgba(245,158,11,0.16) 76%)",
+            `linear-gradient(135deg, rgba(255,255,255,0.10) 0 24%, transparent 24% 76%, color-mix(in srgb, ${accentCss} 18%, transparent) 76%)`,
           boxShadow: `inset 0 0 0 3.5px #090C14, inset 0 0 0 4.5px ${accentCss}`,
         },
         progressTrackStyle: {
@@ -441,8 +438,10 @@ export function getThemedPreviewPresentation(
         };
       }
       if (style.background_mode === "glass") {
-        const topRgba = `rgba(${baseCard.r}, ${baseCard.g}, ${baseCard.b}, 0.56)`;
-        const botRgba = `rgba(${baseCard.r}, ${baseCard.g}, ${baseCard.b}, 0.42)`;
+        const topAlpha = Math.min(0.84, bgAlpha + 0.06).toFixed(2);
+        const botAlpha = Math.max(0.1, bgAlpha - 0.08).toFixed(2);
+        const topRgba = `rgba(${baseCard.r}, ${baseCard.g}, ${baseCard.b}, ${topAlpha})`;
+        const botRgba = `rgba(${baseCard.r}, ${baseCard.g}, ${baseCard.b}, ${botAlpha})`;
         return {
           outerStyle: { borderRadius: 26 },
           surfaceStyle: {

@@ -1,11 +1,12 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
-import { HardDrive } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { NavbarModuleProps } from "../registry";
-import { NavbarPopoverShell, CircularRingSvg, useNavbarIsLightSurface } from "./NavbarPopoverShell";
+import { NavbarPopoverShell, useNavbarIsLightSurface } from "./NavbarPopoverShell";
 import { Tooltip } from "../../components/ui/Tooltip";
-import { makeTriggerA11yProps, TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
+import { TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
 import { getNavbarTooltipSide, tx, useTaskbarLang } from "../../services/taskbarI18n";
+import { IosFancyTrigger } from "./IosFancyCard";
+import { IosSegmentedStorageBar, IosSegmentedStorageRing } from "./iosFancyVisuals";
 
 interface StorageDriveInfo {
   letter: string;
@@ -24,7 +25,7 @@ export const StorageNavbarModule: React.FC<NavbarModuleProps> = ({
   const isVertical = config?.position === "left" || config?.position === "right";
   const isCompact = view === "compact" || isVertical;
   const [isOpen, setIsOpen] = useState(false);
-  const anchorRef = useRef<HTMLDivElement>(null);
+  const anchorRef = useRef<HTMLElement>(null);
   const [drives, setDrives] = useState<StorageDriveInfo[]>([]);
 
   const loadStorage = useCallback(async () => {
@@ -64,46 +65,43 @@ export const StorageNavbarModule: React.FC<NavbarModuleProps> = ({
         isLightMode={isLight}
         wrapperClassName={isVertical ? "w-full" : undefined}
       >
-        <div
+        <IosFancyTrigger
           ref={anchorRef}
+          moduleId="penyimpanan"
+          variant={isCompact ? "compact" : "pill"}
+          isVertical={isVertical}
+          active={isOpen}
           onClick={handleToggle}
-          {...makeTriggerA11yProps(
-            handleToggle,
-            tx(
-              lang,
-              `Storage ${driveLetter} ${freeLabel} free`,
-              `Penyimpanan ${driveLetter} bebas ${freeLabel}`
-            ),
-            isOpen
+          aria-label={tx(
+            lang,
+            `Storage ${driveLetter} ${freeLabel} free`,
+            `Penyimpanan ${driveLetter} bebas ${freeLabel}`
           )}
-          className={`flex items-center cursor-pointer select-none transition-all ${TRIGGER_FOCUS_RING} ${
-            isCompact
-              ? `gili-mod-compact${isVertical ? " gili-mod-vertical" : ""} justify-center rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11]`
-              : "gili-mod-pill px-3 gap-2.5 rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.07]"
-          }`}
+          aria-expanded={isOpen}
+          aria-haspopup="dialog"
+          className={TRIGGER_FOCUS_RING}
         >
-          <CircularRingSvg
-            size={24}
-            strokeWidth={2.4}
-            progress={usedPct / 100}
-            color={usedPct >= 90 ? "#ef4444" : "#10b981"}
-          >
-            <HardDrive
-              size={10}
-              className={isLight ? "text-emerald-700" : "text-[#6ee7b7]"}
-            />
-          </CircularRingSvg>
-          {!isCompact && (
-            <div className="flex flex-col leading-[1.15] min-w-0 max-w-[110px]">
-              <span className="text-[11.5px] font-bold text-white tabular-nums truncate">
-                {freeLabel}
+          {isCompact ? (
+            <span className="relative z-[1] flex items-center justify-center">
+              <IosSegmentedStorageRing usedPct={usedPct} size={30} />
+              <span className="absolute inset-0 flex items-center justify-center text-[8px] font-bold text-white tabular-nums">
+                {primary ? `${Math.round(primary.free_gb)}G` : "--"}
               </span>
-              <span className="text-[10px] text-zinc-400 truncate">
-                {tx(lang, `free on ${driveLetter}`, `bebas di ${driveLetter}`)}
+            </span>
+          ) : (
+            <span className="relative z-[1] flex flex-col justify-center gap-1.5 min-w-[106px]">
+              <span className="flex items-center justify-between gap-2 leading-none">
+                <span className="text-[9.5px] font-semibold text-zinc-400">
+                  {driveLetter}
+                </span>
+                <span className="text-[10.5px] font-bold text-white tabular-nums">
+                  {freeLabel} {tx(lang, "Free", "Bebas")}
+                </span>
               </span>
-            </div>
+              <IosSegmentedStorageBar usedPct={usedPct} />
+            </span>
           )}
-        </div>
+        </IosFancyTrigger>
       </Tooltip>
 
       <NavbarPopoverShell

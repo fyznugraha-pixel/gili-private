@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
-import { Wifi, WifiOff, RefreshCw, ExternalLink } from "lucide-react";
+import { RefreshCw, ExternalLink } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { NavbarModuleProps } from "../registry";
@@ -7,8 +7,10 @@ import { useSharedSystemMetrics } from "../../services/systemMetricsService";
 import { NavbarPopoverShell, useNavbarIsLightSurface } from "./NavbarPopoverShell";
 import { WifiStatus } from "../../services/connectivityService";
 import { Tooltip } from "../../components/ui/Tooltip";
-import { makeTriggerA11yProps, TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
+import { TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
 import { getNavbarTooltipSide, tx, useTaskbarLang } from "../../services/taskbarI18n";
+import { IosFancyTrigger } from "./IosFancyCard";
+import { IosAreaSparkline } from "./iosFancyVisuals";
 
 export const NetNavbarModule: React.FC<NavbarModuleProps> = ({
   view = "compact",
@@ -20,14 +22,21 @@ export const NetNavbarModule: React.FC<NavbarModuleProps> = ({
   const isVertical = config?.position === "left" || config?.position === "right";
   const isCompact = view === "compact" || isVertical;
   const [isOpen, setIsOpen] = useState(false);
-  const anchorRef = useRef<HTMLDivElement>(null);
+  const anchorRef = useRef<HTMLElement>(null);
   const metrics = useSharedSystemMetrics();
   const [pingMs, setPingMs] = useState<number | null>(null);
   const [wifiStatus, setWifiStatus] = useState<WifiStatus | null>(null);
   const [testing, setTesting] = useState(false);
+  const [downHist, setDownHist] = useState<number[]>([]);
+  const [upHist, setUpHist] = useState<number[]>([]);
 
   const downMbps = Number((metrics?.wifi_down_mbps ?? 0).toFixed(1));
   const upMbps = Number((metrics?.wifi_up_mbps ?? 0).toFixed(1));
+
+  useEffect(() => {
+    setDownHist((prev) => [...prev, downMbps].slice(-12));
+    setUpHist((prev) => [...prev, upMbps].slice(-12));
+  }, [downMbps, upMbps]);
 
   const formatSpeed = (mbps: number) =>
     `${mbps} ${tx(lang, "Mbps", "Mb/s")}`;
@@ -87,6 +96,16 @@ export const NetNavbarModule: React.FC<NavbarModuleProps> = ({
     upMbps
   )} · ${pingLabel}`;
 
+  const netSparkMax = Math.max(5, ...downHist, ...upHist);
+  const downWave =
+    downHist.length >= 12
+      ? downHist
+      : [...Array(12 - downHist.length).fill(downMbps), ...downHist];
+  const upWave =
+    upHist.length >= 12
+      ? upHist
+      : [...Array(12 - upHist.length).fill(upMbps), ...upHist];
+
   return (
     <>
       <Tooltip
@@ -96,42 +115,44 @@ export const NetNavbarModule: React.FC<NavbarModuleProps> = ({
         isLightMode={isLight}
         wrapperClassName={isVertical ? "w-full" : undefined}
       >
-        <div
+        <IosFancyTrigger
           ref={anchorRef}
+          moduleId="jaringan"
+          variant={isCompact ? "compact" : "pill"}
+          isVertical={isVertical}
+          active={isOpen}
           onClick={handleToggle}
-          {...makeTriggerA11yProps(
-            handleToggle,
-            `${tx(lang, "Network", "Jaringan")} ${networkLabel}`,
-            isOpen
-          )}
-          className={`relative flex items-center cursor-pointer select-none transition-all ${TRIGGER_FOCUS_RING} ${
-            isCompact
-              ? `gili-mod-compact${isVertical ? " gili-mod-vertical" : ""} justify-center rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11]`
-              : "gili-mod-pill px-3 gap-2.5 rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.07]"
-          }`}
-        >
-          {isOnline ? (
-            <Wifi size={15} className="text-[#10b981] shrink-0" />
-          ) : (
-            <WifiOff size={15} className="text-zinc-400 shrink-0" />
-          )}
-          {isCompact ? (
-            <span
-              className={`absolute bottom-1.5 right-1.5 w-[6px] h-[6px] rounded-full ${
-                isOnline ? "bg-[#10b981]" : "bg-zinc-500"
-              }`}
+          aria-label={`${tx(lang, "Network", "Jaringan")} ${networkLabel}`}
+          aria-expanded={isOpen}
+          aria-haspopup="dialog"
+          className={TRIGGER_FOCUS_RING}
+          backdrop={
+            <IosAreaSparkline
+              values={downWave}
+              color="#38bdf8"
+              secondaryValues={upWave}
+              secondaryColor="#a78bfa"
+              maxVal={netSparkMax}
             />
+          }
+        >
+          {isCompact ? (
+            <span className="relative z-[1] flex items-center justify-center h-full pb-1.5 leading-none">
+              <span className="text-[9.5px] font-bold text-sky-100 tabular-nums">
+                {isOnline ? `↓${Math.round(downMbps)}` : "Off"}
+              </span>
+            </span>
           ) : (
-            <div className="flex flex-col leading-[1.15] min-w-0 max-w-[130px]">
-              <span className="text-[11.5px] font-bold text-white tabular-nums truncate">
+            <span className="relative z-[1] flex items-start justify-between gap-4 w-full h-full pt-1.5 min-w-[116px]">
+              <span className="text-[10.5px] font-bold text-sky-200 tabular-nums leading-none">
                 ↓ {formatSpeed(downMbps)}
               </span>
-              <span className="text-[10px] text-zinc-400 tabular-nums truncate">
-                ↑ {upMbps} · {pingLabel}
+              <span className="text-[10px] font-semibold text-white/85 tabular-nums leading-none">
+                {pingLabel}
               </span>
-            </div>
+            </span>
           )}
-        </div>
+        </IosFancyTrigger>
       </Tooltip>
 
       <NavbarPopoverShell

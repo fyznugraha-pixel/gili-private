@@ -6,9 +6,10 @@ import { CalculatorConverterPanel } from "./CalculatorConverterPanel";
 import { CurrencyRatesResponse, getLiveCurrencyRates } from "../../services/currencyService";
 import { UnitCategory, evaluateCalcExpression } from "../../utils/calculatorUtils";
 import { copyTextToClipboard } from "../../utils/clipboard";
-import { makeTriggerA11yProps, TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
+import { TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
 import { getNavbarTooltipSide, tx, useTaskbarLang } from "../../services/taskbarI18n";
 import { Tooltip } from "../../components/ui/Tooltip";
+import { IosFancyTrigger } from "./IosFancyCard";
 
 const KEYPAD_BUTTONS = [
   { label: "C", val: "C", cls: "text-rose-300 bg-rose-500/15 hover:bg-rose-500/25" },
@@ -65,7 +66,7 @@ export const CalculatorNavbarModule: React.FC<NavbarModuleProps> = ({
     source: "Offline",
   });
 
-  const anchorRef = useRef<HTMLDivElement>(null);
+  const anchorRef = useRef<HTMLElement>(null);
   const calcInputRef = useRef<HTMLInputElement>(null);
   const convInputRef = useRef<HTMLInputElement>(null);
 
@@ -136,34 +137,57 @@ export const CalculatorNavbarModule: React.FC<NavbarModuleProps> = ({
         isLightMode={isLight}
         wrapperClassName={isVertical ? "w-full" : ""}
       >
-        <div
+        <IosFancyTrigger
           ref={anchorRef}
+          moduleId="kalkulator_konverter"
+          variant={isCompact ? "compact" : "pill"}
+          isVertical={isVertical}
+          active={isOpen}
           onClick={handleToggle}
-          {...makeTriggerA11yProps(
-            handleToggle,
-            tx(lang, "Calculator and converter", "Kalkulator dan konverter"),
-            isOpen
-          )}
-          className={`flex items-center cursor-pointer select-none transition-all ${TRIGGER_FOCUS_RING} ${
-            isCompact
-              ? isVertical
-                ? "gili-mod-compact gili-mod-vertical justify-center rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11]"
-                : "gili-mod-compact justify-center rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11]"
-              : "gili-mod-pill px-3 gap-2 rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.07]"
-          }`}
+          aria-label={tx(lang, "Calculator and converter", "Kalkulator dan konverter")}
+          aria-expanded={isOpen}
+          aria-haspopup="dialog"
+          className={TRIGGER_FOCUS_RING}
         >
-          <Calculator size={16} className="text-[#4cc2ff] shrink-0" />
-          {!isCompact && (
-            <div className="flex items-center gap-1.5 min-w-0 max-w-[140px]">
-              <span className="text-[11px] text-zinc-300 truncate min-w-0">
-                {calcInput || tx(lang, "Calculate", "Hitung")}
+          {isCompact ? (
+            <span className="relative z-[1] grid grid-cols-2 gap-[2px] text-[9px] font-bold leading-none">
+              <span className="w-[12.5px] h-[12.5px] rounded-[3.5px] bg-white/[0.16] text-white flex items-center justify-center">
+                +
               </span>
-              <span className="text-[12px] font-bold text-[#4cc2ff] tabular-nums shrink-0">
-                = {calcResult}
+              <span className="w-[12.5px] h-[12.5px] rounded-[3.5px] bg-white/[0.16] text-white flex items-center justify-center">
+                −
               </span>
-            </div>
+              <span className="w-[12.5px] h-[12.5px] rounded-[3.5px] bg-white/[0.16] text-white flex items-center justify-center">
+                ×
+              </span>
+              <span className="w-[12.5px] h-[12.5px] rounded-[3.5px] bg-[#ff9500] text-white flex items-center justify-center">
+                =
+              </span>
+            </span>
+          ) : (
+            <span className="relative z-[1] flex items-center gap-3 min-w-0">
+              <span className="text-[16px] font-medium text-white tabular-nums tracking-tight max-w-[92px] truncate">
+                {calcResult !== "-" && calcResult !== "Error"
+                  ? calcResult
+                  : calcInput || "0"}
+              </span>
+              <span className="grid grid-cols-2 gap-[2px] text-[9px] font-bold leading-none shrink-0">
+                <span className="w-[13px] h-[13px] rounded-[3.5px] bg-white/[0.18] text-white flex items-center justify-center">
+                  +
+                </span>
+                <span className="w-[13px] h-[13px] rounded-[3.5px] bg-white/[0.18] text-white flex items-center justify-center">
+                  −
+                </span>
+                <span className="w-[13px] h-[13px] rounded-[3.5px] bg-white/[0.18] text-white flex items-center justify-center">
+                  ×
+                </span>
+                <span className="w-[13px] h-[13px] rounded-[3.5px] bg-[#ff9500] text-white flex items-center justify-center">
+                  =
+                </span>
+              </span>
+            </span>
           )}
-        </div>
+        </IosFancyTrigger>
       </Tooltip>
 
       <NavbarPopoverShell

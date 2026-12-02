@@ -5156,6 +5156,7 @@ pub fn run() {
             desktop_widgets_bridge::save_widget_ical_url,
             desktop_widgets_bridge::clear_widget_ical_url,
             desktop_widgets_bridge::get_widget_ical_status,
+            desktop_widgets_bridge::get_widget_ical_snapshot,
             desktop_widgets_bridge::take_pending_widget_provider,
             desktop_widgets_bridge::take_pending_widget_gallery_monitor,
             desktop_widgets_bridge::take_pending_widget_customizer_slot,
@@ -5418,9 +5419,13 @@ pub fn run() {
                         let fg_raw = fg.0 as isize;
                         let fg_changed = fg_raw != last_fg_hwnd_raw;
                         let fg_is_desktop = navbar_window::is_desktop_shell_class(fg);
+                        let popup_menu_open = navbar_window::is_popup_menu_active();
+                        if popup_menu_open {
+                            notch_desktop_burst = 0;
+                        }
                         if fg_changed {
                             last_fg_hwnd_raw = fg_raw;
-                            if fg_is_desktop {
+                            if fg_is_desktop && !popup_menu_open {
                                 notch_desktop_burst = 18;
                             }
                             last_fg_was_own = if !fg.0.is_null() {
@@ -5432,7 +5437,7 @@ pub fn run() {
                             };
                         }
 
-                        if win_clone.is_visible().unwrap_or(false) {
+                        if !popup_menu_open && win_clone.is_visible().unwrap_or(false) {
                             let win_allowed = win_clone
                                 .hwnd()
                                 .ok()

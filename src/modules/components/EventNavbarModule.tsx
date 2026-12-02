@@ -1,29 +1,34 @@
-import React, { useState, useRef } from "react";
-import { Calendar, Plus, Check } from "lucide-react";
+import React, { useState, useRef, useEffect } from "react";
+import { Plus, Check } from "lucide-react";
+import { listen } from "@tauri-apps/api/event";
 import { NavbarModuleProps } from "../registry";
 import { NavbarPopoverShell, useNavbarIsLightSurface } from "./NavbarPopoverShell";
 import { useMinuteTick } from "../../utils/dateTime";
-import { makeTriggerA11yProps, TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
+import { TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
 import { getNavbarTooltipSide, tx, useTaskbarLang } from "../../services/taskbarI18n";
+import {
+  getWidgetIcalSnapshot,
+  syncFrontendWidgetMirror,
+  WidgetIcalSnapshot,
+} from "../../services/desktopWidgetsService";
+import {
+  formatAgendaCountdown,
+  LocalAgendaEvent,
+  mergeUpcomingAgendaEvents,
+} from "../../utils/agendaUtils";
 import { Tooltip } from "../../components/ui/Tooltip";
-
-interface AgendaEvent {
-  id: string;
-  title: string;
-  time: string;
-}
+import { IosFancyTrigger } from "./IosFancyCard";
+import { IosCalendarDotMatrix } from "./iosFancyVisuals";
+import { EventIcalSyncBar } from "./EventIcalSyncBar";
 
 const STORAGE_KEY = "gili_navbar_events_v1";
-
-function getMinutesDiff(timeStr: string, now: Date): number {
-  const parts = timeStr.split(":").map(Number);
-  if (parts.length !== 2 || isNaN(parts[0]) || isNaN(parts[1])) return 99999;
-  const target = new Date(now);
-  target.setHours(parts[0], parts[1], 0, 0);
-  let diffMin = Math.round((target.getTime() - now.getTime()) / 60000);
-  if (diffMin < -30) diffMin += 24 * 60;
-  return diffMin;
-}
+const EMPTY_ICAL_SNAPSHOT: WidgetIcalSnapshot = {
+  configured: false,
+  events: [],
+  synced_count: 0,
+  updated_label: "",
+  error: null,
+};
 
 export const EventNavbarModule: React.FC<NavbarModuleProps> = ({
   view = "compact",
@@ -35,13 +40,15 @@ export const EventNavbarModule: React.FC<NavbarModuleProps> = ({
   const isVertical = config?.position === "left" || config?.position === "right";
   const isCompact = view === "compact" || isVertical;
   const [isOpen, setIsOpen] = useState(false);
-  const anchorRef = useRef<HTMLDivElement>(null);
+  const anchorRef = useRef<HTMLElement>(null);
   const now = useMinuteTick(30000);
+  const hasStoredLocalRef = useRef<boolean>(false);
 
-  const [events, setEvents] = useState<AgendaEvent[]>(() => {
+  const [events, setEvents] = useState<LocalAgendaEvent[]>(() => {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw !== null) {
+        hasStoredLocalRef.current = true;
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed)) return parsed;
       }
@@ -52,59 +59,86 @@ export const EventNavbarModule: React.FC<NavbarModuleProps> = ({
     ];
   });
 
+  const [icalSnap, setIcalSnap] = useState<WidgetIcalSnapshot>(EMPTY_ICAL_SNAPSHOT);
   const [newTitle, setNewTitle] = useState("");
   const [newTime, setNewTime] = useState("15:00");
 
-  const saveEvents = (next: AgendaEvent[]) => {
+  useEffect(() => {
+    let disposed = false;
+
+    const loadInitial = async () => {
+      try {
+        const snap = await getWidgetIcalSnapshot(false);
+        if (!disposed && snap) setIcalSnap(snap);
+      } catch {}
+    };
+    void loadInitial();
+
+    let unsub: (() => void) | null = null;
+    listen<WidgetIcalSnapshot>("widget-ical-updated", (ev) => {
+      if (!disposed && ev.payload) {
+        setIcalSnap(ev.payload);
+      }
+    })
+      .then((fn) => {
+        if (disposed) fn();
+        else unsub = fn;
+      })
+      .catch(() => {});
+
+    const refreshInterval = window.setInterval(() => {
+      getWidgetIcalSnapshot(true)
+        .then((snap) => {
+          if (!disposed && snap) setIcalSnap(snap);
+        })
+        .catch(() => {});
+    }, 600_000);
+
+    return () => {
+      disposed = true;
+      window.clearInterval(refreshInterval);
+      if (unsub) unsub();
+    };
+  }, []);
+
+  const saveEvents = (next: LocalAgendaEvent[]) => {
+    hasStoredLocalRef.current = true;
     setEvents(next);
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
     } catch {}
+    syncFrontendWidgetMirror().catch(() => {});
   };
 
-  const sortedByUpcoming = [...events].sort(
-    (a, b) => getMinutesDiff(a.time, now) - getMinutesDiff(b.time, now)
+  const sortedByUpcoming = mergeUpcomingAgendaEvents(
+    events,
+    icalSnap.events || [],
+    now,
+    {
+      hasStoredLocal: hasStoredLocalRef.current,
+      icalConfigured: icalSnap.configured,
+    }
   );
-  const activeEvent = sortedByUpcoming[0] || {
+  const activeEvent = sortedByUpcoming[0] ?? {
     id: "none",
     title: tx(lang, "No events", "Tidak ada acara"),
     time: "--:--",
+    dateKey: null,
+    source: "local" as const,
   };
 
-  const getCountdownLabel = (timeStr: string) => {
-    if (!timeStr.includes(":") || timeStr === "--:--") {
-      return { short: "--", full: tx(lang, "Empty", "Kosong") };
-    }
-    const diffMin = getMinutesDiff(timeStr, now);
-    if (diffMin <= 0 && diffMin >= -30) {
-      return {
-        short: tx(lang, "Now", "Skrg"),
-        full: tx(lang, `${timeStr} · Ongoing`, `${timeStr} · Berlangsung`),
-      };
-    }
-    if (diffMin < 60) {
-      return {
-        short: `${diffMin}m`,
-        full: tx(lang, `${timeStr} · ${diffMin} min`, `${timeStr} · ${diffMin} mnt`),
-      };
-    }
-    const h = Math.floor(diffMin / 60);
-    const m = diffMin % 60;
-    const hUnit = tx(lang, "h", "j");
-    return {
-      short: `${h}${hUnit}`,
-      full: `${timeStr} · ${h}${hUnit} ${m > 0 ? `${m}m` : ""}`.trim(),
-    };
-  };
-
-  const cd = getCountdownLabel(activeEvent.time);
+  const cd = formatAgendaCountdown(sortedByUpcoming[0] ?? null, now, lang);
 
   const handleAddEvent = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = newTitle.trim();
     if (!trimmed) return;
+    const baseLocal =
+      !hasStoredLocalRef.current && (icalSnap.configured || icalSnap.events.length > 0)
+        ? []
+        : events;
     const next = [
-      ...events,
+      ...baseLocal,
       { id: `ev_${Date.now()}`, title: trimmed, time: newTime || "14:00" },
     ].sort((a, b) => a.time.localeCompare(b.time));
     saveEvents(next);
@@ -115,7 +149,16 @@ export const EventNavbarModule: React.FC<NavbarModuleProps> = ({
     saveEvents(events.filter((ev) => ev.id !== id));
   };
 
-  const handleToggle = () => setIsOpen((v) => !v);
+  const handleToggle = () => {
+    if (!isOpen) {
+      getWidgetIcalSnapshot(false)
+        .then((snap) => {
+          if (snap) setIcalSnap(snap);
+        })
+        .catch(() => {});
+    }
+    setIsOpen((v) => !v);
+  };
 
   return (
     <>
@@ -126,44 +169,50 @@ export const EventNavbarModule: React.FC<NavbarModuleProps> = ({
         isLightMode={isLight}
         wrapperClassName={isVertical ? "w-full" : ""}
       >
-        <div
+        <IosFancyTrigger
           ref={anchorRef}
+          moduleId="acara_berikutnya"
+          variant={isCompact ? "compact" : "pill"}
+          isVertical={isVertical}
+          active={isOpen}
           onClick={handleToggle}
-          {...makeTriggerA11yProps(
-            handleToggle,
-            tx(
-              lang,
-              `Next event: ${activeEvent.title} (${cd.full})`,
-              `Acara berikutnya: ${activeEvent.title} (${cd.full})`
-            ),
-            isOpen
+          aria-label={tx(
+            lang,
+            `Next event: ${activeEvent.title} (${cd.full})`,
+            `Acara berikutnya: ${activeEvent.title} (${cd.full})`
           )}
-          className={`relative flex items-center cursor-pointer select-none transition-all ${TRIGGER_FOCUS_RING} ${
-            isCompact
-              ? isVertical
-                ? "gili-mod-compact gili-mod-vertical justify-center rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11]"
-                : "gili-mod-compact justify-center rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11]"
-              : "gili-mod-pill px-3 gap-2.5 rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.07]"
-          }`}
+          aria-expanded={isOpen}
+          aria-haspopup="dialog"
+          className={TRIGGER_FOCUS_RING}
+          backdrop={
+            isCompact ? (
+              <span className="absolute inset-0 flex items-center justify-center opacity-35">
+                <IosCalendarDotMatrix activeIndex={5} />
+              </span>
+            ) : null
+          }
         >
-          <Calendar size={15} className="text-[#3882F6] shrink-0" />
           {isCompact ? (
-            events.length > 0 && (
-              <span className="gili-mod-badge absolute top-[1px] right-[1px] px-1 h-[14px] rounded-full bg-[#3882F6] text-[8.5px] font-bold text-[#ffffff] flex items-center justify-center shadow tabular-nums pointer-events-none">
-                {cd.short}
+            <span className="relative z-[1] flex flex-col items-center justify-center leading-none">
+              <span className="text-[10.5px] font-bold text-white tabular-nums">
+                {sortedByUpcoming.length > 0 ? cd.short : "--"}
               </span>
-            )
+            </span>
           ) : (
-            <div className="flex flex-col leading-[1.15] min-w-0 max-w-[125px]">
-              <span className="text-[11.5px] font-semibold text-white truncate">
-                {activeEvent.title}
+            <span className="relative z-[1] flex items-center gap-2.5 min-w-0">
+              <span className="w-[3.5px] h-[22px] rounded-full bg-[#38bdf8] shrink-0" />
+              <span className="flex flex-col leading-[1.15] min-w-0 max-w-[115px] text-left">
+                <span className="text-[11.5px] font-bold text-white truncate">
+                  {activeEvent.title}
+                </span>
+                <span className="text-[9.5px] font-medium text-sky-100/85 truncate tabular-nums">
+                  {cd.full}
+                </span>
               </span>
-              <span className="text-[10px] text-zinc-400 truncate">
-                {cd.full}
-              </span>
-            </div>
+              <IosCalendarDotMatrix activeIndex={5} />
+            </span>
           )}
-        </div>
+        </IosFancyTrigger>
       </Tooltip>
 
       <NavbarPopoverShell
@@ -174,45 +223,61 @@ export const EventNavbarModule: React.FC<NavbarModuleProps> = ({
         moduleId="acara_berikutnya"
         currentView={view}
         config={config}
-        width={280}
+        width={296}
         needsKeyboardFocus={true}
       >
         <div className="flex flex-col gap-2.5">
-          <div className="flex flex-col gap-1.5 max-h-[150px] overflow-y-auto pr-0.5">
+          <EventIcalSyncBar
+            lang={lang}
+            isLight={isLight}
+            icalSnap={icalSnap}
+            onSnapshotChange={setIcalSnap}
+          />
+
+          <div className="flex flex-col gap-1.5 max-h-[160px] overflow-y-auto pr-0.5">
             {sortedByUpcoming.length === 0 ? (
               <div className="text-[11px] text-zinc-400 py-3 text-center">
-                {tx(lang, "No events scheduled for today.", "Belum ada jadwal acara hari ini.")}
+                {tx(lang, "No upcoming events.", "Belum ada jadwal acara terdekat.")}
               </div>
             ) : (
-              sortedByUpcoming.map((ev) => (
-                <div
-                  key={ev.id}
-                  className={`w-full min-w-0 flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[9px] border ${
-                    ev.id === activeEvent.id
-                      ? "bg-[#3882F6]/15 border-[#3882F6]/30"
-                      : "bg-white/[0.04] border-white/[0.08]"
-                  }`}
-                >
-                  <div className="flex items-center gap-2 min-w-0 flex-1">
-                    <span className="text-[11px] font-mono font-bold text-[#60a5fa] shrink-0">
-                      {ev.time}
-                    </span>
-                    <span className="text-[11.5px] text-zinc-100 truncate">
-                      {ev.title}
-                    </span>
+              sortedByUpcoming.map((ev) => {
+                const rowTiming = formatAgendaCountdown(ev, now, lang);
+                return (
+                  <div
+                    key={`${ev.source}:${ev.id}`}
+                    className={`w-full min-w-0 flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[9px] border ${
+                      ev.id === activeEvent.id && ev.source === activeEvent.source
+                        ? "bg-[#3882F6]/15 border-[#3882F6]/30"
+                        : "bg-white/[0.04] border-white/[0.08]"
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                      <span className="text-[10.5px] font-mono font-bold text-[#60a5fa] shrink-0">
+                        {rowTiming.badgeTime}
+                      </span>
+                      <span className="text-[11.5px] text-zinc-100 truncate">
+                        {ev.title}
+                      </span>
+                    </div>
+                    {ev.source === "ical" ? (
+                      <span className="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-emerald-500/15 border border-emerald-400/25 text-emerald-300 shrink-0">
+                        GCal
+                      </span>
+                    ) : (
+                      <Tooltip content={tx(lang, "Done / Remove", "Selesai / Hapus")} side="top" isLightMode={isLight}>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveEvent(ev.id)}
+                          aria-label={tx(lang, `Remove ${ev.title}`, `Hapus ${ev.title}`)}
+                          className={`text-zinc-300 hover:text-emerald-400 transition-colors cursor-pointer shrink-0 rounded ${TRIGGER_FOCUS_RING}`}
+                        >
+                          <Check size={13} />
+                        </button>
+                      </Tooltip>
+                    )}
                   </div>
-                  <Tooltip content={tx(lang, "Done / Remove", "Selesai / Hapus")} side="top" isLightMode={isLight}>
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveEvent(ev.id)}
-                      aria-label={tx(lang, `Remove ${ev.title}`, `Hapus ${ev.title}`)}
-                      className={`text-zinc-300 hover:text-emerald-400 transition-colors cursor-pointer shrink-0 rounded ${TRIGGER_FOCUS_RING}`}
-                    >
-                      <Check size={13} />
-                    </button>
-                  </Tooltip>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
 

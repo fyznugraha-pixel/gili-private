@@ -20,6 +20,7 @@ import {
 import { AiBrandLogo, detectAiBrand } from "./AiBrandLogos";
 import { readRasterImageFileForVision } from "../../../utils/imageUtils";
 import { AiNotchActionCard } from "./AiNotchActionCard";
+import { AiMarkdownContent } from "./AiMarkdownContent";
 import type {
   AiModelConfig,
   AiProviderId,
@@ -752,7 +753,7 @@ export const QuickAiChatNotchCard: React.FC<QuickAiChatNotchCardProps> = ({
           </span>
 
           <Tooltip content={t("quick_ai_tooltip_auto_saver")} side="bottom" allowFlip isLightMode={isLightMode}>
-            <div className="flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-emerald-500/12 text-emerald-400 border border-emerald-500/20">
+            <div className="flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-emerald-500/[0.12] text-emerald-400 border border-emerald-500/20">
               <Route size={9.5} className="text-emerald-400 shrink-0" />
               <span>{t("quick_ai_badge_auto")}</span>
             </div>
@@ -956,7 +957,7 @@ export const QuickAiChatNotchCard: React.FC<QuickAiChatNotchCardProps> = ({
               <button
                 type="button"
                 onClick={() => handleSendPrompt(t("quick_ai_summarize_prompt", { text: clipboardSnippet }))}
-                className="shrink-0 flex items-center gap-1 px-2 py-0.5 rounded-[6px] border border-blue-500/30 bg-blue-500/12 text-blue-300 hover:bg-blue-500/22 cursor-pointer transition-all active:scale-95 font-medium"
+                className="shrink-0 flex items-center gap-1 px-2 py-0.5 rounded-[6px] border border-blue-500/30 bg-blue-500/[0.12] text-blue-300 hover:bg-blue-500/[0.22] cursor-pointer transition-all active:scale-95 font-medium"
               >
                 <Clipboard size={10} strokeWidth={2} />
                 <span className="truncate max-w-[140px]">{t("quick_ai_summarize_clipboard")}</span>
@@ -1037,15 +1038,11 @@ export const QuickAiChatNotchCard: React.FC<QuickAiChatNotchCardProps> = ({
             )}
 
             {responseContent ? (
-              <div className="whitespace-pre-wrap break-words">
-                {responseContent}
-                {isStreaming && (
-                  <span
-                    aria-hidden="true"
-                    className="inline-block w-[2px] h-3.5 ml-0.5 align-[-2px] bg-blue-400 rounded-sm animate-pulse"
-                  />
-                )}
-              </div>
+              <AiMarkdownContent
+                content={responseContent}
+                isStreaming={isStreaming}
+                compact
+              />
             ) : null}
 
             {/* Render any Gili Notch Action results */}
@@ -1067,7 +1064,7 @@ export const QuickAiChatNotchCard: React.FC<QuickAiChatNotchCardProps> = ({
                   <span className="text-[11px] font-medium text-zinc-300">
                     {routedModel.name}
                   </span>
-                  <span className="text-[9.5px] px-1.5 py-0.5 rounded bg-emerald-500/12 text-emerald-400 font-medium border border-emerald-500/20">
+                  <span className="text-[9.5px] px-1.5 py-0.5 rounded bg-emerald-500/[0.12] text-emerald-400 font-medium border border-emerald-500/20">
                     {routedModel.tier === "Fast" ? t("quick_ai_tier_fast") : routedModel.tier}
                   </span>
                 </div>

@@ -10,11 +10,11 @@ import {
   Layers,
   Maximize2,
   PanelBottom,
-  Shield,
   Lock,
 } from "lucide-react";
 import { hexToRgba } from "../../../services/navbarConfigService";
 import { Language } from "../../../services/i18n";
+import { TactileIconWell, TactileTaskbarIcon } from "../SettingsTactileIcons";
 
 interface NavbarShapeCardProps {
   config: NavbarConfig;
@@ -48,26 +48,34 @@ export const NavbarShapeCard: React.FC<NavbarShapeCardProps> = ({
   const effectiveEnabled = !isProLocked && config.enabled;
 
   const cardBg = isLightMode
-    ? "bg-white border-black/[0.08] shadow-[0_2px_10px_rgba(0,0,0,0.03)]"
-    : "bg-[#121318] border-white/[0.07] shadow-[0_4px_20px_rgba(0,0,0,0.28)]";
+    ? "bg-white border-black/[0.09] shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
+    : "bg-[#171921] border-white/[0.08] shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]";
   const subCardBg = isLightMode
-    ? "bg-neutral-50/90 border-black/[0.06]"
-    : "bg-white/[0.03] border-white/[0.06]";
-  const textTitle = isLightMode ? "text-neutral-900" : "text-white";
-  const textSub = isLightMode ? "text-neutral-600" : "text-zinc-400";
+    ? "bg-[#F4F5F8] border-black/[0.07]"
+    : "bg-[#12141A] border-white/[0.07]";
+  const textTitle = isLightMode ? "text-[#14171F]" : "text-[#F3F4F8]";
+  const textSub = isLightMode ? "text-[#50586A]" : "text-[#9CA3B4]";
+  const dockThickness = Math.max(36, Math.min(64, config.taskbarHeight ?? 48));
+  const maxAppIconPx = Math.max(28, dockThickness - 2);
+  const actualIconSize = Math.max(24, Math.min(maxAppIconPx, Math.round(config.iconSize)));
 
   return (
-    <div className={`flex flex-col gap-4 p-5 rounded-[18px] border ${cardBg}`}>
+    <div className={`flex flex-col gap-4 p-5 rounded-[16px] border ${cardBg}`}>
       {/* 1. Master Enable Toggle */}
       <div
-        className={`flex items-center justify-between pb-3 border-b ${
-          isLightMode ? "border-black/[0.07]" : "border-white/[0.06]"
+        className={`flex items-center justify-between pb-3.5 border-b ${
+          isLightMode ? "border-black/[0.08]" : "border-white/[0.07]"
         }`}
       >
         <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-[10px] bg-blue-500/10 text-blue-500 flex items-center justify-center shrink-0">
-            <Shield size={18} />
-          </div>
+          <TactileIconWell
+            isLightMode={isLightMode}
+            isActive={effectiveEnabled}
+            tone="cobalt"
+            size="md"
+          >
+            <TactileTaskbarIcon size={17} />
+          </TactileIconWell>
           <div className="flex flex-col">
             <div className="flex items-center gap-2">
               <span className={`text-[13px] font-semibold ${textTitle}`}>
@@ -365,11 +373,11 @@ export const NavbarShapeCard: React.FC<NavbarShapeCardProps> = ({
                 {fullWidthAlign === "center"
                   ? isVerticalEdge
                     ? isId
-                      ? "3 zona (Atas · Tengah · Bawah). Tiap modul juga bisa diatur per zona di Susunan Modul"
-                      : "3 zones (Top · Center · Bottom). Assign any module per zone in Modules & Order"
+                      ? "Ikon di tengah seperti Windows 11, tray tetap di bawah. Bisa atur posisi per modul di Susunan Modul"
+                      : "Apps centered like Windows 11 with tray at the bottom. Customize per module in Modules & Order"
                     : isId
-                    ? "3 zona (Kiri · Tengah · Kanan). Tiap modul juga bisa diatur per zona di Susunan Modul"
-                    : "3 zones (Left · Center · Right). Assign any module per zone in Modules & Order"
+                    ? "Start & aplikasi di tengah seperti Windows 11, tray tetap di kanan. Bisa atur zona tiap modul di Susunan Modul"
+                    : "Start & apps centered like Windows 11 with tray on the right. Customize per module in Modules & Order"
                   : isVerticalEdge
                   ? isId
                     ? "System tray & jam tetap di ujung bawah"
@@ -426,7 +434,13 @@ export const NavbarShapeCard: React.FC<NavbarShapeCardProps> = ({
                     key={alignOpt}
                     type="button"
                     aria-pressed={active}
-                    onClick={() => onChange({ fullWidthAlign: alignOpt })}
+                    onClick={() => {
+                      if (active) return;
+                      onChange({
+                        fullWidthAlign: alignOpt,
+                        modules: config.modules.map(({ fwZone: _drop, ...rest }) => rest),
+                      });
+                    }}
                     className={`px-3 py-1 rounded-[7px] text-[11px] font-medium inline-flex items-center gap-1.5 transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#60a5fa] ${
                       active
                         ? "bg-[#0a84ff] text-white shadow-sm"
@@ -522,15 +536,24 @@ export const NavbarShapeCard: React.FC<NavbarShapeCardProps> = ({
                 isLightMode ? "text-blue-600" : "text-blue-400"
               }`}
             >
-              {config.taskbarHeight ?? 48}px
+              {dockThickness}px
             </span>
           </div>
           <input
             type="range"
             min={36}
             max={64}
-            value={config.taskbarHeight ?? 48}
-            onChange={(e) => onChange({ taskbarHeight: Number(e.target.value) })}
+            value={dockThickness}
+            onChange={(e) => {
+              const nextHeight = Number(e.target.value);
+              const nextMaxIcon = Math.max(28, nextHeight - 2);
+              const patch: Partial<NavbarConfig> = { taskbarHeight: nextHeight };
+              // Keep app icons synced at full taskbar height when already maxed, and never above bar limit
+              if (config.iconSize >= maxAppIconPx || config.iconSize > nextMaxIcon) {
+                patch.iconSize = nextMaxIcon;
+              }
+              onChange(patch);
+            }}
             aria-label={isId ? "Tinggi Taskbar" : "Taskbar Height"}
             className={`w-full h-1.5 rounded-full appearance-none cursor-pointer accent-[#0a84ff] ${
               isLightMode ? "bg-black/10" : "bg-white/10"
@@ -549,14 +572,14 @@ export const NavbarShapeCard: React.FC<NavbarShapeCardProps> = ({
                 isLightMode ? "text-blue-600" : "text-blue-400"
               }`}
             >
-              {config.iconSize}px
+              {actualIconSize}px
             </span>
           </div>
           <input
             type="range"
             min={24}
-            max={56}
-            value={config.iconSize}
+            max={maxAppIconPx}
+            value={actualIconSize}
             onChange={(e) => onChange({ iconSize: Number(e.target.value) })}
             aria-label={isId ? "Ukuran Ikon Aplikasi" : "App Icon Size"}
             className={`w-full h-1.5 rounded-full appearance-none cursor-pointer accent-[#0a84ff] ${

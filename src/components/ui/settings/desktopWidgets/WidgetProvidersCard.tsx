@@ -118,7 +118,7 @@ const ProviderAccordionRow: React.FC<ProviderRowProps> = ({
                 {title}
               </span>
               {installed && (
-                <span className="shrink-0 px-1.5 py-0.5 rounded-full text-[9.5px] font-semibold bg-[#34c759]/18 text-[#34c759]">
+                <span className="shrink-0 px-1.5 py-0.5 rounded-full text-[9.5px] font-semibold bg-[#34c759]/[0.18] text-[#34c759]">
                   {installedLabel}
                 </span>
               )}
@@ -254,9 +254,26 @@ export const WidgetProvidersCard: React.FC<WidgetProvidersCardProps> = ({
       })
       .catch(() => { });
 
+    let unsubIcal: (() => void) | null = null;
+    listen<WidgetIcalStatus>("widget-ical-updated", (ev) => {
+      if (disposed || !ev.payload) return;
+      setIcalStatus({
+        configured: Boolean(ev.payload.configured),
+        synced_count: Number(ev.payload.synced_count || 0),
+        updated_label: String(ev.payload.updated_label || ""),
+        error: ev.payload.error ?? null,
+      });
+    })
+      .then((fn) => {
+        if (disposed) fn();
+        else unsubIcal = fn;
+      })
+      .catch(() => { });
+
     return () => {
       disposed = true;
       if (unsubData) unsubData();
+      if (unsubIcal) unsubIcal();
     };
   }, []);
 
@@ -302,14 +319,14 @@ export const WidgetProvidersCard: React.FC<WidgetProvidersCardProps> = ({
   const labelCls = `text-[11px] font-medium ${isLightMode ? "text-neutral-600" : "text-zinc-400"
     }`;
   const inputCls = `w-full h-9 px-3 rounded-[10px] border text-[12px] outline-none focus:border-[#0a84ff] transition-colors ${isLightMode
-      ? "bg-white border-black/12 text-neutral-900 placeholder:text-neutral-400"
+      ? "bg-white border-black/[0.12] text-neutral-900 placeholder:text-neutral-400"
       : "bg-[#1a1b22] border-white/10 text-white placeholder:text-zinc-500"
     }`;
   const primaryBtn =
     "h-9 px-4 rounded-[10px] bg-[#0a84ff] hover:bg-[#0071e3] text-white text-[12px] font-semibold transition-colors cursor-pointer shrink-0";
   const secondaryBtn = `h-9 px-3.5 rounded-[10px] text-[12px] font-medium border transition-colors cursor-pointer shrink-0 ${isLightMode
-      ? "border-black/12 hover:bg-black/[0.05] text-neutral-800"
-      : "border-white/12 hover:bg-white/[0.08] text-zinc-200"
+      ? "border-black/[0.12] hover:bg-black/[0.05] text-neutral-800"
+      : "border-white/[0.12] hover:bg-white/[0.08] text-zinc-200"
     }`;
   const hintCls = `text-[11px] flex items-center gap-1.5 ${isLightMode ? "text-neutral-500" : "text-zinc-400"
     }`;
@@ -806,7 +823,7 @@ export const WidgetProvidersCard: React.FC<WidgetProvidersCardProps> = ({
                     : "Polaroid Frame Folder (Read-Only)"}
                 </span>
                 {photoStatus?.folder_path && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-[10px] bg-[#34c759]/12 border border-[#34c759]/25">
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-[10px] bg-[#34c759]/[0.12] border border-[#34c759]/25">
                     <span className="text-[11.5px] font-medium text-[#34c759] truncate max-w-[320px]" title={photoStatus.folder_path}>
                       {isId
                         ? `Aktif . ${photoStatus.photo_count} foto (${photoStatus.folder_path})`
@@ -1071,7 +1088,7 @@ export const WidgetProvidersCard: React.FC<WidgetProvidersCardProps> = ({
               isLightMode={isLightMode}
             >
               {icalStatus?.configured && (
-                <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-[10px] bg-[#34c759]/12 border border-[#34c759]/25">
+                <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-[10px] bg-[#34c759]/[0.12] border border-[#34c759]/25">
                   <span className="text-[11.5px] font-medium text-[#34c759]">
                     {isId
                       ? `Terhubung . ${icalStatus.synced_count} acara tersinkron`

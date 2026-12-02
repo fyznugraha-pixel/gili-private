@@ -147,7 +147,13 @@ export const TrayFlyoutView: React.FC<TrayFlyoutViewProps> = ({ onClose }) => {
       return;
     }
     if (app.hwnd) {
-      invoke("activate_or_toggle_window", { hwnd: app.hwnd }).catch(() => {});
+      invoke<boolean>("activate_or_toggle_window", { hwnd: app.hwnd, activateOnly: true })
+        .then((activated) => {
+          if (!activated && app.exe_path) {
+            return launchWindowsApp({ target_path: app.exe_path });
+          }
+        })
+        .catch(() => {});
     } else if (app.exe_path) {
       launchWindowsApp({ target_path: app.exe_path }).catch(() => {});
     }
@@ -359,7 +365,7 @@ export const TrayFlyoutView: React.FC<TrayFlyoutViewProps> = ({ onClose }) => {
 
             return (
               <div key={itemKey} className={`relative group w-10 h-10 ${isClosing ? "opacity-50" : ""}`}>
-                <Tooltip content={`${displayName} (${statusHint})`} allowFlip>
+                <Tooltip content={`${displayName} (${statusHint})`} allowFlip wrapperClassName="w-full h-full">
                   <button
                     type="button"
                     onClick={() => handleAppClick(app)}
@@ -395,13 +401,17 @@ export const TrayFlyoutView: React.FC<TrayFlyoutViewProps> = ({ onClose }) => {
                   </button>
                 </Tooltip>
                 {app.can_close && (
-                  <Tooltip content={tx(lang, `Close ${displayName}`, `Tutup ${displayName}`)} allowFlip>
+                  <Tooltip
+                    content={tx(lang, `Close ${displayName}`, `Tutup ${displayName}`)}
+                    allowFlip
+                    wrapperClassName="absolute -top-1 -right-1 z-20"
+                  >
                     <button
                       type="button"
                       onClick={(e) => void handleCloseApp(e, app)}
                       disabled={isClosing}
                       aria-label={tx(lang, `Close ${displayName}`, `Tutup ${displayName}`)}
-                      className={`absolute -top-1 -right-1 z-20 w-4 h-4 rounded-full bg-[var(--taskbar-card)] border border-[var(--taskbar-border)] text-[var(--taskbar-text-2)] hover:bg-rose-500 hover:border-rose-500 hover:text-white shadow-sm flex items-center justify-center opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 transition-opacity cursor-pointer disabled:cursor-not-allowed ${focusRingClass}`}
+                      className={`w-4 h-4 rounded-full bg-[var(--taskbar-card)] border border-[var(--taskbar-border)] text-[var(--taskbar-text-2)] hover:bg-rose-500 hover:border-rose-500 hover:text-white shadow-sm flex items-center justify-center opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 transition-opacity cursor-pointer disabled:cursor-not-allowed ${focusRingClass}`}
                     >
                       <X className="w-2.5 h-2.5" strokeWidth={2.5} aria-hidden="true" />
                     </button>

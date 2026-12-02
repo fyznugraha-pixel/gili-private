@@ -103,6 +103,7 @@ export const ScrollingText = ({
           shouldScroll
             ? {
                 display: "inline-block",
+                flexShrink: 0,
                 animation: `${animName} ${totalCycle}s ease-in-out infinite`,
                 willChange: "transform",
                 lineHeight: "1.3",

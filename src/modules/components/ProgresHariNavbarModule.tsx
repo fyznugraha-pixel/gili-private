@@ -1,10 +1,12 @@
 import React, { useRef, useState } from "react";
 import { NavbarModuleProps } from "../registry";
-import { NavbarPopoverShell, CircularRingSvg, useNavbarIsLightSurface } from "./NavbarPopoverShell";
+import { NavbarPopoverShell, useNavbarIsLightSurface } from "./NavbarPopoverShell";
 import { Tooltip } from "../../components/ui/Tooltip";
 import { getDaysInYear, useMinuteTick } from "../../utils/dateTime";
-import { makeTriggerA11yProps, TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
+import { TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
 import { dateLocale, getNavbarTooltipSide, tx, useTaskbarLang } from "../../services/taskbarI18n";
+import { IosFancyTrigger } from "./IosFancyCard";
+import { IosProgressRing } from "./iosFancyVisuals";
 
 export const ProgresHariNavbarModule: React.FC<NavbarModuleProps> = ({
   view = "compact",
@@ -16,7 +18,7 @@ export const ProgresHariNavbarModule: React.FC<NavbarModuleProps> = ({
   const isVertical = config?.position === "left" || config?.position === "right";
   const isCompact = view === "compact" || isVertical;
   const [isOpen, setIsOpen] = useState(false);
-  const anchorRef = useRef<HTMLDivElement>(null);
+  const anchorRef = useRef<HTMLElement>(null);
   const now = useMinuteTick(60_000);
 
   const secsToday = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
@@ -51,58 +53,57 @@ export const ProgresHariNavbarModule: React.FC<NavbarModuleProps> = ({
         isLightMode={isLight}
         wrapperClassName={isVertical ? "w-full" : undefined}
       >
-        <div
+        <IosFancyTrigger
           ref={anchorRef}
+          moduleId="progres_hari"
+          variant={isCompact ? "compact" : "pill"}
+          isVertical={isVertical}
+          active={isOpen}
           onClick={handleToggle}
-          {...makeTriggerA11yProps(
-            handleToggle,
-            tx(lang, `Day progress ${dayPctRounded}%`, `Progres hari ${dayPctRounded}%`),
-            isOpen
-          )}
-          className={`flex items-center cursor-pointer select-none transition-all ${TRIGGER_FOCUS_RING} ${
-            isCompact
-              ? `gili-mod-compact${isVertical ? " gili-mod-vertical" : ""} justify-center rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11]`
-              : "gili-mod-pill px-3 gap-2.5 rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.07]"
-          }`}
+          aria-label={tx(lang, `Day progress ${dayPctRounded}%`, `Progres hari ${dayPctRounded}%`)}
+          aria-expanded={isOpen}
+          aria-haspopup="dialog"
+          className={TRIGGER_FOCUS_RING}
         >
           {isCompact ? (
-            <CircularRingSvg size={26} strokeWidth={2.2} percent={dayPct} color="#ec4899">
-              <span
-                className={`leading-none ${
-                  dayPctRounded >= 100
-                    ? "text-[7.5px] font-extrabold tracking-[-0.05em]"
-                    : "text-[8.5px] font-bold tabular-nums"
-                }`}
+            <span className="relative z-[1] flex items-center justify-center">
+              <IosProgressRing
+                pct={dayPct}
+                size={28}
+                strokeWidth={2.5}
+                color="#fbbf24"
               >
-                {dayPctRounded}
-              </span>
-            </CircularRingSvg>
-          ) : (
-            <>
-              <div
-                className={`w-14 h-1.5 rounded-full overflow-hidden shrink-0 ${
-                  isLight ? "bg-black/15" : "bg-white/15"
-                }`}
-              >
-                <div
-                  className="h-full rounded-full"
-                  style={{
-                    width: `${dayPct}%`,
-                    background: "linear-gradient(90deg, #7fe3ff, #ec4899)",
-                  }}
-                />
-              </div>
-              <div className="flex flex-col leading-[1.15] min-w-0 max-w-[90px]">
-                <span className="text-[12px] font-bold text-white tabular-nums truncate">
+                <span className="text-[8.5px] font-bold text-white tabular-nums">
                   {dayPctRounded}%
                 </span>
-                <span className="text-[10px] text-zinc-300 truncate">
-                  {tx(lang, "Today", "Hari ini")}
+              </IosProgressRing>
+            </span>
+          ) : (
+            <span className="relative z-[1] flex flex-col justify-center gap-1 min-w-[104px]">
+              <span className="flex items-baseline justify-between gap-3 leading-none">
+                <span className="text-[11.5px] font-bold text-white tabular-nums">
+                  {dayPctRounded}%
                 </span>
-              </div>
-            </>
+                <span className="text-[9px] font-medium text-amber-100/85 tabular-nums">
+                  {tx(lang, `${remHours}h left`, `Sisa ${remHours}j`)}
+                </span>
+              </span>
+              <span className="relative w-full h-[3.5px] rounded-full bg-white/20">
+                <span
+                  className="block h-full rounded-full"
+                  style={{
+                    width: `${dayPct}%`,
+                    background: "linear-gradient(90deg, #93c5fd 0%, #fbbf24 100%)",
+                  }}
+                />
+                <span
+                  className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-[7px] h-[7px] rounded-full bg-[#fde047] shadow-[0_0_8px_#fbbf24]"
+                  style={{ left: `${dayPct}%` }}
+                />
+              </span>
+            </span>
           )}
-        </div>
+        </IosFancyTrigger>
       </Tooltip>
 
       <NavbarPopoverShell

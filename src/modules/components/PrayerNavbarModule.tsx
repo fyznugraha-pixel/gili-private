@@ -22,8 +22,10 @@ import {
 import { listenCrossWindowEvent } from "../../utils/crossWindowSync";
 import { Tooltip } from "../../components/ui/Tooltip";
 import { useMinuteTick } from "../../utils/dateTime";
-import { makeTriggerA11yProps, TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
+import { TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
 import { getNavbarTooltipSide, tx, useTaskbarLang } from "../../services/taskbarI18n";
+import { IosFancyTrigger } from "./IosFancyCard";
+import { IosHorizonCurve } from "./iosFancyVisuals";
 
 const LEGACY_PRAYER_CACHE_KEY = "gili_prayer_cache_v2";
 
@@ -70,7 +72,7 @@ export const PrayerNavbarModule: React.FC<NavbarModuleProps> = ({
   const isVertical = config?.position === "left" || config?.position === "right";
   const isCompact = view === "compact" || isVertical;
   const [isOpen, setIsOpen] = useState(false);
-  const anchorRef = useRef<HTMLDivElement>(null);
+  const anchorRef = useRef<HTMLElement>(null);
   const now = useMinuteTick(30000);
   const dateKey = getTodayDateKey(now);
 
@@ -196,43 +198,42 @@ export const PrayerNavbarModule: React.FC<NavbarModuleProps> = ({
         isLightMode={isLight}
         wrapperClassName={isVertical ? "w-full" : undefined}
       >
-        <div
+        <IosFancyTrigger
           ref={anchorRef}
+          moduleId="waktu_sholat"
+          variant={isCompact ? "compact" : "pill"}
+          isVertical={isVertical}
+          active={isOpen}
           onClick={handleToggle}
-          {...makeTriggerA11yProps(
-            handleToggle,
-            tx(
-              lang,
-              `Next prayer: ${nextPrayerDisplay} at ${nextPrayerTime}`,
-              `Sholat berikutnya: ${nextPrayerDisplay} pukul ${nextPrayerTime}`
-            ),
-            isOpen
+          aria-label={tx(
+            lang,
+            `Next prayer: ${nextPrayerDisplay} at ${nextPrayerTime}`,
+            `Sholat berikutnya: ${nextPrayerDisplay} pukul ${nextPrayerTime}`
           )}
-          className={`flex items-center cursor-pointer select-none transition-all ${TRIGGER_FOCUS_RING} ${
-            isCompact
-              ? `gili-mod-compact${isVertical ? " gili-mod-vertical" : ""} justify-center rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11]`
-              : "gili-mod-pill px-3 gap-2.5 rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.07]"
-          }`}
+          aria-expanded={isOpen}
+          aria-haspopup="dialog"
+          className={TRIGGER_FOCUS_RING}
+          backdrop={<IosHorizonCurve color="#5eead4" />}
         >
-          <Moon
-            size={15}
-            className={`${isLight ? "text-amber-600" : "text-[#fbbf24]"} shrink-0`}
-          />
-          {!isCompact && (
-            <div className="flex flex-col leading-[1.15] min-w-0 max-w-[130px]">
-              <span className="text-[11.5px] font-bold text-white tabular-nums truncate">
+          {isCompact ? (
+            <span className="relative z-[1] flex flex-col items-center justify-center leading-none">
+              <Moon size={13} className="text-emerald-200 shrink-0" fill="currentColor" />
+              <span className="text-[8px] font-bold text-white tabular-nums mt-0.5">
+                {nextPrayerTime}
+              </span>
+            </span>
+          ) : (
+            <span className="relative z-[1] flex items-center gap-2">
+              <Moon size={13} className="text-emerald-200 shrink-0" fill="currentColor" />
+              <span className="text-[11.5px] font-bold text-white tabular-nums truncate max-w-[95px]">
                 {nextPrayerDisplay} {nextPrayerTime}
               </span>
-              <span
-                className={`text-[10px] tabular-nums truncate ${
-                  isLight ? "text-amber-700" : "text-[#fbbf24]"
-                }`}
-              >
-                {tx(lang, `in ${diffBody}`, `${diffLabel} lagi`)}
+              <span className="text-[9.5px] font-semibold px-1.5 py-0.5 rounded-full bg-white/15 text-emerald-100 tabular-nums shrink-0">
+                {diffLabel}
               </span>
-            </div>
+            </span>
           )}
-        </div>
+        </IosFancyTrigger>
       </Tooltip>
 
       <NavbarPopoverShell

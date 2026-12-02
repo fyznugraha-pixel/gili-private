@@ -168,12 +168,17 @@ export function normalizeModules(rawModules: unknown): NavbarModuleConfig[] {
     const group = item.group === 1 || item.group === 2 || item.group === 3 ? item.group : 2;
     const enabled = typeof item.enabled === "boolean" ? item.enabled : true;
     const view = item.view === "full" ? "full" : "compact";
+    const fwZone =
+      item.fwZone === "left" || item.fwZone === "center" || item.fwZone === "right"
+        ? item.fwZone
+        : undefined;
 
     validModules.push({
       id: cleanId,
       group,
       enabled,
       view,
+      ...(fwZone ? { fwZone } : {}),
     });
   }
 
@@ -192,6 +197,17 @@ export function normalizeModules(rawModules: unknown): NavbarModuleConfig[] {
         validModules.push({ ...defaultMod });
       }
       seenIds.add(defaultMod.id);
+    }
+  }
+
+  // Keep pinnedApps & runningApps in the same Full-Width zone when a partial config omits one
+  const pinnedMod = validModules.find((m) => m.id === "pinnedApps");
+  const runningMod = validModules.find((m) => m.id === "runningApps");
+  if (pinnedMod && runningMod && pinnedMod.fwZone !== runningMod.fwZone) {
+    const sharedZone = pinnedMod.fwZone ?? runningMod.fwZone;
+    if (sharedZone) {
+      pinnedMod.fwZone = sharedZone;
+      runningMod.fwZone = sharedZone;
     }
   }
 
@@ -239,7 +255,6 @@ export function normalizeNavbarConfig(raw: unknown): NavbarConfig {
       ? r.accent
       : NAVBAR_ACCENT_COLORS[0];
 
-  const iconSize = clamp(r.iconSize, 24, 56, DEFAULT_NAVBAR_CONFIG.iconSize);
   const legacyDockHeight = clamp(
     (typeof r.iconSize === "number" && Number.isFinite(r.iconSize)
       ? r.iconSize
@@ -252,6 +267,13 @@ export function normalizeNavbarConfig(raw: unknown): NavbarConfig {
     typeof r.taskbarHeight === "number" && Number.isFinite(r.taskbarHeight)
       ? clamp(r.taskbarHeight, 36, 64, DEFAULT_NAVBAR_CONFIG.taskbarHeight)
       : legacyDockHeight;
+  const maxIconPx = Math.max(28, taskbarHeight - 2);
+  const iconSize = clamp(
+    r.iconSize,
+    24,
+    maxIconPx,
+    Math.min(maxIconPx, DEFAULT_NAVBAR_CONFIG.iconSize)
+  );
 
   return {
     enabled: typeof r.enabled === "boolean" ? r.enabled : DEFAULT_NAVBAR_CONFIG.enabled,

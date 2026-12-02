@@ -1,11 +1,12 @@
 import React, { useState, useRef } from "react";
-import { Globe } from "lucide-react";
 import { NavbarModuleProps } from "../registry";
 import { NavbarPopoverShell, useNavbarIsLightSurface } from "./NavbarPopoverShell";
 import { useMinuteTick } from "../../utils/dateTime";
-import { makeTriggerA11yProps, TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
+import { TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
 import { dateLocale, getNavbarTooltipSide, tx, useTaskbarLang } from "../../services/taskbarI18n";
 import { Tooltip } from "../../components/ui/Tooltip";
+import { IosFancyTrigger } from "./IosFancyCard";
+import { IosAnalogMiniClock } from "./iosFancyVisuals";
 
 const ZONES = [
   { code: "JKT", name: "Jakarta", tz: "Asia/Jakarta" },
@@ -28,7 +29,7 @@ export const JamDuniaNavbarModule: React.FC<NavbarModuleProps> = ({
   const isVertical = config?.position === "left" || config?.position === "right";
   const isCompact = view === "compact" || isVertical;
   const [isOpen, setIsOpen] = useState(false);
-  const anchorRef = useRef<HTMLDivElement>(null);
+  const anchorRef = useRef<HTMLElement>(null);
   const now = useMinuteTick(15000);
   const [pairIdx, setPairIdx] = useState<number>(() => {
     const saved = Number(localStorage.getItem(WORLD_CLOCK_KEY));
@@ -62,6 +63,24 @@ export const JamDuniaNavbarModule: React.FC<NavbarModuleProps> = ({
   const handleToggle = () => setIsOpen((v) => !v);
   const worldClockTitle = tx(lang, "World Clock", "Jam Dunia");
 
+  const getClockParts = (tz: string) => {
+    try {
+      const parts = new Intl.DateTimeFormat("en-US", {
+        timeZone: tz,
+        hour: "numeric",
+        minute: "numeric",
+        hour12: false,
+      }).formatToParts(now);
+      const h = Number(parts.find((p) => p.type === "hour")?.value ?? now.getHours());
+      const m = Number(parts.find((p) => p.type === "minute")?.value ?? now.getMinutes());
+      return { hours: Number.isFinite(h) ? h : 0, minutes: Number.isFinite(m) ? m : 0 };
+    } catch {
+      return { hours: now.getHours(), minutes: now.getMinutes() };
+    }
+  };
+
+  const z1Parts = getClockParts(z1.tz);
+
   return (
     <>
       <Tooltip
@@ -71,42 +90,71 @@ export const JamDuniaNavbarModule: React.FC<NavbarModuleProps> = ({
         isLightMode={isLight}
         wrapperClassName={isVertical ? "w-full" : ""}
       >
-        <div
+        <IosFancyTrigger
           ref={anchorRef}
+          moduleId="jam_dunia"
+          variant={isCompact ? "compact" : "pill"}
+          isVertical={isVertical}
+          active={isOpen}
           onClick={handleToggle}
-          {...makeTriggerA11yProps(
-            handleToggle,
-            `${worldClockTitle}: ${z1.name} ${fmt(z1.tz)}, ${z2.name} ${fmt(z2.tz)}`,
-            isOpen
-          )}
-          className={`flex items-center cursor-pointer select-none transition-all ${TRIGGER_FOCUS_RING} ${
-            isCompact
-              ? isVertical
-                ? "gili-mod-compact gili-mod-vertical justify-center rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11]"
-                : "gili-mod-compact justify-center rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11]"
-              : "gili-mod-pill px-3 gap-2.5 rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.07]"
-          }`}
+          aria-label={`${worldClockTitle}: ${z1.name} ${fmt(z1.tz)}, ${z2.name} ${fmt(z2.tz)}`}
+          aria-expanded={isOpen}
+          aria-haspopup="dialog"
+          className={TRIGGER_FOCUS_RING}
+          backdrop={
+            isCompact ? (
+              <span
+                className="absolute -right-2 -bottom-2 w-7 h-7 rounded-full opacity-55 blur-[4px]"
+                style={{ background: "#fb923c" }}
+              />
+            ) : (
+              <span className="absolute inset-0 flex flex-col">
+                <span
+                  className="h-1/2 w-full"
+                  style={{
+                    background: "linear-gradient(180deg, #0b132b 0%, #1c315e 100%)",
+                  }}
+                />
+                <span
+                  className="h-[1px] w-full opacity-65"
+                  style={{ background: "linear-gradient(90deg, #94a3b8 0%, #fbbf24 65%, #fb923c 100%)" }}
+                />
+                <span
+                  className="flex-1 w-full"
+                  style={{
+                    background: "linear-gradient(180deg, #1f2937 0%, #111827 100%)",
+                  }}
+                />
+              </span>
+            )
+          }
         >
           {isCompact ? (
-            <Globe size={15} className="text-zinc-200" />
+            <span className="relative z-[1] flex items-center justify-center">
+              <IosAnalogMiniClock
+                hours={z1Parts.hours}
+                minutes={z1Parts.minutes}
+                size={31}
+              />
+            </span>
           ) : (
-            <>
-              <div className="flex flex-col leading-[1.15] min-w-0 max-w-[76px]">
-                <span className="text-[11px] font-bold text-white tabular-nums truncate">
-                  {z1.code} {fmt(z1.tz)}
+            <span className="relative z-[1] flex items-center gap-2.5">
+              <IosAnalogMiniClock
+                hours={z1Parts.hours}
+                minutes={z1Parts.minutes}
+                size={27}
+              />
+              <div className="flex flex-col leading-[1.08] min-w-0 max-w-[96px] text-left">
+                <span className="text-[13.5px] font-bold text-white tabular-nums truncate">
+                  {fmt(z1.tz)}
                 </span>
-                <span className="text-[9.5px] text-zinc-400 truncate">{z1.name}</span>
-              </div>
-              <span className={`w-[1px] h-[18px] shrink-0 ${isLight ? "bg-zinc-300" : "bg-zinc-700"}`} />
-              <div className="flex flex-col leading-[1.15] min-w-0 max-w-[76px]">
-                <span className="text-[11px] font-bold text-white tabular-nums truncate">
-                  {z2.code} {fmt(z2.tz)}
+                <span className="text-[9.5px] font-medium text-amber-100/85 truncate">
+                  {z1.name} · {z2.code}
                 </span>
-                <span className="text-[9.5px] text-zinc-400 truncate">{z2.name}</span>
               </div>
-            </>
+            </span>
           )}
-        </div>
+        </IosFancyTrigger>
       </Tooltip>
 
       <NavbarPopoverShell

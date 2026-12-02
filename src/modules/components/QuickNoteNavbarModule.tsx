@@ -4,7 +4,7 @@ import { NavbarModuleProps } from "../registry";
 import { NavbarPopoverShell, useNavbarIsLightSurface } from "./NavbarPopoverShell";
 import { Tooltip } from "../../components/ui/Tooltip";
 import { copyTextToClipboard } from "../../utils/clipboard";
-import { makeTriggerA11yProps, TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
+import { TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
 import { getNavbarTooltipSide, tx, useTaskbarLang } from "../../services/taskbarI18n";
 import {
   MINI_NOTES_STORAGE_KEY,
@@ -15,6 +15,7 @@ import {
   getMiniNoteDisplayText,
 } from "../../services/noteUtils";
 import { listenCrossWindowEvent } from "../../utils/crossWindowSync";
+import { IosFancyTrigger } from "./IosFancyCard";
 
 export const QuickNoteNavbarModule: React.FC<NavbarModuleProps> = ({
   view = "compact",
@@ -26,7 +27,7 @@ export const QuickNoteNavbarModule: React.FC<NavbarModuleProps> = ({
   const isVertical = config?.position === "left" || config?.position === "right";
   const isCompact = view === "compact" || isVertical;
   const [isOpen, setIsOpen] = useState(false);
-  const anchorRef = useRef<HTMLDivElement>(null);
+  const anchorRef = useRef<HTMLElement>(null);
   const [draft, setDraft] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [notes, setNotes] = useState<MiniNoteItem[]>(() => loadMiniNotes());
@@ -86,38 +87,56 @@ export const QuickNoteNavbarModule: React.FC<NavbarModuleProps> = ({
         isLightMode={isLight}
         wrapperClassName={isVertical ? "w-full" : undefined}
       >
-        <div
+        <IosFancyTrigger
           ref={anchorRef}
+          moduleId="catat_cepat"
+          variant={isCompact ? "compact" : "pill"}
+          isVertical={isVertical}
+          active={isOpen}
           onClick={handleToggle}
-          {...makeTriggerA11yProps(
-            handleToggle,
-            `${tx(lang, "Quick Note", "Catat cepat")} (${noteCountText})`,
-            isOpen
-          )}
-          className={`relative flex items-center cursor-pointer select-none transition-all ${TRIGGER_FOCUS_RING} ${
-            isCompact
-              ? `gili-mod-compact${isVertical ? " gili-mod-vertical" : ""} justify-center rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11]`
-              : "gili-mod-pill px-3 gap-2 rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.07]"
-          }`}
-        >
-          <FileText size={15} className="text-zinc-200 shrink-0" />
-          {isCompact ? (
-            notes.length > 0 && (
-              <span className="gili-mod-badge absolute top-[1px] right-[1px] px-1 h-[14px] rounded-full bg-amber-500 text-[8.5px] font-bold text-[#09090b] flex items-center justify-center tabular-nums pointer-events-none">
-                {notes.length}
-              </span>
-            )
-          ) : (
+          aria-label={`${tx(lang, "Quick Note", "Catat cepat")} (${noteCountText})`}
+          aria-expanded={isOpen}
+          aria-haspopup="dialog"
+          className={TRIGGER_FOCUS_RING}
+          backdrop={
             <>
-              <span className="text-[11.5px] text-zinc-200 truncate max-w-[95px]">
-                {notes[0] ? getMiniNoteDisplayText(notes[0]) : tx(lang, "Jot an idea...", "Catat ide...")}
-              </span>
-              <span className="text-[10px] px-1.5 py-0.5 rounded-[5px] bg-white/[0.07] text-zinc-300 font-mono shrink-0">
-                {notes.length > 0 ? noteCountText : tx(lang, "Quick", "Kilat")}
-              </span>
+              <span
+                className="absolute top-0 left-0 right-0 h-[6.5px]"
+                style={{ background: "linear-gradient(90deg, #facc15 0%, #eab308 100%)" }}
+              />
+              <span className="absolute top-[7px] bottom-0 left-[22px] w-[1px] bg-amber-300/15" />
+              <span
+                className="absolute inset-x-0 top-[11px] bottom-[3px] opacity-20"
+                style={{
+                  backgroundImage:
+                    "repeating-linear-gradient(to bottom, transparent 0px, transparent 6px, rgba(250,204,21,0.45) 6px, rgba(250,204,21,0.45) 7px)",
+                }}
+              />
             </>
+          }
+        >
+          {isCompact ? (
+            <span className="relative z-[1] flex flex-col items-center justify-center pt-1 leading-none">
+              <FileText size={13} className="text-amber-300 shrink-0" />
+              {notes.length > 0 && (
+                <span className="text-[8px] font-bold text-amber-200 tabular-nums mt-0.5">
+                  {notes.length}
+                </span>
+              )}
+            </span>
+          ) : (
+            <span className="relative z-[1] flex items-center gap-2.5 pt-1 pl-2 min-w-0">
+              <span className="text-[11.5px] font-medium text-amber-100/90 truncate max-w-[100px]">
+                {notes[0]
+                  ? getMiniNoteDisplayText(notes[0])
+                  : tx(lang, "Jot an idea...", "Catat ide...")}
+              </span>
+              <span className="w-[19px] h-[19px] rounded-full bg-amber-400/25 border border-amber-300/35 text-amber-200 flex items-center justify-center shrink-0">
+                <Plus size={11} />
+              </span>
+            </span>
           )}
-        </div>
+        </IosFancyTrigger>
       </Tooltip>
 
       <NavbarPopoverShell

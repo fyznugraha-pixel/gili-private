@@ -360,7 +360,7 @@ pub fn spawn_native_host_thread(
 #[cfg(windows)]
 mod win_host {
     use super::*;
-    use crate::config::{GRID_GAP_DP, GRID_SMALL_DP};
+    use crate::config::{BackgroundMode, GRID_GAP_DP, GRID_SMALL_DP};
     use crate::d2d_host::device::gpu::{D2DDeviceResources, MonitorSwapChain};
     use crate::d2d_host::inline_text::{
         apply_direct_edit_overlay, DirectInlineEdit, StickyEditField,
@@ -370,7 +370,8 @@ mod win_host {
     use windows::core::{w, HSTRING, PCWSTR};
     use windows::Win32::Foundation::{BOOL, HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
     use windows::Win32::Graphics::Gdi::{
-        EnumDisplayMonitors, GetMonitorInfoW, ScreenToClient, HDC, HMONITOR, MONITORINFOEXW,
+        CombineRgn, CreateRectRgn, DeleteObject, EnumDisplayMonitors, GetMonitorInfoW,
+        ScreenToClient, SetWindowRgn, HDC, HGDIOBJ, HMONITOR, HRGN, MONITORINFOEXW, RGN_OR,
     };
     use windows::Win32::System::DataExchange::{
         CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
@@ -479,6 +480,8 @@ mod win_host {
         last_visible: bool,
         last_board_mode: bool,
         last_owner_hwnd: isize,
+        last_rgn_rects: Option<Vec<[i32; 4]>>,
+        rgn_initialized: bool,
     }
 
     struct HostThreadState {
@@ -554,6 +557,122 @@ mod win_host {
                 cur = prev;
             }
             false
+        }
+    }
+
+    /// Computes physical pixel rectangles that should capture pointer input on a widget host surface.
+    /// Returns `None` when the full monitor surface must remain interactive (board, drag, inline edit),
+    /// or `Some(rects)` so all empty desktop areas pass clicks and right-clicks cross-process to Explorer.
+    pub(super) fn compute_surface_hit_region_rects(
+        items: &[WidgetRenderItem],
+        edit_mode: bool,
+        add_btn_rect: Option<RectF>,
+        board_visible: bool,
+        interactive_full_surface: bool,
+        high_contrast: bool,
+        text_scale_factor: f32,
+        dpi: f32,
+        mon_w_px: i32,
+        mon_h_px: i32,
+    ) -> Option<Vec<[i32; 4]>> {
+        if board_visible || interactive_full_surface {
+            return None;
+        }
+        let scale = dpi.max(96.0) / 96.0;
+        let max_w = mon_w_px.max(1);
+        let max_h = mon_h_px.max(1);
+        let mut rects: Vec<[i32; 4]> = Vec::with_capacity(items.len() * 3 + 1);
+        let push_rect = |out: &mut Vec<[i32; 4]>, rect: RectF, pad_dp: f32| {
+            let l = ((rect.x - pad_dp) * scale).floor() as i32;
+            let t = ((rect.y - pad_dp) * scale).floor() as i32;
+            let r = ((rect.x + rect.w + pad_dp) * scale).ceil() as i32;
+            let b = ((rect.y + rect.h + pad_dp) * scale).ceil() as i32;
+            let cl = l.clamp(0, max_w);
+            let ct = t.clamp(0, max_h);
+            let cr = r.clamp(0, max_w);
+            let cb = b.clamp(0, max_h);
+            if cr > cl && cb > ct {
+                out.push([cl, ct, cr, cb]);
+            }
+        };
+
+        for item in items {
+            let effective_frameless =
+                item.background_mode == BackgroundMode::None && !high_contrast;
+            let base = if effective_frameless {
+                item.visual_content_bounds()
+            } else {
+                item.frame
+            };
+            let pad_dp = if item.base_rotation_deg.abs() > 0.1 {
+                let theta =
+                    (item.base_rotation_deg.abs() + if edit_mode { 2.0 } else { 0.0 }).to_radians();
+                let max_half = base.w.max(base.h) * 0.5;
+                let rot_pad = max_half * (theta.cos() + theta.sin() - 1.0).max(0.0);
+                (rot_pad + 26.0).max(56.0)
+            } else if effective_frameless {
+                let extra_text =
+                    ((text_scale_factor.max(1.0) - 1.0) * base.h.max(base.w) * 0.25).min(48.0);
+                14.0 + extra_text
+            } else {
+                18.0
+            };
+            push_rect(&mut rects, base, pad_dp);
+
+            if effective_frameless && item.stack_count > 1 {
+                let stack_dots = RectF::new(
+                    item.frame.x + item.frame.w - 18.0,
+                    item.frame.y + item.frame.h * 0.5 - 32.0,
+                    20.0,
+                    64.0,
+                );
+                push_rect(&mut rects, stack_dots, 4.0);
+            }
+
+            if edit_mode {
+                let badge = RectF::new(base.x - 10.0, base.y - 10.0, 28.0, 28.0);
+                push_rect(&mut rects, badge, 4.0);
+            }
+        }
+
+        if edit_mode {
+            if let Some(btn) = add_btn_rect {
+                push_rect(&mut rects, btn, 6.0);
+            }
+        }
+
+        Some(rects)
+    }
+
+    /// Applies an OS-level window region so non-widget desktop coordinates bypass this HWND cross-process.
+    pub(super) unsafe fn apply_surface_window_region(hwnd: HWND, rects: &Option<Vec<[i32; 4]>>) {
+        match rects {
+            None => {
+                let _ = SetWindowRgn(hwnd, HRGN::default(), false);
+            }
+            Some(list) if list.is_empty() => {
+                let r = CreateRectRgn(0, 0, 0, 0);
+                if !r.is_invalid() && SetWindowRgn(hwnd, r, false) == 0 {
+                    let _ = DeleteObject(HGDIOBJ(r.0));
+                }
+            }
+            Some(list) => {
+                let first = list[0];
+                let combined = CreateRectRgn(first[0], first[1], first[2], first[3]);
+                if combined.is_invalid() {
+                    return;
+                }
+                for rc in &list[1..] {
+                    let tmp = CreateRectRgn(rc[0], rc[1], rc[2], rc[3]);
+                    if !tmp.is_invalid() {
+                        let _ = CombineRgn(combined, combined, tmp, RGN_OR);
+                        let _ = DeleteObject(HGDIOBJ(tmp.0));
+                    }
+                }
+                if SetWindowRgn(hwnd, combined, false) == 0 {
+                    let _ = DeleteObject(HGDIOBJ(combined.0));
+                }
+            }
         }
     }
 
@@ -1521,6 +1640,7 @@ mod win_host {
                 let mut reactivate_surface = false;
                 let mut deferred_ev: Option<(Arc<Mutex<HostSharedState>>, WidgetHostEvent)> = None;
                 let mut should_capture = false;
+                let mut expand_full_rgn = false;
 
                 HOST_STATE.with(|cell| {
                     let Ok(mut b) = cell.try_borrow_mut() else {
@@ -1650,6 +1770,7 @@ mod win_host {
                                             work_h_dip,
                                         });
                                         should_capture = true;
+                                        expand_full_rgn = true;
                                         FORCE_REDRAW_FLAG.store(true, Ordering::Relaxed);
                                     } else {
                                         st.pending_press = Some(PendingPress {
@@ -1671,15 +1792,27 @@ mod win_host {
                                             suppress_inline_edit: false,
                                         });
                                         should_capture = true;
+                                        expand_full_rgn = true;
                                         FORCE_REDRAW_FLAG.store(true, Ordering::Relaxed);
                                     }
                                 }
                             }
                         }
                     }
+                    if expand_full_rgn {
+                        if let Some(surf) = st.surfaces.iter_mut().find(|s| s.hwnd == hwnd) {
+                            surf.last_rgn_rects = None;
+                            surf.rgn_initialized = true;
+                        }
+                    }
                 });
 
                 // Execute Win32 calls & host events strictly OUTSIDE HOST_STATE borrow and shared lock
+                if expand_full_rgn {
+                    unsafe {
+                        apply_surface_window_region(hwnd, &None);
+                    }
+                }
                 if let Some((prev, prev_sh)) = close_prev_editor {
                     commit_direct_edit(&prev_sh, prev);
                 }
@@ -2657,6 +2790,9 @@ mod win_host {
             .map_err(|e| format!("CreateWindowExW monitor {} gagal: {e}", info.id))?
         };
         let dpi = unsafe { (GetDpiForWindow(hwnd) as f32).max(96.0) };
+        unsafe {
+            apply_surface_window_region(hwnd, &Some(Vec::new()));
+        }
         let swap = MonitorSwapChain::create(res, hwnd, info.width_px, info.height_px, dpi)?;
         Ok(MonitorSurface {
             info,
@@ -2667,6 +2803,8 @@ mod win_host {
             last_visible: false,
             last_board_mode: false,
             last_owner_hwnd: desktop_owner.map(|h| h.0 as isize).unwrap_or(0),
+            last_rgn_rects: Some(Vec::new()),
+            rgn_initialized: true,
         })
     }
 
@@ -3691,11 +3829,17 @@ mod win_host {
                                                         ),
                                                     )
                                                 });
+                                            let custom_ink = slot.active_widget().and_then(|w| {
+                                                crate::widgets::group_b::parse_sticky_custom_ink(
+                                                    &w.settings,
+                                                )
+                                            });
                                             apply_direct_edit_overlay(
                                                 &mut item,
                                                 active_edit,
                                                 &note_style,
                                                 paper_color,
+                                                custom_ink,
                                                 active_edit.caret_visible(now),
                                             );
                                         }
@@ -3798,6 +3942,51 @@ mod win_host {
                 });
             }
 
+            // Synchronize per-monitor window hit regions strictly outside HOST_STATE borrow
+            let mut rgn_updates: Vec<(HWND, Option<Vec<[i32; 4]>>)> = Vec::new();
+            HOST_STATE.with(|cell| {
+                if let Ok(mut b) = cell.try_borrow_mut() {
+                    if let Some(st) = b.as_mut() {
+                        let interactive_full = st.dragging.is_some() || st.pending_press.is_some();
+                        let hidden_region = !visible_now || (standby_paused && !board_visible);
+                        let (high_contrast, text_scale_factor) = st
+                            .shared
+                            .lock()
+                            .map(|sh| (sh.policy.high_contrast, sh.policy.text_scale_factor))
+                            .unwrap_or((false, 1.0));
+                        for surf in &mut st.surfaces {
+                            let desired = if hidden_region {
+                                Some(Vec::new())
+                            } else {
+                                let dpi = unsafe { (GetDpiForWindow(surf.hwnd) as f32).max(96.0) };
+                                compute_surface_hit_region_rects(
+                                    &surf.items,
+                                    edit_mode,
+                                    surf.add_btn_rect,
+                                    board_visible,
+                                    interactive_full,
+                                    high_contrast,
+                                    text_scale_factor,
+                                    dpi,
+                                    surf.info.width_px as i32,
+                                    surf.info.height_px as i32,
+                                )
+                            };
+                            if !surf.rgn_initialized || surf.last_rgn_rects != desired {
+                                surf.last_rgn_rects = desired.clone();
+                                surf.rgn_initialized = true;
+                                rgn_updates.push((surf.hwnd, desired));
+                            }
+                        }
+                    }
+                }
+            });
+            for (rgn_hwnd, rgn_rects) in rgn_updates {
+                unsafe {
+                    apply_surface_window_region(rgn_hwnd, &rgn_rects);
+                }
+            }
+
             // Handle GPU device lost cleanly (sleep, RDP, GPU switch) without hitting WINDOW_ALREADY_COMPOSED
             if device_lost {
                 // First release every old IDCompositionTarget and commit so CreateTargetForHwnd succeeds
@@ -3895,5 +4084,257 @@ mod tests {
             canonical_slot_monitor_id(r"\\.\DISPLAY2", false),
             r"\\.\DISPLAY2"
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn hit_region_rects_cover_only_widgets_and_scale_with_dpi() {
+        use crate::config::{BackgroundMode, RgbaColor, WidgetVisualStyle};
+        use crate::layout::SceneNode;
+
+        let make_item = |bg: BackgroundMode, frame: RectF, rot: f32| WidgetRenderItem {
+            slot_id: "s1".into(),
+            widget_type: "clock".into(),
+            frame,
+            visual_style: WidgetVisualStyle::Modern,
+            background_mode: bg,
+            card_fill: None,
+            card_gradient: None,
+            inner_border: None,
+            accent_color: RgbaColor::new(56, 130, 246, 1.0),
+            shadow_enabled: true,
+            halo_enabled: false,
+            shadow_color: RgbaColor::new(0, 0, 0, 0.5),
+            font_family: "Segoe UI".into(),
+            text_scale: 1.0,
+            nodes: vec![SceneNode::RoundedRect {
+                rect: RectF::new(frame.x + 20.0, frame.y + 10.0, 120.0, 60.0),
+                radius: 8.0,
+                smoothing: 0.6,
+                fill: Some(RgbaColor::new(255, 255, 255, 1.0)),
+                stroke: None,
+                interactive_action: None,
+            }],
+            content_hit_rects: Vec::new(),
+            stack_count: 1,
+            stack_index: 0,
+            edit_jiggle_deg: 0.0,
+            base_rotation_deg: rot,
+            scale: 1.0,
+            opacity: 1.0,
+        };
+
+        // Empty desktop must produce an empty rect list so all clicks reach Explorer
+        assert_eq!(
+            win_host::compute_surface_hit_region_rects(
+                &[],
+                false,
+                None,
+                false,
+                false,
+                false,
+                1.0,
+                144.0,
+                2880,
+                1620,
+            ),
+            Some(Vec::new())
+        );
+
+        // Board visible / interactive drag returns None (full surface)
+        assert_eq!(
+            win_host::compute_surface_hit_region_rects(
+                &[],
+                false,
+                None,
+                true,
+                false,
+                false,
+                1.0,
+                144.0,
+                2880,
+                1620,
+            ),
+            None
+        );
+        assert_eq!(
+            win_host::compute_surface_hit_region_rects(
+                &[],
+                false,
+                None,
+                false,
+                true,
+                false,
+                1.0,
+                144.0,
+                2880,
+                1620,
+            ),
+            None
+        );
+
+        // 150% DPI (144) card widget uses 18dp pad scaled by 1.5x
+        let card = make_item(
+            BackgroundMode::Solid,
+            RectF::new(100.0, 200.0, 200.0, 100.0),
+            0.0,
+        );
+        let rects = win_host::compute_surface_hit_region_rects(
+            &[card],
+            false,
+            None,
+            false,
+            false,
+            false,
+            1.0,
+            144.0,
+            2880,
+            1620,
+        )
+        .expect("card region");
+        assert_eq!(rects, vec![[123, 273, 477, 477]]);
+
+        // Frameless widget shrinks hit region tightly to visual_content_bounds + 14dp
+        let frameless = make_item(
+            BackgroundMode::None,
+            RectF::new(100.0, 200.0, 200.0, 100.0),
+            0.0,
+        );
+        let f_rects = win_host::compute_surface_hit_region_rects(
+            &[frameless.clone()],
+            false,
+            None,
+            false,
+            false,
+            false,
+            1.0,
+            96.0,
+            1920,
+            1080,
+        )
+        .expect("frameless region");
+        assert_eq!(f_rects, vec![[102, 192, 258, 288]]);
+
+        // High contrast promotes frameless widgets to full card bounds; stack_count > 1 covers dots
+        let hc_rects = win_host::compute_surface_hit_region_rects(
+            &[frameless.clone()],
+            false,
+            None,
+            false,
+            false,
+            true,
+            1.0,
+            96.0,
+            1920,
+            1080,
+        )
+        .expect("high contrast region");
+        assert_eq!(hc_rects, vec![[82, 182, 318, 318]]);
+
+        let mut stacked = frameless.clone();
+        stacked.stack_count = 3;
+        let stack_rects = win_host::compute_surface_hit_region_rects(
+            &[stacked],
+            false,
+            None,
+            false,
+            false,
+            false,
+            1.0,
+            96.0,
+            1920,
+            1080,
+        )
+        .expect("stacked region");
+        assert_eq!(stack_rects.len(), 2);
+
+        // Large rotated sticky note (336x336, 8 deg) reserves >= 56dp padding for corners/tape/shadow
+        let sticky = make_item(
+            BackgroundMode::Solid,
+            RectF::new(400.0, 200.0, 336.0, 336.0),
+            -8.0,
+        );
+        let sticky_rects = win_host::compute_surface_hit_region_rects(
+            &[sticky],
+            false,
+            None,
+            false,
+            false,
+            false,
+            1.0,
+            96.0,
+            1920,
+            1080,
+        )
+        .expect("sticky region");
+        assert!(sticky_rects[0][0] <= 400 - 56 && sticky_rects[0][2] >= 736 + 56);
+
+        // Edit mode adds remove badge + gallery add button
+        let edit_rects = win_host::compute_surface_hit_region_rects(
+            &[frameless],
+            true,
+            Some(RectF::new(1744.0, 24.0, 148.0, 36.0)),
+            false,
+            false,
+            false,
+            1.0,
+            96.0,
+            1920,
+            1080,
+        )
+        .expect("edit region");
+        assert_eq!(edit_rects.len(), 3);
+        assert_eq!(edit_rects[2], [1738, 18, 1898, 66]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn direct_comp_surface_with_window_region_passes_empty_desktop_clicks_cross_thread() {
+        use windows::core::w;
+        use windows::Win32::Foundation::{HWND, POINT};
+        use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, WindowFromPoint, HMENU, WS_EX_NOACTIVATE,
+            WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
+        };
+
+        unsafe {
+            let hinst = GetModuleHandleW(None).unwrap_or_default();
+            let hwnd = CreateWindowExW(
+                WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP,
+                w!("STATIC"),
+                w!("GiliRegionProbe"),
+                WS_POPUP | WS_VISIBLE,
+                100,
+                100,
+                200,
+                200,
+                HWND::default(),
+                HMENU::default(),
+                hinst,
+                None,
+            )
+            .expect("create probe HWND");
+
+            // Clip interactive region to a 60x60 widget inside the 200x200 monitor surface
+            win_host::apply_surface_window_region(hwnd, &Some(vec![[20, 20, 80, 80]]));
+            let hwnd_raw = hwnd.0 as isize;
+
+            let (hit_inside, hit_outside) = std::thread::spawn(move || {
+                let target = HWND(hwnd_raw as *mut std::ffi::c_void);
+                let inside = WindowFromPoint(POINT { x: 145, y: 145 }) == target;
+                let outside = WindowFromPoint(POINT { x: 240, y: 240 }) == target;
+                (inside, outside)
+            })
+            .join()
+            .expect("cross-thread probe");
+
+            let _ = DestroyWindow(hwnd);
+            assert!(hit_inside, "widget rect must remain clickable");
+            assert!(
+                !hit_outside,
+                "outside empty desktop coordinates must pass through cross-thread to Explorer"
+            );
+        }
     }
 }

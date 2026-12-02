@@ -1,13 +1,15 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { ExternalLink, Hourglass, RotateCcw } from "lucide-react";
+import { ExternalLink, RotateCcw } from "lucide-react";
 import { NavbarModuleProps } from "../registry";
 import { NavbarPopoverShell, useNavbarIsLightSurface } from "./NavbarPopoverShell";
 import { Tooltip } from "../../components/ui/Tooltip";
 import { getLocalDateKey } from "../../utils/dateTime";
-import { makeTriggerA11yProps, TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
+import { TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
 import { getNavbarTooltipSide, tx, useTaskbarLang } from "../../services/taskbarI18n";
 import type { Language } from "../../services/i18n";
+import { IosFancyTrigger } from "./IosFancyCard";
+import { IosMultiBarChart, IosSegmentedStorageRing } from "./iosFancyVisuals";
 
 const SCREEN_TIME_OFFSET_KEY = "gili_screen_time_offset_v1";
 const TARGET_DAILY_SECONDS = 4 * 3600;
@@ -72,7 +74,7 @@ export const ScreenTimeNavbarModule: React.FC<NavbarModuleProps> = ({
   const [offsetStore, setOffsetStore] = useState<ScreenTimeOffsetStore>(() =>
     loadOffsetStore(getLocalDateKey())
   );
-  const anchorRef = useRef<HTMLDivElement>(null);
+  const anchorRef = useRef<HTMLElement>(null);
 
   const loadScreenTime = useCallback(async () => {
     try {
@@ -116,6 +118,20 @@ export const ScreenTimeNavbarModule: React.FC<NavbarModuleProps> = ({
     setIsOpen((v) => !v);
   };
 
+  const awakePct =
+    windowsInfo.uptime_awake_seconds > 0
+      ? Math.min(100, Math.round((windowsInfo.uptime_awake_seconds / (TARGET_DAILY_SECONDS * 1.5)) * 100))
+      : pct;
+  const screenBars = [
+    { pct: Math.max(20, Math.round(pct * 0.45)), color: "#38bdf8" },
+    { pct: Math.max(20, Math.round(pct * 0.72)), color: "#818cf8" },
+    { pct: Math.max(20, pct), color: "#fb923c" },
+    { pct: Math.max(20, awakePct), color: "#34d399" },
+    { pct: Math.max(20, Math.round(pct * 0.65)), color: "#38bdf8" },
+    { pct: Math.max(20, Math.round(awakePct * 0.85)), color: "#f472b6" },
+    { pct: Math.max(20, Math.round(pct * 0.9)), color: "#fbbf24" },
+  ];
+
   return (
     <>
       <Tooltip
@@ -129,32 +145,37 @@ export const ScreenTimeNavbarModule: React.FC<NavbarModuleProps> = ({
         isLightMode={isLight}
         wrapperClassName={isVertical ? "w-full" : undefined}
       >
-        <div
+        <IosFancyTrigger
           ref={anchorRef}
+          moduleId="waktu_layar"
+          variant={isCompact ? "compact" : "pill"}
+          isVertical={isVertical}
+          active={isOpen}
           onClick={handleToggle}
-          {...makeTriggerA11yProps(
-            handleToggle,
-            tx(lang, `Screen time ${formatted}`, `Waktu layar ${formatted}`),
-            isOpen
-          )}
-          className={`flex items-center cursor-pointer select-none transition-all ${TRIGGER_FOCUS_RING} ${
-            isCompact
-              ? `gili-mod-compact${isVertical ? " gili-mod-vertical" : ""} justify-center rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11]`
-              : "gili-mod-pill px-3 gap-2 rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.07]"
-          }`}
+          aria-label={tx(lang, `Screen time ${formatted}`, `Waktu layar ${formatted}`)}
+          aria-expanded={isOpen}
+          aria-haspopup="dialog"
+          className={TRIGGER_FOCUS_RING}
         >
-          <Hourglass size={15} className="text-sky-400 shrink-0" />
-          {!isCompact && (
-            <div className="flex flex-col leading-[1.15] min-w-0 max-w-[100px]">
-              <span className="text-[12px] font-bold text-white tabular-nums truncate">
+          {isCompact ? (
+            <span className="relative z-[1] flex flex-col items-center justify-center leading-none">
+              <IosMultiBarChart bars={screenBars.slice(0, 5)} height={14} barWidth={3} gap={1.5} />
+              <span className="text-[8px] font-bold text-white tabular-nums mt-0.5">
                 {formatted}
               </span>
-              <span className="text-[10px] text-zinc-300 truncate">
-                {tx(lang, "Screen time", "Waktu layar")}
+            </span>
+          ) : (
+            <span className="relative z-[1] flex items-center gap-3">
+              <span className="flex flex-col justify-center gap-0.5 leading-none">
+                <span className="text-[11.5px] font-bold text-white tabular-nums">
+                  {formatted}
+                </span>
+                <IosMultiBarChart bars={screenBars} height={11} barWidth={4} gap={2} />
               </span>
-            </div>
+              <IosSegmentedStorageRing usedPct={Math.max(15, pct)} size={23} />
+            </span>
           )}
-        </div>
+        </IosFancyTrigger>
       </Tooltip>
 
       <NavbarPopoverShell

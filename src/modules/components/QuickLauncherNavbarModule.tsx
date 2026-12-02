@@ -1,12 +1,13 @@
 import React, { useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { ArrowUpRight, FolderOpen, Terminal, Zap } from "lucide-react";
+import { ArrowUpRight, FolderOpen, Terminal } from "lucide-react";
 import { NavbarModuleProps } from "../registry";
 import { NavbarPopoverShell, useNavbarIsLightSurface } from "./NavbarPopoverShell";
 import { Tooltip } from "../../components/ui/Tooltip";
 import { launchSystemTarget } from "../../services/taskbarLaunchService";
-import { makeTriggerA11yProps, TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
+import { TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
 import { getNavbarTooltipSide, tx, useTaskbarLang } from "../../services/taskbarI18n";
+import { IosFancyTrigger } from "./IosFancyCard";
 
 const LAUNCHER_HISTORY_KEY = "gili_launcher_history_v1";
 
@@ -49,7 +50,7 @@ export const QuickLauncherNavbarModule: React.FC<NavbarModuleProps> = ({
   const [isOpen, setIsOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [history, setHistory] = useState<string[]>(loadHistory);
-  const anchorRef = useRef<HTMLDivElement>(null);
+  const anchorRef = useRef<HTMLElement>(null);
 
   const runTarget = async (rawTarget: string) => {
     const target = normalizeTarget(rawTarget);
@@ -79,35 +80,42 @@ export const QuickLauncherNavbarModule: React.FC<NavbarModuleProps> = ({
         isLightMode={isLight}
         wrapperClassName={isVertical ? "w-full" : undefined}
       >
-        <div
+        <IosFancyTrigger
           ref={anchorRef}
+          moduleId="peluncur_cepat"
+          variant={isCompact ? "compact" : "pill"}
+          isVertical={isVertical}
+          active={isOpen}
           onClick={handleToggle}
-          {...makeTriggerA11yProps(
-            handleToggle,
-            tx(lang, "Quick launcher", "Peluncur cepat"),
-            isOpen
-          )}
-          className={`flex items-center cursor-pointer select-none transition-all ${TRIGGER_FOCUS_RING} ${
-            isCompact
-              ? `gili-mod-compact${isVertical ? " gili-mod-vertical" : ""} justify-center rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11]`
-              : "gili-mod-pill px-3 gap-2 rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.07]"
-          }`}
+          aria-label={tx(lang, "Quick launcher", "Peluncur cepat")}
+          aria-expanded={isOpen}
+          aria-haspopup="dialog"
+          className={TRIGGER_FOCUS_RING}
         >
-          <Zap
-            size={16}
-            className={`${isLight ? "text-amber-600" : "text-yellow-400"} shrink-0`}
-          />
-          {!isCompact && (
-            <>
-              <span className="text-[11.5px] text-zinc-300 max-w-[95px] truncate">
-                {tx(lang, "Quick open...", "Buka cepat...")}
+          {isCompact ? (
+            <span className="relative z-[1] grid grid-cols-2 gap-[2.5px]">
+              <span className="w-[8.5px] h-[8.5px] rounded-[2.5px] bg-[#60a5fa]" />
+              <span className="w-[8.5px] h-[8.5px] rounded-[2.5px] bg-[#f472b6]" />
+              <span className="w-[8.5px] h-[8.5px] rounded-[2.5px] bg-[#fbbf24]" />
+              <span className="w-[8.5px] h-[8.5px] rounded-[2.5px] bg-[#34d399]" />
+            </span>
+          ) : (
+            <span className="relative z-[1] flex items-center gap-2 min-w-0">
+              <span className="grid grid-cols-2 gap-[2px] p-1 rounded-[7px] bg-white/[0.12] border border-white/15 shrink-0">
+                <span className="w-[6px] h-[6px] rounded-[2px] bg-[#60a5fa]" />
+                <span className="w-[6px] h-[6px] rounded-[2px] bg-[#f472b6]" />
+                <span className="w-[6px] h-[6px] rounded-[2px] bg-[#fbbf24]" />
+                <span className="w-[6px] h-[6px] rounded-[2px] bg-[#34d399]" />
               </span>
-              <span className="text-[9.5px] font-medium px-1.5 py-0.5 rounded-[5px] bg-white/[0.09] text-zinc-300 shrink-0">
-                Run / Web
+              <span className="text-[12px] font-bold text-white truncate">
+                {tx(lang, "Quick", "Quick")}
               </span>
-            </>
+              <span className="text-[9.5px] font-semibold px-1.5 py-0.5 rounded-[5px] bg-white/[0.1] border border-white/15 text-zinc-200 shrink-0">
+                Run
+              </span>
+            </span>
           )}
-        </div>
+        </IosFancyTrigger>
       </Tooltip>
 
       <NavbarPopoverShell

@@ -1,12 +1,14 @@
 import React, { useState, useEffect, useRef } from "react";
-import { Cpu, Activity, Trash2 } from "lucide-react";
+import { Activity, Trash2 } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { NavbarModuleProps } from "../registry";
 import { useSharedSystemMetrics } from "../../services/systemMetricsService";
 import { NavbarPopoverShell, useNavbarIsLightSurface } from "./NavbarPopoverShell";
 import { Tooltip } from "../../components/ui/Tooltip";
-import { makeTriggerA11yProps, TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
+import { TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
 import { getNavbarTooltipSide, tx, useTaskbarLang } from "../../services/taskbarI18n";
+import { IosFancyTrigger } from "./IosFancyCard";
+import { IosAreaSparkline } from "./iosFancyVisuals";
 
 interface ClearTempResult {
   freed_bytes: number;
@@ -24,7 +26,7 @@ export const SystemNavbarModule: React.FC<NavbarModuleProps> = ({
   const isVertical = config?.position === "left" || config?.position === "right";
   const isCompact = view === "compact" || isVertical;
   const [isOpen, setIsOpen] = useState(false);
-  const anchorRef = useRef<HTMLDivElement>(null);
+  const anchorRef = useRef<HTMLElement>(null);
   const metrics = useSharedSystemMetrics();
   const cpu = metrics ? Math.round(metrics.cpu_usage) : null;
   const ram = metrics ? Math.round(metrics.mem_usage) : null;
@@ -35,7 +37,7 @@ export const SystemNavbarModule: React.FC<NavbarModuleProps> = ({
     if (cpu === null) return;
     setHistory((prev) => {
       const next = [...prev, Math.max(4, Math.min(100, cpu))];
-      return next.slice(-6);
+      return next.slice(-12);
     });
   }, [cpu]);
 
@@ -54,10 +56,10 @@ export const SystemNavbarModule: React.FC<NavbarModuleProps> = ({
     }
   };
 
-  const bars =
-    history.length >= 6
+  const sparkValues =
+    history.length >= 12
       ? history
-      : [...Array(6 - history.length).fill(cpu ?? 8), ...history];
+      : [...Array(12 - history.length).fill(cpu ?? 8), ...history];
   const cpuLabel = cpu !== null ? `${cpu}%` : "--";
   const ramLabel = ram !== null ? `${ram}%` : "--";
   const handleToggle = () => setIsOpen((v) => !v);
@@ -72,51 +74,42 @@ export const SystemNavbarModule: React.FC<NavbarModuleProps> = ({
         isLightMode={isLight}
         wrapperClassName={isVertical ? "w-full" : undefined}
       >
-        <div
+        <IosFancyTrigger
           ref={anchorRef}
+          moduleId="pantau_sistem"
+          variant={isCompact ? "compact" : "pill"}
+          isVertical={isVertical}
+          active={isOpen}
           onClick={handleToggle}
-          {...makeTriggerA11yProps(
-            handleToggle,
-            `${systemTitle}: CPU ${cpuLabel}, RAM ${ramLabel}`,
-            isOpen
-          )}
-          className={`relative flex items-center cursor-pointer select-none transition-all ${TRIGGER_FOCUS_RING} ${
-            isCompact
-              ? `relative gili-mod-compact${isVertical ? " gili-mod-vertical" : ""} justify-center rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11]`
-              : "gili-mod-pill px-3 gap-2.5 rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.07]"
-          }`}
+          aria-label={`${systemTitle}: CPU ${cpuLabel}, RAM ${ramLabel}`}
+          aria-expanded={isOpen}
+          aria-haspopup="dialog"
+          className={TRIGGER_FOCUS_RING}
+          backdrop={
+            <IosAreaSparkline
+              values={sparkValues}
+              color="#34d399"
+              maxVal={100}
+            />
+          }
         >
           {isCompact ? (
-            <>
-              <Cpu size={15} className="text-zinc-200" />
-              <span className="gili-mod-badge absolute top-[1px] right-[1px] px-1 h-[14px] rounded-full bg-[#10b981] text-[8.5px] font-bold text-[#052e16] flex items-center justify-center shadow tabular-nums pointer-events-none">
+            <span className="relative z-[1] flex items-center justify-center h-full pb-1.5 leading-none">
+              <span className="text-[10.5px] font-bold text-white tabular-nums drop-shadow">
                 {cpuLabel}
               </span>
-            </>
+            </span>
           ) : (
-            <>
-              <div className="flex items-end gap-[2px] h-[15px] shrink-0">
-                {bars.map((val, idx) => (
-                  <i
-                    key={idx}
-                    style={{ height: `${Math.max(3, Math.round((val / 100) * 15))}px` }}
-                    className={`w-[2.5px] rounded-[1px] transition-all duration-300 ${
-                      idx === bars.length - 1 ? "bg-[#34d399]" : "bg-[#10b981]"
-                    }`}
-                  />
-                ))}
-              </div>
-              <div className="flex flex-col leading-[1.15] min-w-0 max-w-[100px]">
-                <span className="text-[11.5px] font-bold text-white tabular-nums truncate">
-                  CPU {cpuLabel}
-                </span>
-                <span className="text-[10px] text-zinc-400 tabular-nums truncate">
-                  RAM {ramLabel}
-                </span>
-              </div>
-            </>
+            <span className="relative z-[1] flex items-start justify-between gap-4 w-full h-full pt-1.5 min-w-[106px]">
+              <span className="text-[10.5px] font-bold text-emerald-100 tabular-nums leading-none">
+                CPU <span className="text-white">{cpuLabel}</span>
+              </span>
+              <span className="text-[10.5px] font-bold text-emerald-100/90 tabular-nums leading-none">
+                RAM <span className="text-white">{ramLabel}</span>
+              </span>
+            </span>
           )}
-        </div>
+        </IosFancyTrigger>
       </Tooltip>
 
       <NavbarPopoverShell

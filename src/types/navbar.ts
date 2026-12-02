@@ -29,6 +29,17 @@ export interface NavbarModuleConfig {
   group: 1 | 2 | 3;
   enabled: boolean;
   view: NavbarModuleView;
+  fwZone?: NavbarFullWidthAlign;
+}
+
+export function resolveModuleFullWidthZone(
+  mod: Pick<NavbarModuleConfig, "group" | "fwZone">,
+  align: NavbarFullWidthAlign
+): NavbarFullWidthAlign {
+  if (mod.fwZone === "left" || mod.fwZone === "center" || mod.fwZone === "right") {
+    return mod.fwZone;
+  }
+  return (mod.group || 2) === 3 ? "right" : align;
 }
 
 export interface NavbarConfig {

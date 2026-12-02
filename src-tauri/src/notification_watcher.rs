@@ -1,12 +1,14 @@
 use std::collections::{HashSet, VecDeque};
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
+use std::time::Duration;
 
 const MAX_SEEN_IDS: usize = 2048;
 
 static WATCHER_STARTED: AtomicBool = AtomicBool::new(false);
 static ACCESS_RECHECK_REQUESTED: AtomicBool = AtomicBool::new(false);
 static WAKE_EVENT_RAW: AtomicIsize = AtomicIsize::new(0);
+static WNF_EVENT_RAW: AtomicIsize = AtomicIsize::new(0);
+static WNF_LAST_STAMP: AtomicU32 = AtomicU32::new(0);
 
 #[derive(serde::Serialize, Clone, Debug, PartialEq, Eq)]
 pub struct RealNotifPayload {
@@ -100,57 +102,32 @@ impl SeenNotificationTracker {
     }
 }
 
-/// Prevents self-triggered `wpndatabase.db-wal` writes from causing a feedback loop in fallback mode.
-#[derive(Debug, Default)]
-pub(crate) struct FallbackSyncGuard {
-    last_sync: Option<Instant>,
-    empty_streak: u32,
-    suppress_until: Option<Instant>,
+/// Snapshot of SQLite's 48-byte WAL-index header (`wpndatabase.db-shm`).
+/// WpnUserService keeps the WAL/SHM handles open, so NTFS directory watches never fire on
+/// incoming toasts, whereas these RAM-cached header fields update immediately on every commit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct WpnShmSignature {
+    pub i_change: u32,
+    pub mx_frame: u32,
+    pub frame_cksum1: u32,
+    pub frame_cksum2: u32,
+    pub salt1: u32,
+    pub salt2: u32,
 }
 
-impl FallbackSyncGuard {
-    pub(crate) fn new() -> Self {
-        Self::default()
-    }
-
-    fn cooldown(&self) -> Duration {
-        match self.empty_streak {
-            0 => Duration::from_secs(3),
-            1 => Duration::from_secs(10),
-            _ => Duration::from_secs(30),
+impl WpnShmSignature {
+    pub(crate) fn from_header_bytes(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() < 40 {
+            return None;
         }
-    }
-
-    pub(crate) fn remaining_wait(&self, now: Instant) -> Option<Duration> {
-        let suppress_rem = self
-            .suppress_until
-            .filter(|&until| now < until)
-            .map(|until| until.duration_since(now));
-        let cooldown_rem = self.last_sync.and_then(|prev| {
-            let elapsed = now.saturating_duration_since(prev);
-            let cd = self.cooldown();
-            (elapsed < cd).then(|| cd - elapsed)
-        });
-        match (suppress_rem, cooldown_rem) {
-            (Some(a), Some(b)) => Some(a.max(b)),
-            (Some(a), None) => Some(a),
-            (None, Some(b)) => Some(b),
-            (None, None) => None,
-        }
-    }
-
-    pub(crate) fn can_sync(&self, now: Instant) -> bool {
-        self.remaining_wait(now).is_none()
-    }
-
-    pub(crate) fn record_sync(&mut self, now: Instant, found_new: bool) {
-        self.last_sync = Some(now);
-        self.suppress_until = Some(now + Duration::from_secs(2));
-        if found_new {
-            self.empty_streak = 0;
-        } else {
-            self.empty_streak = self.empty_streak.saturating_add(1);
-        }
+        Some(Self {
+            i_change: u32::from_le_bytes(bytes[8..12].try_into().ok()?),
+            mx_frame: u32::from_le_bytes(bytes[16..20].try_into().ok()?),
+            frame_cksum1: u32::from_le_bytes(bytes[24..28].try_into().ok()?),
+            frame_cksum2: u32::from_le_bytes(bytes[28..32].try_into().ok()?),
+            salt1: u32::from_le_bytes(bytes[32..36].try_into().ok()?),
+            salt2: u32::from_le_bytes(bytes[36..40].try_into().ok()?),
+        })
     }
 }
 
@@ -197,7 +174,10 @@ pub fn notify_access_changed() {
 #[cfg(windows)]
 mod win_impl {
     use super::*;
-    use std::os::windows::ffi::OsStrExt;
+    use std::fs::OpenOptions;
+    use std::io::Read;
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::path::{Path, PathBuf};
     use std::sync::{Arc, Mutex};
     use tauri::Emitter;
     use windows::core::{HSTRING, PCWSTR};
@@ -206,18 +186,73 @@ mod win_impl {
         UserNotificationListener, UserNotificationListenerAccessStatus,
     };
     use windows::UI::Notifications::{
-        NotificationKinds, UserNotification, UserNotificationChangedEventArgs,
+        NotificationBinding, NotificationKinds, UserNotification, UserNotificationChangedEventArgs,
         UserNotificationChangedKind,
     };
     use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT};
-    use windows::Win32::Storage::FileSystem::{
-        FindCloseChangeNotification, FindFirstChangeNotificationW, FindNextChangeNotification,
-        FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_CHANGE_SIZE,
-    };
     use windows::Win32::System::Com::COINIT_MULTITHREADED;
     use windows::Win32::System::Threading::{
-        CreateEventW, WaitForMultipleObjects, WaitForSingleObject, INFINITE,
+        CreateEventW, SetEvent, WaitForMultipleObjects, WaitForSingleObject, INFINITE,
     };
+
+    // WNF_SHEL_NOTIFICATIONS: published by Windows Shell / WpnUserService whenever
+    // Action Center notifications are added, replaced, or removed.
+    const WNF_SHEL_NOTIFICATIONS: u64 = 0x0D83063EA3BC1035;
+    const FILE_SHARE_ALL: u32 = 0x1 | 0x2 | 0x4;
+
+    type WnfUserCallback = unsafe extern "system" fn(
+        state_name: u64,
+        change_stamp: u32,
+        type_id: *const std::ffi::c_void,
+        callback_context: *mut std::ffi::c_void,
+        buffer: *const std::ffi::c_void,
+        length: u32,
+    ) -> i32;
+
+    #[link(name = "ntdll")]
+    extern "system" {
+        fn NtQueryWnfStateData(
+            state_name: *const u64,
+            type_id: *const std::ffi::c_void,
+            explicit_scope: *const std::ffi::c_void,
+            change_stamp: *mut u32,
+            buffer: *mut u8,
+            buffer_size: *mut u32,
+        ) -> i32;
+
+        fn RtlSubscribeWnfStateChangeNotification(
+            subscription: *mut *mut std::ffi::c_void,
+            state_name: u64,
+            change_stamp: u32,
+            callback: WnfUserCallback,
+            callback_context: *mut std::ffi::c_void,
+            type_id: *const std::ffi::c_void,
+            serialization_group: u32,
+            unknown: u32,
+        ) -> i32;
+
+        fn RtlUnsubscribeWnfNotificationWaitForCompletion(
+            subscription: *mut std::ffi::c_void,
+        ) -> i32;
+    }
+
+    unsafe extern "system" fn wnf_notif_callback(
+        _state_name: u64,
+        change_stamp: u32,
+        _type_id: *const std::ffi::c_void,
+        _callback_context: *mut std::ffi::c_void,
+        _buffer: *const std::ffi::c_void,
+        _length: u32,
+    ) -> i32 {
+        let prev = WNF_LAST_STAMP.swap(change_stamp, Ordering::AcqRel);
+        if prev != change_stamp {
+            let raw = WNF_EVENT_RAW.load(Ordering::Acquire);
+            if raw != 0 {
+                let _ = SetEvent(HANDLE(raw as *mut std::ffi::c_void));
+            }
+        }
+        0
+    }
 
     struct HandleGuard(HANDLE);
     impl Drop for HandleGuard {
@@ -225,6 +260,77 @@ mod win_impl {
             if !self.0.is_invalid() && !self.0.0.is_null() {
                 unsafe {
                     let _ = CloseHandle(self.0);
+                }
+            }
+        }
+    }
+
+    struct WnfSubscription {
+        handle: *mut std::ffi::c_void,
+    }
+
+    impl WnfSubscription {
+        fn subscribe(wnf_event: HANDLE) -> Option<Self> {
+            let mut initial_stamp: u32 = 0;
+            let mut buf = [0u8; 16];
+            let mut buf_size = buf.len() as u32;
+            let query_status = unsafe {
+                NtQueryWnfStateData(
+                    &WNF_SHEL_NOTIFICATIONS,
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    &mut initial_stamp,
+                    buf.as_mut_ptr(),
+                    &mut buf_size,
+                )
+            };
+            let seed_stamp = if query_status == 0 { initial_stamp } else { 0 };
+            WNF_LAST_STAMP.store(seed_stamp, Ordering::Release);
+            WNF_EVENT_RAW.store(wnf_event.0 as isize, Ordering::Release);
+
+            let mut sub: *mut std::ffi::c_void = std::ptr::null_mut();
+            let status = unsafe {
+                RtlSubscribeWnfStateChangeNotification(
+                    &mut sub,
+                    WNF_SHEL_NOTIFICATIONS,
+                    seed_stamp,
+                    wnf_notif_callback,
+                    std::ptr::null_mut(),
+                    std::ptr::null(),
+                    0,
+                    0,
+                )
+            };
+            if status == 0 && !sub.is_null() {
+                Some(Self { handle: sub })
+            } else {
+                WNF_EVENT_RAW.store(0, Ordering::Release);
+                None
+            }
+        }
+    }
+
+    impl Drop for WnfSubscription {
+        fn drop(&mut self) {
+            // Clear the event handle BEFORE unsubscribing so no new callback can signal it,
+            // then wait synchronously for any in-flight callback to finish before CloseHandle.
+            WNF_EVENT_RAW.store(0, Ordering::Release);
+            if !self.handle.is_null() {
+                unsafe {
+                    let _ = RtlUnsubscribeWnfNotificationWaitForCompletion(self.handle);
+                }
+            }
+        }
+    }
+
+    fn collect_binding_text(binding: &NotificationBinding, lines: &mut Vec<String>) {
+        if let Ok(elements) = binding.GetTextElements() {
+            if let Ok(count) = elements.Size() {
+                lines.reserve(count as usize);
+                for i in 0..count {
+                    if let Ok(elem) = elements.GetAt(i) {
+                        lines.push(elem.Text().unwrap_or_default().to_string());
+                    }
                 }
             }
         }
@@ -247,12 +353,18 @@ mod win_impl {
         if let Ok(notification) = notif.Notification() {
             if let Ok(visual) = notification.Visual() {
                 if let Ok(binding) = visual.GetBinding(&HSTRING::from("ToastGeneric")) {
-                    if let Ok(elements) = binding.GetTextElements() {
-                        if let Ok(count) = elements.Size() {
-                            lines.reserve(count as usize);
+                    collect_binding_text(&binding, &mut lines);
+                }
+                // Fallback for legacy toast templates (ToastText01/02, etc.)
+                if lines.is_empty() {
+                    if let Ok(bindings) = visual.Bindings() {
+                        if let Ok(count) = bindings.Size() {
                             for i in 0..count {
-                                if let Ok(elem) = elements.GetAt(i) {
-                                    lines.push(elem.Text().unwrap_or_default().to_string());
+                                if let Ok(binding) = bindings.GetAt(i) {
+                                    collect_binding_text(&binding, &mut lines);
+                                    if !lines.is_empty() {
+                                        break;
+                                    }
                                 }
                             }
                         }
@@ -267,6 +379,13 @@ mod win_impl {
             body,
             aumid,
         }
+    }
+
+    fn emit_real_notif(app: &tauri::AppHandle, payload: RealNotifPayload) {
+        if !payload.aumid.is_empty() {
+            crate::toast_banners::suppress_app_if_active(&payload.aumid);
+        }
+        let _ = app.emit("real-notif", payload);
     }
 
     fn seed_existing_toasts(
@@ -321,54 +440,58 @@ mod win_impl {
         let mut emitted = false;
         for (id, payload) in payloads_by_id {
             if new_set.contains(&id) && is_meaningful_payload(&payload) {
-                let _ = app.emit("real-notif", payload);
+                emit_real_notif(app, payload);
                 emitted = true;
             }
         }
         emitted
     }
 
-    fn open_wpn_dir_watch() -> Option<HANDLE> {
+    fn wpn_shm_path() -> Option<PathBuf> {
         let local_app_data = std::env::var_os("LOCALAPPDATA")?;
-        let notif_dir = std::path::PathBuf::from(local_app_data)
-            .join("Microsoft")
-            .join("Windows")
-            .join("Notifications");
-        if !notif_dir.is_dir() {
-            return None;
-        }
-        let wide: Vec<u16> = notif_dir
-            .as_os_str()
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect();
-        let handle = unsafe {
-            FindFirstChangeNotificationW(
-                PCWSTR(wide.as_ptr()),
-                false,
-                FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE,
-            )
-            .ok()?
-        };
-        if handle.is_invalid() || handle.0.is_null() {
-            None
-        } else {
-            Some(handle)
-        }
+        Some(
+            PathBuf::from(local_app_data)
+                .join("Microsoft")
+                .join("Windows")
+                .join("Notifications")
+                .join("wpndatabase.db-shm"),
+        )
     }
 
-    fn run_passive_file_fallback(
+    fn read_wpn_shm_signature(path: &Path) -> Option<WpnShmSignature> {
+        let mut file = OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_ALL)
+            .open(path)
+            .ok()?;
+        let mut buf = [0u8; 48];
+        let n = file.read(&mut buf).ok()?;
+        WpnShmSignature::from_header_bytes(&buf[..n])
+    }
+
+    fn run_wnf_and_shm_watcher(
         app: &tauri::AppHandle,
         listener: &UserNotificationListener,
         tracker: &Arc<Mutex<SeenNotificationTracker>>,
         wake_event: HANDLE,
     ) {
-        let mut guard = FallbackSyncGuard::new();
-        let Some(dir_handle) = open_wpn_dir_watch() else {
-            loop {
-                unsafe {
-                    let _ = WaitForSingleObject(wake_event, 30_000);
-                }
+        let wnf_event = unsafe { CreateEventW(None, false, false, PCWSTR::null()) }.ok();
+        let _wnf_event_guard = wnf_event.map(HandleGuard);
+        let wnf_sub = wnf_event.and_then(WnfSubscription::subscribe);
+        let shm_path = wpn_shm_path();
+        let mut last_shm_sig = shm_path.as_deref().and_then(read_wpn_shm_signature);
+        let mut missing_shm_ticks: u32 = 0;
+
+        loop {
+            let wait_res = if let (Some(event_h), true) = (wnf_event, wnf_sub.is_some()) {
+                let handles = [wake_event, event_h];
+                unsafe { WaitForMultipleObjects(&handles, false, 2_000) }
+            } else {
+                let poll_ms = if shm_path.is_some() { 500 } else { 5_000 };
+                unsafe { WaitForSingleObject(wake_event, poll_ms) }
+            };
+
+            if wait_res == WAIT_OBJECT_0 {
                 if ACCESS_RECHECK_REQUESTED.swap(false, Ordering::AcqRel) {
                     if let Ok(status) = listener.GetAccessStatus() {
                         if status != UserNotificationListenerAccessStatus::Allowed {
@@ -377,61 +500,60 @@ mod win_impl {
                     }
                 }
                 let _ = sync_toasts_diff(app, listener, tracker);
+                last_shm_sig = shm_path.as_deref().and_then(read_wpn_shm_signature);
+                missing_shm_ticks = 0;
+                continue;
             }
-        };
 
-        let handles = [wake_event, dir_handle];
-        let mut pending_sync = false;
-        loop {
-            let wait_ms = if pending_sync {
-                guard
-                    .remaining_wait(Instant::now())
-                    .map(|d| d.as_millis().clamp(50, 60_000) as u32)
-                    .unwrap_or(0)
-            } else {
-                INFINITE
-            };
-            let wait_res = unsafe { WaitForMultipleObjects(&handles, false, wait_ms) };
-            if wait_res == WAIT_OBJECT_0 {
-                if ACCESS_RECHECK_REQUESTED.swap(false, Ordering::AcqRel) {
-                    if let Ok(status) = listener.GetAccessStatus() {
-                        if status != UserNotificationListenerAccessStatus::Allowed {
-                            break;
+            let wnf_triggered = wnf_sub.is_some() && wait_res.0 == WAIT_OBJECT_0.0 + 1;
+            if wnf_triggered {
+                // Brief coalesce delay so WpnUserService finishes committing toast XML.
+                std::thread::sleep(Duration::from_millis(80));
+                let found_new = sync_toasts_diff(app, listener, tracker);
+                if !found_new {
+                    // Single follow-up in case WNF signaled slightly before GetNotificationsAsync exposed the row.
+                    let re_signaled = wnf_event
+                        .map(|h| unsafe { WaitForSingleObject(h, 220) } == WAIT_OBJECT_0)
+                        .unwrap_or(false);
+                    if re_signaled {
+                        std::thread::sleep(Duration::from_millis(60));
+                    }
+                    let _ = sync_toasts_diff(app, listener, tracker);
+                }
+                last_shm_sig = shm_path.as_deref().and_then(read_wpn_shm_signature);
+                missing_shm_ticks = 0;
+                continue;
+            }
+
+            if wait_res == WAIT_TIMEOUT {
+                if let Some(ref path) = shm_path {
+                    match read_wpn_shm_signature(path) {
+                        Some(current_sig) => {
+                            missing_shm_ticks = 0;
+                            if Some(current_sig) != last_shm_sig {
+                                std::thread::sleep(Duration::from_millis(80));
+                                let _ = sync_toasts_diff(app, listener, tracker);
+                                last_shm_sig = read_wpn_shm_signature(path);
+                            }
+                        }
+                        None => {
+                            last_shm_sig = None;
+                            if wnf_sub.is_none() {
+                                missing_shm_ticks = missing_shm_ticks.saturating_add(1);
+                                if missing_shm_ticks >= 10 {
+                                    missing_shm_ticks = 0;
+                                    let _ = sync_toasts_diff(app, listener, tracker);
+                                }
+                            }
                         }
                     }
+                } else if wnf_sub.is_none() {
+                    let _ = sync_toasts_diff(app, listener, tracker);
                 }
                 continue;
             }
-            if wait_res.0 == WAIT_OBJECT_0.0 + 1 {
-                unsafe {
-                    let _ = FindNextChangeNotification(dir_handle);
-                }
-                pending_sync = true;
-            }
-            if wait_res.0 == WAIT_OBJECT_0.0 + 1 || wait_res == WAIT_TIMEOUT {
-                if pending_sync && guard.can_sync(Instant::now()) {
-                    pending_sync = false;
-                    std::thread::sleep(Duration::from_millis(150));
-                    let found_new = sync_toasts_diff(app, listener, tracker);
-                    guard.record_sync(Instant::now(), found_new);
 
-                    // Drain self-triggered WAL update notifications produced by GetNotificationsAsync.
-                    std::thread::sleep(Duration::from_millis(350));
-                    if unsafe { WaitForSingleObject(dir_handle, 0) } == WAIT_OBJECT_0 {
-                        unsafe {
-                            let _ = FindNextChangeNotification(dir_handle);
-                        }
-                    }
-                } else if wait_res != WAIT_TIMEOUT && wait_res.0 != WAIT_OBJECT_0.0 + 1 {
-                    std::thread::sleep(Duration::from_secs(5));
-                }
-            } else {
-                std::thread::sleep(Duration::from_secs(5));
-            }
-        }
-
-        unsafe {
-            let _ = FindCloseChangeNotification(dir_handle);
+            std::thread::sleep(Duration::from_secs(2));
         }
     }
 
@@ -507,7 +629,7 @@ mod win_impl {
                                     .map(|mut guard| guard.record_added(id))
                                     .unwrap_or(false);
                                 if is_new && is_meaningful_payload(&payload) {
-                                    let _ = handler_app.emit("real-notif", payload);
+                                    emit_real_notif(&handler_app, payload);
                                 }
                             }
                             _ => {}
@@ -516,11 +638,10 @@ mod win_impl {
                     },
                 );
 
-            // Register live event handler BEFORE seeding existing toasts to close any startup race gap.
+            // Register live WinRT event handler BEFORE seeding existing toasts when available.
             match listener.NotificationChanged(&handler) {
                 Ok(token) => {
                     seed_existing_toasts(&listener, &tracker);
-                    // Event-driven wait: zero calls to WpnUserService and zero disk I/O while idle.
                     loop {
                         unsafe {
                             let _ = WaitForSingleObject(wake_event, INFINITE);
@@ -537,7 +658,7 @@ mod win_impl {
                 }
                 Err(_) => {
                     seed_existing_toasts(&listener, &tracker);
-                    run_passive_file_fallback(&app, &listener, &tracker, wake_event);
+                    run_wnf_and_shm_watcher(&app, &listener, &tracker, wake_event);
                 }
             }
         }
@@ -615,41 +736,28 @@ mod tests {
     }
 
     #[test]
-    fn fallback_sync_guard_suppresses_self_write_and_backs_off_on_empty_syncs() {
-        let mut guard = FallbackSyncGuard::new();
-        let t0 = Instant::now();
-        assert!(guard.can_sync(t0));
-        assert_eq!(guard.remaining_wait(t0), None);
+    fn wpn_shm_signature_parses_sqlite_wal_index_header() {
+        assert_eq!(WpnShmSignature::from_header_bytes(&[0u8; 39]), None);
 
-        guard.record_sync(t0, false);
-        // Self-write suppression window (2s) + streak-1 cooldown (10s)
-        assert!(!guard.can_sync(t0 + Duration::from_secs(1)));
-        assert_eq!(
-            guard.remaining_wait(t0 + Duration::from_secs(1)),
-            Some(Duration::from_secs(9))
-        );
-        assert!(!guard.can_sync(t0 + Duration::from_secs(5)));
-        assert!(guard.can_sync(t0 + Duration::from_secs(10)));
-        assert_eq!(guard.remaining_wait(t0 + Duration::from_secs(10)), None);
+        let mut header = [0u8; 48];
+        header[8..12].copy_from_slice(&640u32.to_le_bytes());
+        header[16..20].copy_from_slice(&38u32.to_le_bytes());
+        header[24..28].copy_from_slice(&0x11223344u32.to_le_bytes());
+        header[28..32].copy_from_slice(&0x55667788u32.to_le_bytes());
+        header[32..36].copy_from_slice(&0xAABBCCDDu32.to_le_bytes());
+        header[36..40].copy_from_slice(&0xEEFF0011u32.to_le_bytes());
 
-        // Second consecutive empty sync backs off further to 30s
-        let t1 = t0 + Duration::from_secs(10);
-        guard.record_sync(t1, false);
-        assert!(!guard.can_sync(t1 + Duration::from_secs(20)));
-        assert_eq!(
-            guard.remaining_wait(t1 + Duration::from_secs(20)),
-            Some(Duration::from_secs(10))
-        );
-        assert!(guard.can_sync(t1 + Duration::from_secs(30)));
+        let sig1 = WpnShmSignature::from_header_bytes(&header).expect("valid 48-byte header");
+        assert_eq!(sig1.i_change, 640);
+        assert_eq!(sig1.mx_frame, 38);
+        assert_eq!(sig1.frame_cksum1, 0x11223344);
+        assert_eq!(sig1.frame_cksum2, 0x55667788);
+        assert_eq!(sig1.salt1, 0xAABBCCDD);
+        assert_eq!(sig1.salt2, 0xEEFF0011);
 
-        // Real new notification resets cooldown back to 3s base (after 2s self-write suppress)
-        let t2 = t1 + Duration::from_secs(30);
-        guard.record_sync(t2, true);
-        assert!(!guard.can_sync(t2 + Duration::from_secs(2)));
-        assert_eq!(
-            guard.remaining_wait(t2 + Duration::from_secs(2)),
-            Some(Duration::from_secs(1))
-        );
-        assert!(guard.can_sync(t2 + Duration::from_secs(3)));
+        // Mutating mx_frame or i_change produces a distinct signature
+        header[8..12].copy_from_slice(&642u32.to_le_bytes());
+        let sig2 = WpnShmSignature::from_header_bytes(&header).expect("updated header");
+        assert_ne!(sig1, sig2);
     }
 }

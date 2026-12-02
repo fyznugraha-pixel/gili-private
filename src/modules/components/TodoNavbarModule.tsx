@@ -14,6 +14,7 @@ import {
   deleteCanonicalTodo,
 } from "../../services/todoUtils";
 import { listenCrossWindowEvent } from "../../utils/crossWindowSync";
+import { IosFancyTrigger } from "./IosFancyCard";
 
 export const TodoNavbarModule: React.FC<NavbarModuleProps> = ({
   view = "compact",
@@ -26,7 +27,7 @@ export const TodoNavbarModule: React.FC<NavbarModuleProps> = ({
   const isCompact = view === "compact" || isVertical;
   const [isOpen, setIsOpen] = useState(false);
   const [suppressOuterTip, setSuppressOuterTip] = useState(false);
-  const anchorRef = useRef<HTMLDivElement>(null);
+  const anchorRef = useRef<HTMLElement>(null);
   const [todos, setTodos] = useState<TodoItem[]>(() => loadCanonicalTodos());
   const [newTask, setNewTask] = useState("");
 
@@ -101,9 +102,23 @@ export const TodoNavbarModule: React.FC<NavbarModuleProps> = ({
         isLightMode={isLight}
         wrapperClassName={isVertical ? "w-full" : undefined}
       >
-        <div
+        <IosFancyTrigger
           ref={anchorRef}
+          asDiv
+          moduleId="to_do_fokus"
+          variant={isCompact ? "compact" : "pill"}
+          isVertical={isVertical}
+          active={isOpen}
           onClick={handleTogglePopover}
+          backdrop={
+            <span
+              className="absolute inset-0 opacity-20"
+              style={{
+                backgroundImage:
+                  "repeating-linear-gradient(-45deg, transparent 0px, transparent 6px, rgba(255,255,255,0.22) 6px, rgba(255,255,255,0.22) 10px)",
+              }}
+            />
+          }
           {...makeTriggerA11yProps(
             handleTogglePopover,
             topTodo
@@ -119,23 +134,19 @@ export const TodoNavbarModule: React.FC<NavbarModuleProps> = ({
                 ),
             isOpen
           )}
-          className={`relative flex items-center cursor-pointer select-none transition-all ${TRIGGER_FOCUS_RING} ${
-            isCompact
-              ? `gili-mod-compact${isVertical ? " gili-mod-vertical" : ""} justify-center rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11]`
-              : "gili-mod-pill px-3 gap-2.5 rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.07]"
-          }`}
+          className={TRIGGER_FOCUS_RING}
         >
           {isCompact ? (
-            <>
-              <Check size={16} className="text-zinc-100" strokeWidth={2.2} />
+            <span className="relative z-[1] flex flex-col items-center justify-center leading-none">
+              <Check size={15} className="text-white" strokeWidth={2.5} />
               {pendingTodos.length > 0 && (
-                <span className="gili-mod-badge absolute top-[1px] right-[1px] min-w-[14px] h-[14px] px-1 rounded-full bg-[#ef4444] text-[9px] font-bold text-[#ffffff] flex items-center justify-center shadow tabular-nums pointer-events-none">
+                <span className="mt-0.5 px-1 rounded-[4px] bg-[#ff5a5f] text-[8px] font-bold text-white tabular-nums">
                   {pendingTodos.length}
                 </span>
               )}
-            </>
+            </span>
           ) : (
-            <>
+            <span className="relative z-[1] flex items-center gap-2 min-w-0">
               <div
                 className="shrink-0 flex items-center"
                 onMouseEnter={() => setSuppressOuterTip(true)}
@@ -157,37 +168,27 @@ export const TodoNavbarModule: React.FC<NavbarModuleProps> = ({
                   <button
                     type="button"
                     onClick={handleToggleTop}
-                    className={`w-[15px] h-[15px] rounded-full border-2 flex items-center justify-center transition-colors shrink-0 cursor-pointer ${TRIGGER_FOCUS_RING} ${
+                    className={`w-[18px] h-[18px] rounded-full border-[1.8px] flex items-center justify-center transition-colors shrink-0 cursor-pointer ${TRIGGER_FOCUS_RING} ${
                       topTodo
-                        ? "border-zinc-300 hover:border-emerald-400 hover:bg-emerald-500/20"
-                        : "border-emerald-400 bg-emerald-500/20 text-emerald-300"
+                        ? "border-rose-200/80 text-rose-200/75 hover:border-white hover:bg-white/15"
+                        : "border-emerald-300 bg-emerald-400/25 text-emerald-100"
                     }`}
                   >
-                    {!topTodo && <Check size={9} strokeWidth={3} />}
+                    <Check size={10} strokeWidth={2.8} />
                   </button>
                 </Tooltip>
               </div>
-              <div className="flex flex-col leading-[1.15] min-w-0 max-w-[125px]">
-                <span className="text-[11.5px] font-semibold text-white truncate">
-                  {topTodo ? topTodo.text : tx(lang, "All tasks done!", "Semua tugas beres!")}
+              <span className="text-[12px] font-bold text-white truncate max-w-[110px]">
+                {topTodo ? topTodo.text : tx(lang, "All tasks done!", "Semua tugas beres!")}
+              </span>
+              {pendingTodos.length > 0 && (
+                <span className="min-w-[18px] h-[18px] px-1 rounded-[6px] bg-[#ff5a5f] text-[10px] font-bold text-white flex items-center justify-center tabular-nums shrink-0 shadow-sm">
+                  {pendingTodos.length}
                 </span>
-                <span
-                  className={`text-[10px] truncate ${
-                    isLight ? "text-rose-600" : "text-[#f87171]"
-                  }`}
-                >
-                  {pendingTodos.length > 0
-                    ? lang === "en"
-                      ? `${pendingTodos.length} ${
-                          pendingTodos.length === 1 ? "task" : "tasks"
-                        } left`
-                      : `${pendingTodos.length} tugas tersisa`
-                    : tx(lang, "Click to add", "Klik untuk tambah")}
-                </span>
-              </div>
-            </>
+              )}
+            </span>
           )}
-        </div>
+        </IosFancyTrigger>
       </Tooltip>
 
       <NavbarPopoverShell

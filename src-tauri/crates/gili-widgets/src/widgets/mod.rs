@@ -181,20 +181,35 @@ pub fn resolve_palette_with_policy(
         analysis.dominant_accent,
     );
 
+    let custom_card_alpha = match style.card_color {
+        ColorRoleSource::Custom { color } => Some(color.a.clamp(0.15, 1.0)),
+        _ => None,
+    };
+
     let (card_fill, inner_border) = match style.background_mode {
         BackgroundMode::None => (None, None),
         BackgroundMode::SubtleTint => (
             Some(raw_card.with_alpha(style.tint_opacity.clamp(0.10, 0.25))),
             Some(RgbaColor::new(255, 255, 255, 0.14)),
         ),
-        BackgroundMode::Glass => (
-            Some(raw_card.with_alpha(0.52)),
-            Some(RgbaColor::new(255, 255, 255, 0.24)),
-        ),
-        BackgroundMode::Solid => (
-            Some(raw_card.with_alpha(0.96)),
-            Some(RgbaColor::new(255, 255, 255, 0.10)),
-        ),
+        BackgroundMode::Glass => {
+            let alpha = custom_card_alpha
+                .map(|a| (a * 0.56).clamp(0.12, 0.78))
+                .unwrap_or(0.52);
+            (
+                Some(raw_card.with_alpha(alpha)),
+                Some(RgbaColor::new(255, 255, 255, 0.24)),
+            )
+        }
+        BackgroundMode::Solid => {
+            let alpha = custom_card_alpha
+                .map(|a| (a * 0.96).clamp(0.15, 0.96))
+                .unwrap_or(0.96);
+            (
+                Some(raw_card.with_alpha(alpha)),
+                Some(RgbaColor::new(255, 255, 255, 0.10)),
+            )
+        }
     };
 
     let primary_is_light = crate::contrast::relative_luminance(primary) > 0.45;
@@ -412,8 +427,17 @@ fn resolve_widget_card_gradient(
     hub: &WidgetDataHub,
     high_contrast: bool,
 ) -> Option<(RgbaColor, RgbaColor)> {
-    // Skip dark built-in gradients on monochrome, high-contrast, themed non-Modern cards, or light-ink cards
+    let has_custom_card_color = match style.card_color {
+        ColorRoleSource::AutoContrast => false,
+        ColorRoleSource::WallpaperDominant => true,
+        ColorRoleSource::Custom { color } => {
+            color.r != 0x16 || color.g != 0x18 || color.b != 0x20 || (color.a - 0.88).abs() > 0.02
+        }
+    };
+
+    // Skip dark built-in gradients on custom background colors, monochrome, high-contrast, themed non-Modern cards, or light-ink cards
     if style.visual_style != crate::config::WidgetVisualStyle::Modern
+        || has_custom_card_color
         || pal.is_monochrome
         || high_contrast
         || widget_type == "photo_frame"
@@ -807,5 +831,144 @@ pub fn indonesian_month_name(month: u32) -> &'static str {
         10 => "Oktober",
         11 => "November",
         _ => "Desember",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::WidgetVisualStyle;
+
+    fn sample_analysis() -> WallpaperRegionAnalysis {
+        WallpaperRegionAnalysis {
+            avg_luminance: 0.12,
+            recommended_text_primary: RgbaColor::new(255, 255, 255, 0.98),
+            recommended_text_secondary: RgbaColor::new(255, 255, 255, 0.78),
+            dominant_accent: RgbaColor::new(0x38, 0x82, 0xF6, 1.0),
+            palette: vec!["#3882F6".to_string()],
+            low_contrast_warning: false,
+            measured_contrast_ratio: 14.0,
+            wallpaper_available: true,
+        }
+    }
+
+    #[test]
+    fn custom_card_color_skips_built_in_modern_card_gradient() {
+        let analysis = sample_analysis();
+        let hub = WidgetDataHub::default();
+
+        let default_style = WidgetStyleConfig {
+            accent: ColorRoleSource::WallpaperDominant,
+            ..WidgetStyleConfig::default()
+        };
+        let default_pal = resolve_palette(&default_style, &analysis);
+        assert!(!default_pal.is_monochrome);
+        assert!(
+            resolve_widget_card_gradient("weather_forecast", &default_style, &default_pal, &hub, false)
+                .is_some()
+        );
+
+        let custom_style = WidgetStyleConfig {
+            accent: ColorRoleSource::WallpaperDominant,
+            card_color: ColorRoleSource::Custom {
+                color: RgbaColor::new(0x2B, 0x14, 0x40, 1.0),
+            },
+            ..WidgetStyleConfig::default()
+        };
+        let custom_pal = resolve_palette(&custom_style, &analysis);
+        assert!(!custom_pal.is_monochrome);
+        assert!(
+            resolve_widget_card_gradient("weather_forecast", &custom_style, &custom_pal, &hub, false)
+                .is_none()
+        );
+        assert!(
+            resolve_widget_card_gradient("now_playing", &custom_style, &custom_pal, &hub, false)
+                .is_none()
+        );
+
+        let custom_alpha_only = WidgetStyleConfig {
+            accent: ColorRoleSource::WallpaperDominant,
+            card_color: ColorRoleSource::Custom {
+                color: RgbaColor::new(0x16, 0x18, 0x20, 0.30),
+            },
+            ..WidgetStyleConfig::default()
+        };
+        let alpha_pal = resolve_palette(&custom_alpha_only, &analysis);
+        assert!(
+            resolve_widget_card_gradient("weather_forecast", &custom_alpha_only, &alpha_pal, &hub, false)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn custom_card_color_alpha_scales_solid_and_glass_while_auto_keeps_defaults() {
+        let analysis = sample_analysis();
+
+        let custom_solid = WidgetStyleConfig {
+            background_mode: BackgroundMode::Solid,
+            card_color: ColorRoleSource::Custom {
+                color: RgbaColor::new(0x20, 0x40, 0x80, 0.50),
+            },
+            ..WidgetStyleConfig::default()
+        };
+        let solid_fill = resolve_palette(&custom_solid, &analysis).card_fill.unwrap();
+        assert!((solid_fill.a - 0.48).abs() < 0.01);
+
+        let custom_glass = WidgetStyleConfig {
+            background_mode: BackgroundMode::Glass,
+            card_color: ColorRoleSource::Custom {
+                color: RgbaColor::new(0x20, 0x40, 0x80, 0.50),
+            },
+            ..WidgetStyleConfig::default()
+        };
+        let glass_fill = resolve_palette(&custom_glass, &analysis).card_fill.unwrap();
+        assert!((glass_fill.a - 0.28).abs() < 0.01);
+
+        let auto_solid = WidgetStyleConfig {
+            background_mode: BackgroundMode::Solid,
+            card_color: ColorRoleSource::AutoContrast,
+            ..WidgetStyleConfig::default()
+        };
+        let auto_solid_fill = resolve_palette(&auto_solid, &analysis).card_fill.unwrap();
+        assert!((auto_solid_fill.a - 0.96).abs() < 0.01);
+
+        let auto_glass = WidgetStyleConfig {
+            background_mode: BackgroundMode::Glass,
+            card_color: ColorRoleSource::AutoContrast,
+            ..WidgetStyleConfig::default()
+        };
+        let auto_glass_fill = resolve_palette(&auto_glass, &analysis).card_fill.unwrap();
+        assert!((auto_glass_fill.a - 0.52).abs() < 0.01);
+    }
+
+    #[test]
+    fn custom_colors_resolve_verbatim_across_non_modern_visual_themes() {
+        let analysis = sample_analysis();
+        let bg = RgbaColor::new(0x24, 0x3B, 0x55, 0.90);
+        let text_p = RgbaColor::new(0xFE, 0xF0, 0x8A, 1.0);
+        let text_s = RgbaColor::new(0xBA, 0xE6, 0xFD, 0.90);
+        let acc = RgbaColor::new(0xFB, 0x71, 0x85, 1.0);
+
+        for vs in [
+            WidgetVisualStyle::Cartoon,
+            WidgetVisualStyle::Crt,
+            WidgetVisualStyle::Chalkboard,
+        ] {
+            let style = WidgetStyleConfig {
+                visual_style: vs,
+                background_mode: BackgroundMode::Solid,
+                card_color: ColorRoleSource::Custom { color: bg },
+                text_primary: ColorRoleSource::Custom { color: text_p },
+                text_secondary: ColorRoleSource::Custom { color: text_s },
+                accent: ColorRoleSource::Custom { color: acc },
+                ..WidgetStyleConfig::default()
+            };
+            let pal = resolve_palette(&style, &analysis);
+            assert_eq!(pal.primary, text_p);
+            assert_eq!(pal.secondary, text_s);
+            assert_eq!(pal.accent, acc);
+            let fill = pal.card_fill.unwrap();
+            assert_eq!((fill.r, fill.g, fill.b), (bg.r, bg.g, bg.b));
+        }
     }
 }

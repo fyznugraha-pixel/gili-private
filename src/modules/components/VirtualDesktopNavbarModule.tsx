@@ -6,6 +6,7 @@ import { NavbarPopoverShell, useNavbarIsLightSurface } from "./NavbarPopoverShel
 import { Tooltip } from "../../components/ui/Tooltip";
 import { makeTriggerA11yProps, TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
 import { getNavbarTooltipSide, tx, useTaskbarLang } from "../../services/taskbarI18n";
+import { IosFancyTrigger } from "./IosFancyCard";
 
 interface VirtualDesktopState {
   current: number;
@@ -25,7 +26,7 @@ export const VirtualDesktopNavbarModule: React.FC<NavbarModuleProps> = ({
   const isCompact = view === "compact" || isVertical;
   const [isOpen, setIsOpen] = useState(false);
   const [suppressOuterTip, setSuppressOuterTip] = useState(false);
-  const anchorRef = useRef<HTMLDivElement>(null);
+  const anchorRef = useRef<HTMLElement>(null);
   const [vdState, setVdState] = useState<VirtualDesktopState>({
     current: 1,
     count: 1,
@@ -86,24 +87,33 @@ export const VirtualDesktopNavbarModule: React.FC<NavbarModuleProps> = ({
         isLightMode={isLight}
         wrapperClassName={isVertical ? "w-full" : undefined}
       >
-        <div
+        <IosFancyTrigger
           ref={anchorRef}
+          asDiv
+          moduleId="desktop_virtual"
+          variant={isCompact ? "compact" : "pill"}
+          isVertical={isVertical}
+          active={isOpen}
           onClick={handleToggle}
           {...makeTriggerA11yProps(
             handleToggle,
             `${tx(lang, "Virtual Desktop", "Desktop Virtual")}: ${currentLabel}`,
             isOpen
           )}
-          className={`flex items-center cursor-pointer select-none transition-all ${TRIGGER_FOCUS_RING} ${
-            isCompact
-              ? `gili-mod-compact${isVertical ? " gili-mod-vertical" : ""} justify-center rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11]`
-              : "gili-mod-pill px-3 gap-2 rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.07]"
-          }`}
+          className={TRIGGER_FOCUS_RING}
         >
           {isCompact ? (
-            <LayoutGrid size={15} className="text-zinc-200" />
+            <span className="relative z-[1] flex items-center justify-center w-full h-full">
+              <span className="relative w-[22px] h-[18px]">
+                <span className="absolute top-0 left-0 w-[14px] h-[11px] rounded-[3px] bg-white/30 border border-white/50" />
+                <span className="absolute bottom-0 right-0 w-[15px] h-[12px] rounded-[3px] bg-sky-300/45 border border-white/80 backdrop-blur-[1px]" />
+              </span>
+              <span className="absolute top-[2px] right-[2px] w-[14px] h-[14px] rounded-full bg-[#38bdf8] text-[#082f49] text-[8.5px] font-extrabold flex items-center justify-center tabular-nums shadow">
+                {vdState.current}
+              </span>
+            </span>
           ) : (
-            <>
+            <span className="relative z-[1] flex flex-col items-center justify-center gap-[3px]">
               <div
                 className="flex items-center gap-1"
                 onMouseEnter={() => setSuppressOuterTip(true)}
@@ -126,24 +136,28 @@ export const VirtualDesktopNavbarModule: React.FC<NavbarModuleProps> = ({
                           e.stopPropagation();
                           jumpToDesktop(idx);
                         }}
-                        className={`h-[7px] rounded-full transition-all cursor-pointer ${TRIGGER_FOCUS_RING} ${
+                        className={`h-[14px] rounded-[4px] transition-all cursor-pointer ${TRIGGER_FOCUS_RING} ${
                           idx === vdState.current
-                            ? "w-[14px] bg-[#3882F6]"
-                            : isLight
-                            ? "w-[7px] bg-zinc-400 hover:bg-zinc-600"
-                            : "w-[7px] bg-zinc-600 hover:bg-zinc-400"
+                            ? "w-[22px] border border-sky-200 shadow-sm"
+                            : "w-[16px] opacity-65 hover:opacity-100 border border-white/25"
                         }`}
+                        style={{
+                          background:
+                            idx === vdState.current
+                              ? "linear-gradient(135deg, #38bdf8 0%, #6366f1 100%)"
+                              : "linear-gradient(135deg, #334155 0%, #1e293b 100%)",
+                        }}
                       />
                     </Tooltip>
                   );
                 })}
               </div>
-              <span className="text-[11.5px] font-semibold text-white truncate max-w-[95px]">
+              <span className="text-[9.5px] font-semibold text-white/95 truncate max-w-[95px] leading-none">
                 {currentLabel}
               </span>
-            </>
+            </span>
           )}
-        </div>
+        </IosFancyTrigger>
       </Tooltip>
 
       <NavbarPopoverShell

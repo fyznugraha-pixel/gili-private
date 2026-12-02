@@ -261,7 +261,10 @@ export function useTaskbarSearchItems({
         <IosSegmentedControl<NavbarFullWidthAlign>
           value={fullWidthAlign}
           onChange={(align) => {
-            void patchConfig({ fullWidthAlign: align });
+            void patchConfig({
+              fullWidthAlign: align,
+              modules: configRef.current.modules.map(({ fwZone: _drop, ...rest }) => rest),
+            });
           }}
           options={[
             {

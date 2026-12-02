@@ -1,14 +1,20 @@
 import React, { useState } from "react";
-import { NavbarConfig } from "../../../types/navbar";
-import { GripVertical, Plus, X, Box } from "lucide-react";
+import {
+  NavbarConfig,
+  NavbarFullWidthAlign,
+  resolveModuleFullWidthZone,
+} from "../../../types/navbar";
+import { GripVertical, Plus, X } from "lucide-react";
 import { Language } from "../../../services/i18n";
 import { useTaskbarLang, tx } from "../../../services/taskbarI18n";
 import {
   getLocalizedModuleMeta,
-  localizePreviewHtml,
 } from "../../../modules/moduleI18n";
 import { getCatalogModule } from "../../../modules/components/NavbarModuleUnifiedPreview";
+import { IosFancyModulePreview } from "../../../modules/components/IosFancyModulePreview";
 import { Tooltip } from "../../ui/Tooltip";
+import { TactileModulesRailIcon } from "../SettingsTactileIcons";
+import { NavbarCardHeader } from "./NavbarCardHeader";
 
 const LocalizedOrderPreview: React.FC<{
   moduleId: string;
@@ -16,19 +22,13 @@ const LocalizedOrderPreview: React.FC<{
   lang: Language;
 }> = React.memo(({ moduleId, variant, lang }) => {
   const item = getCatalogModule(moduleId);
-  if (!item) {
-    return (
-      <div className="w-8 h-8 rounded-[10px] bg-white/10 flex items-center justify-center text-zinc-400 text-[10px]">
-        {moduleId.slice(0, 2).toUpperCase()}
-      </div>
-    );
-  }
-  const rawHtml = variant === "compact" ? item.tileHtml : item.pillHtml;
-  const htmlSnippet = localizePreviewHtml(rawHtml, lang);
+  const resolvedId = item?.id ?? moduleId;
   return (
-    <div
-      className="inline-flex shrink-0 select-none"
-      dangerouslySetInnerHTML={{ __html: htmlSnippet }}
+    <IosFancyModulePreview
+      moduleId={resolvedId}
+      variant={variant}
+      lang={lang}
+      className="pointer-events-none"
     />
   );
 });
@@ -149,10 +149,8 @@ export const NavbarModulesOrderCard: React.FC<NavbarModulesOrderCardProps> = ({
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
 
   const cardBg = isLightMode
-    ? "bg-white border-black/[0.08] shadow-[0_2px_10px_rgba(0,0,0,0.03)]"
-    : "bg-[#121318] border-white/[0.07] shadow-[0_4px_20px_rgba(0,0,0,0.28)]";
-  const textTitle = isLightMode ? "text-neutral-900" : "text-[#f2f3f7]";
-  const textSub = isLightMode ? "text-neutral-500" : "text-[#8a8fa0]";
+    ? "bg-white border-black/[0.09] shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
+    : "bg-[#171921] border-white/[0.08] shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]";
 
   const handleToggleModule = (id: string) => {
     const nextModules = config.modules.map((m) =>
@@ -183,12 +181,32 @@ export const NavbarModulesOrderCard: React.FC<NavbarModulesOrderCardProps> = ({
     onChange({ modules: nextModules });
   };
 
+  const handleSetFullWidthZone = (id: string, fwZone: NavbarFullWidthAlign) => {
+    const syncCoreApps = id === "pinnedApps" || id === "runningApps";
+    const nextModules = config.modules.map((m) =>
+      m.id === id || (syncCoreApps && (m.id === "pinnedApps" || m.id === "runningApps"))
+        ? { ...m, fwZone }
+        : m
+    );
+    onChange({ modules: nextModules });
+  };
+
   const isFullWidth = config.shape === "fullWidth";
+  const fullWidthAlign: NavbarFullWidthAlign =
+    config.fullWidthAlign === "left" || config.fullWidthAlign === "right"
+      ? config.fullWidthAlign
+      : "center";
   const isVerticalEdge = config.position === "left" || config.position === "right";
-  const zoneOptions: { value: 1 | 2 | 3; label: string; tip: string }[] = isVerticalEdge
+  const zoneOptions: {
+    value: 1 | 2 | 3;
+    fwZone: NavbarFullWidthAlign;
+    label: string;
+    tip: string;
+  }[] = isVerticalEdge
     ? [
         {
           value: 1,
+          fwZone: "left",
           label: tx(lang, "Top", "Atas"),
           tip: isFullWidth
             ? tx(lang, "Place in Top zone", "Taruh di zona Atas")
@@ -196,6 +214,7 @@ export const NavbarModulesOrderCard: React.FC<NavbarModulesOrderCardProps> = ({
         },
         {
           value: 2,
+          fwZone: "center",
           label: tx(lang, "Center", "Tengah"),
           tip: isFullWidth
             ? tx(lang, "Place in Center zone", "Taruh di zona Tengah")
@@ -203,6 +222,7 @@ export const NavbarModulesOrderCard: React.FC<NavbarModulesOrderCardProps> = ({
         },
         {
           value: 3,
+          fwZone: "right",
           label: tx(lang, "Bottom", "Bawah"),
           tip: isFullWidth
             ? tx(lang, "Place in Bottom zone", "Taruh di zona Bawah")
@@ -212,6 +232,7 @@ export const NavbarModulesOrderCard: React.FC<NavbarModulesOrderCardProps> = ({
     : [
         {
           value: 1,
+          fwZone: "left",
           label: tx(lang, "Left", "Kiri"),
           tip: isFullWidth
             ? tx(lang, "Place in Left zone", "Taruh di zona Kiri")
@@ -219,6 +240,7 @@ export const NavbarModulesOrderCard: React.FC<NavbarModulesOrderCardProps> = ({
         },
         {
           value: 2,
+          fwZone: "center",
           label: tx(lang, "Center", "Tengah"),
           tip: isFullWidth
             ? tx(lang, "Place in Center zone", "Taruh di zona Tengah")
@@ -226,6 +248,7 @@ export const NavbarModulesOrderCard: React.FC<NavbarModulesOrderCardProps> = ({
         },
         {
           value: 3,
+          fwZone: "right",
           label: tx(lang, "Right", "Kanan"),
           tip: isFullWidth
             ? tx(lang, "Place in Right zone", "Taruh di zona Kanan")
@@ -266,42 +289,27 @@ export const NavbarModulesOrderCard: React.FC<NavbarModulesOrderCardProps> = ({
   };
 
   return (
-    <div className={`flex flex-col gap-3.5 p-5 rounded-[18px] border ${cardBg}`}>
-      {/* Header */}
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-3 min-w-0">
-          <div
-            className={`w-9 h-9 rounded-[10px] flex items-center justify-center shrink-0 ${
-              isLightMode
-                ? "bg-blue-500/12 text-blue-600"
-                : "bg-blue-500/12 text-[#3882f6]"
-            }`}
+    <div className={`flex flex-col gap-3.5 p-5 rounded-[16px] border ${cardBg}`}>
+      <NavbarCardHeader
+        icon={<TactileModulesRailIcon size={17} />}
+        title={tx(lang, "Modules & Order", "Susunan Modul")}
+        subtitle={tx(
+          lang,
+          "Drag & drop to reorder modules. Dock width adjusts automatically.",
+          "Tarik & geser untuk atur urutan modul. Lebar dock otomatis menyesuaikan."
+        )}
+        isLightMode={isLightMode}
+        rightSlot={
+          <button
+            type="button"
+            onClick={onOpenAddModule}
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] bg-[#1D64E0] text-white text-[12px] font-semibold shadow-[inset_0_1px_0_rgba(255,255,255,0.2)] hover:bg-[#1755C4] active:scale-[0.98] transition-colors cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3B82F6]"
           >
-            <Box size={18} />
-          </div>
-          <div className="flex flex-col min-w-0">
-            <span className={`text-[13.5px] font-semibold ${textTitle}`}>
-              {tx(lang, "Modules & Order", "Susunan Modul")}
-            </span>
-            <span className={`text-[11.5px] ${textSub}`}>
-              {tx(
-                lang,
-                "Drag & drop to reorder modules. Dock width adjusts automatically.",
-                "Tarik & geser untuk atur urutan modul. Lebar dock otomatis menyesuaikan."
-              )}
-            </span>
-          </div>
-        </div>
-
-        <button
-          type="button"
-          onClick={onOpenAddModule}
-          className="flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] bg-[#0a84ff] text-white text-[12px] font-semibold shadow-sm hover:bg-[#0070e0] transition-colors cursor-pointer shrink-0"
-        >
-          <Plus size={14} strokeWidth={2.4} />
-          <span>{tx(lang, "Add module", "Tambah modul")}</span>
-        </button>
-      </div>
+            <Plus size={14} strokeWidth={2.4} aria-hidden="true" />
+            <span>{tx(lang, "Add module", "Tambah modul")}</span>
+          </button>
+        }
+      />
 
       {/* Module Rows List */}
       <div className="flex flex-col gap-2">
@@ -378,7 +386,7 @@ export const NavbarModulesOrderCard: React.FC<NavbarModulesOrderCardProps> = ({
                 <span
                   className={`w-[34px] h-[34px] rounded-[10px] inline-flex items-center justify-center shrink-0 ${
                     isLightMode
-                      ? "bg-blue-500/12 text-blue-600"
+                      ? "bg-blue-500/[0.12] text-blue-600"
                       : "bg-blue-500/15 text-[#3882f6]"
                   }`}
                 >
@@ -386,7 +394,7 @@ export const NavbarModulesOrderCard: React.FC<NavbarModulesOrderCardProps> = ({
                 </span>
               ) : (
                 <div
-                  className={`w-[148px] h-[48px] shrink-0 rounded-[10px] bg-black px-1.5 flex items-center justify-center gap-1.5 overflow-hidden ${
+                  className={`navbar-preview-dark w-[176px] h-[48px] shrink-0 rounded-[10px] bg-black px-1.5 flex items-center justify-center gap-2 overflow-hidden ${
                     isLightMode ? "border border-black/15" : "border border-white/[0.06]"
                   }`}
                 >
@@ -407,10 +415,11 @@ export const NavbarModulesOrderCard: React.FC<NavbarModulesOrderCardProps> = ({
                         "Use Icon Only (Compact) view",
                         "Gunakan tampilan Hanya Ikon (Ringkas)"
                       )}
+                      aria-pressed={(m.view || "compact") === "compact"}
                       onClick={() => handleSetViewMode(m.id, "compact")}
-                      className={`p-0.5 rounded-[10px] transition-all cursor-pointer shrink-0 flex items-center justify-center ${
+                      className={`p-0.5 rounded-[10px] transition-all cursor-pointer shrink-0 flex items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3B82F6] ${
                         (m.view || "compact") === "compact"
-                          ? "ring-1.5 ring-[#2f8bff] bg-[#2f8bff]/15"
+                          ? "ring-[1.5px] ring-[#2f8bff] bg-[#2f8bff]/15"
                           : "opacity-60 hover:opacity-100"
                       }`}
                     >
@@ -438,10 +447,11 @@ export const NavbarModulesOrderCard: React.FC<NavbarModulesOrderCardProps> = ({
                         "Use Full (Expanded) view",
                         "Gunakan tampilan Panjang (Lengkap)"
                       )}
+                      aria-pressed={m.view === "full"}
                       onClick={() => handleSetViewMode(m.id, "full")}
-                      className={`p-0.5 rounded-[10px] transition-all cursor-pointer min-w-0 max-w-full overflow-hidden flex items-center justify-center ${
+                      className={`p-0.5 rounded-[10px] transition-all cursor-pointer min-w-0 max-w-full overflow-hidden flex items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3B82F6] ${
                         m.view === "full"
-                          ? "ring-1.5 ring-[#2f8bff] bg-[#2f8bff]/15"
+                          ? "ring-[1.5px] ring-[#2f8bff] bg-[#2f8bff]/15"
                           : "opacity-60 hover:opacity-100"
                       }`}
                     >
@@ -487,7 +497,9 @@ export const NavbarModulesOrderCard: React.FC<NavbarModulesOrderCardProps> = ({
                   }`}
                 >
                   {zoneOptions.map((zone) => {
-                    const active = (m.group || 2) === zone.value;
+                    const active = isFullWidth
+                      ? resolveModuleFullWidthZone(m, fullWidthAlign) === zone.fwZone
+                      : (m.group || 2) === zone.value;
                     return (
                       <Tooltip
                         key={zone.value}
@@ -499,10 +511,14 @@ export const NavbarModulesOrderCard: React.FC<NavbarModulesOrderCardProps> = ({
                         <button
                           type="button"
                           aria-pressed={active}
-                          onClick={() => handleSetGroup(m.id, zone.value)}
+                          onClick={() =>
+                            isFullWidth
+                              ? handleSetFullWidthZone(m.id, zone.fwZone)
+                              : handleSetGroup(m.id, zone.value)
+                          }
                           className={`h-[24px] px-2 rounded-[6px] text-[10.5px] font-semibold transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#60a5fa] ${
                             active
-                              ? "bg-[#2f8bff] text-white shadow-xs"
+                              ? "bg-[#2f8bff] text-white shadow-sm"
                               : isLightMode
                               ? "text-neutral-600 hover:text-neutral-900"
                               : "text-[#9aa0b0] hover:text-white"
@@ -640,7 +656,7 @@ export const NavbarModulesOrderCard: React.FC<NavbarModulesOrderCardProps> = ({
           }`}
         >
           <Plus size={15} strokeWidth={2.2} />
-          <span>{tx(lang, "+ Add module", "+ Tambah modul")}</span>
+          <span>{tx(lang, "Add module", "Tambah modul")}</span>
         </button>
       </div>
     </div>

@@ -9,9 +9,10 @@ import {
   loadPersistedShelfFiles,
   persistShelfFiles,
 } from "../../services/shelfService";
-import { makeTriggerA11yProps, TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
+import { TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
 import { getNavbarTooltipSide, tx, useTaskbarLang } from "../../services/taskbarI18n";
 import { Tooltip } from "../../components/ui/Tooltip";
+import { IosFancyTrigger } from "./IosFancyCard";
 
 function pathsToStashedFiles(paths: string[], existing: StashedFile[]): StashedFile[] {
   const existingPaths = new Set(existing.map((f) => f.path.toLowerCase()));
@@ -45,7 +46,7 @@ export const DropZoneNavbarModule: React.FC<NavbarModuleProps> = ({
   const isVertical = config?.position === "left" || config?.position === "right";
   const isCompact = view === "compact" || isVertical;
   const [isOpen, setIsOpen] = useState(false);
-  const anchorRef = useRef<HTMLDivElement>(null);
+  const anchorRef = useRef<HTMLElement>(null);
   const [files, setFiles] = useState<StashedFile[]>(() => getInitialShelfFiles());
 
   const syncFiles = useCallback(async () => {
@@ -105,40 +106,44 @@ export const DropZoneNavbarModule: React.FC<NavbarModuleProps> = ({
         isLightMode={isLight}
         wrapperClassName={isVertical ? "w-full" : ""}
       >
-        <div
+        <IosFancyTrigger
           ref={anchorRef}
+          moduleId="drop_zone_mini"
+          variant={isCompact ? "compact" : "pill"}
+          isVertical={isVertical}
+          active={isOpen}
           onClick={handleToggle}
-          {...makeTriggerA11yProps(
-            handleToggle,
-            `Drop Zone Mini (${files.length} ${tx(lang, "files", "file")})`,
-            isOpen
-          )}
-          className={`relative flex items-center cursor-pointer select-none transition-all ${TRIGGER_FOCUS_RING} ${
-            isCompact
-              ? isVertical
-                ? "gili-mod-compact gili-mod-vertical justify-center rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11]"
-                : "gili-mod-compact justify-center rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11]"
-              : "gili-mod-pill px-3 gap-2.5 rounded-[12px] border border-dashed border-[#3882F6]/50 bg-[#3882F6]/10 hover:bg-[#3882F6]/15"
-          }`}
+          aria-label={`Drop Zone Mini (${files.length} ${tx(lang, "files", "file")})`}
+          aria-expanded={isOpen}
+          aria-haspopup="dialog"
+          className={TRIGGER_FOCUS_RING}
+          backdrop={
+            <span className="absolute inset-[3px] rounded-[9px] border border-dashed border-sky-200/55" />
+          }
         >
-          <FolderDown size={15} className="text-[#60a5fa] shrink-0" />
           {isCompact ? (
-            files.length > 0 && (
-              <span className="gili-mod-badge absolute top-[1px] right-[1px] min-w-[14px] h-[14px] px-1 rounded-full bg-[#3882F6] text-[9px] font-bold text-[#ffffff] flex items-center justify-center tabular-nums pointer-events-none">
-                {files.length}
-              </span>
-            )
+            <span className="relative z-[1] flex flex-col items-center justify-center leading-none">
+              <FolderDown size={14} className="text-sky-100 shrink-0" />
+              {files.length > 0 && (
+                <span className="text-[8px] font-bold text-white tabular-nums mt-0.5">
+                  {files.length}
+                </span>
+              )}
+            </span>
           ) : (
-            <div className="flex flex-col leading-[1.15] min-w-0 max-w-[125px]">
-              <span className="text-[11.5px] font-semibold text-[#93c5fd] truncate">
+            <span className="relative z-[1] flex items-center gap-2">
+              <FolderDown size={15} className="text-sky-100 shrink-0" />
+              <span className="text-[12px] font-bold text-white truncate">
                 Drop Zone
               </span>
-              <span className="text-[10px] text-[#60a5fa] truncate">
-                {files.length > 0 ? countLabel : tx(lang, "Drop files", "Taruh file")}
+              <span className="text-[9.5px] font-semibold px-1.5 py-0.5 rounded-[6px] bg-white/[0.18] text-white tabular-nums shrink-0">
+                {files.length > 0
+                  ? `${files.length} ${tx(lang, files.length === 1 ? "file" : "files", "file")}`
+                  : tx(lang, "Empty", "Kosong")}
               </span>
-            </div>
+            </span>
           )}
-        </div>
+        </IosFancyTrigger>
       </Tooltip>
 
       <NavbarPopoverShell

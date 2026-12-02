@@ -121,8 +121,8 @@ export function renderMacOSAppIcon(app: NavbarAppItem, squircleSize: number): Re
   const fallbackIcon = normalizeIconUrl(app.icon);
   if (fallbackIcon) {
     // Frame unmapped Windows .exe icons inside a glossy Sequoia graphite tile so the dock stays uniform.
-    const tileSize = Math.max(22, Math.round(squircleSize * 0.93));
-    const innerGlyph = Math.max(14, Math.round(tileSize * 0.68));
+    const tileSize = Math.max(18, squircleSize);
+    const innerGlyph = Math.max(12, Math.round(tileSize * 0.64));
     return (
       <IOSSquircleWrapper
         gradient="linear-gradient(180deg, #3D3F46 0%, #202227 100%)"

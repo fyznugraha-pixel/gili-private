@@ -3,6 +3,7 @@ import { Palette, Plus, RotateCcw, Shuffle, Type } from "lucide-react";
 import { IosSegmentedControl } from "../../../ios/IosSegmentedControl";
 import { IosSwitch } from "../../../ios/IosSwitch";
 import { HsvColorWheel } from "./HsvColorWheel";
+import { srgbRelativeLuminance } from "./hsvColorHelpers";
 
 export const STICKY_NOTE_PRESET_COLORS: { hex: string; nameId: string; nameEn: string }[] = [
   { hex: "#FFF07C", nameId: "Kuning Klasik", nameEn: "Classic Yellow" },
@@ -13,6 +14,15 @@ export const STICKY_NOTE_PRESET_COLORS: { hex: string; nameId: string; nameEn: s
   { hex: "#FBCFE8", nameId: "Merah Muda", nameEn: "Soft Rose" },
   { hex: "#FEF3C7", nameId: "Krem Kertas", nameEn: "Warm Cream" },
   { hex: "#27272A", nameId: "Charcoal Gelap", nameEn: "Dark Charcoal" },
+];
+
+export const STICKY_INK_PRESET_COLORS: { hex: string; nameId: string; nameEn: string }[] = [
+  { hex: "#1C1914", nameId: "Tinta Hitam Hangat", nameEn: "Warm Ink Black" },
+  { hex: "#F8FAFC", nameId: "Putih Terang", nameEn: "Crisp White" },
+  { hex: "#1D4ED8", nameId: "Biru Pulpen", nameEn: "Pen Blue" },
+  { hex: "#DC2626", nameId: "Merah Tegas", nameEn: "Ink Red" },
+  { hex: "#15803D", nameId: "Hijau Hutan", nameEn: "Forest Green" },
+  { hex: "#7E22CE", nameId: "Ungu Tinta", nameEn: "Ink Purple" },
 ];
 
 export type StickyNoteStyle = "curled" | "tape" | "pin";
@@ -49,7 +59,7 @@ function rgbToHex(r: number, g: number, b: number): string {
 function hexLuminance(hex: string): number {
   const rgb = parseHexToRgb(hex);
   if (!rgb) return 0.8;
-  return (0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rgb.b) / 255;
+  return srgbRelativeLuminance(rgb.r, rgb.g, rgb.b);
 }
 
 function shadeHex(hex: string, delta: number): string {
@@ -68,10 +78,11 @@ export const StickyNoteEditorPanel: React.FC<StickyNoteEditorPanelProps> = ({
 }) => {
   const tr = (idText: string, enText: string) => (isId ? idText : enText);
 
-  const paperColor =
-    typeof settings.paper_color === "string" && parseHexToRgb(settings.paper_color)
-      ? settings.paper_color.toUpperCase()
-      : "#FFF07C";
+  const parsedPaperSetting =
+    typeof settings.paper_color === "string" ? parseHexToRgb(settings.paper_color) : null;
+  const paperColor = parsedPaperSetting
+    ? rgbToHex(parsedPaperSetting.r, parsedPaperSetting.g, parsedPaperSetting.b)
+    : "#FFF07C";
   const noteStyle: StickyNoteStyle =
     settings.note_style === "curled" || settings.note_style === "pin"
       ? settings.note_style
@@ -87,6 +98,12 @@ export const StickyNoteEditorPanel: React.FC<StickyNoteEditorPanelProps> = ({
   const text = typeof settings.text === "string" ? settings.text : "";
 
   const [hexDraft, setHexDraft] = useState(paperColor);
+  const parsedTextSetting =
+    typeof settings.text_color === "string" ? parseHexToRgb(settings.text_color) : null;
+  const textColorSetting = parsedTextSetting
+    ? rgbToHex(parsedTextSetting.r, parsedTextSetting.g, parsedTextSetting.b)
+    : null;
+  const [inkDraft, setInkDraft] = useState(textColorSetting ?? "#1C1914");
   const colorInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -94,9 +111,19 @@ export const StickyNoteEditorPanel: React.FC<StickyNoteEditorPanelProps> = ({
   }, [paperColor, slotId]);
 
   const lum = hexLuminance(paperColor);
-  const inkColor = lum > 0.36 ? "#1C1914" : "#F8FAFC";
-  const mutedInk = lum > 0.36 ? "rgba(42,36,26,0.58)" : "rgba(203,213,225,0.68)";
+  const autoInk = lum > 0.36 ? "#1C1914" : "#F8FAFC";
+  const inkColor = textColorSetting ?? autoInk;
+  const parsedInkRgb = parseHexToRgb(inkColor) ?? { r: 28, g: 25, b: 20 };
+  const mutedInk = textColorSetting
+    ? `rgba(${parsedInkRgb.r}, ${parsedInkRgb.g}, ${parsedInkRgb.b}, 0.60)`
+    : lum > 0.36
+      ? "rgba(42,36,26,0.58)"
+      : "rgba(203,213,225,0.68)";
   const parsedRgb = parseHexToRgb(paperColor) ?? { r: 255, g: 240, b: 124 };
+
+  useEffect(() => {
+    setInkDraft(textColorSetting ?? autoInk);
+  }, [textColorSetting, autoInk, slotId]);
 
   const cardCls = `rounded-[16px] p-4 border flex flex-col gap-4 ${
     isLightMode
@@ -115,6 +142,15 @@ export const StickyNoteEditorPanel: React.FC<StickyNoteEditorPanelProps> = ({
       const upper = clean.toUpperCase();
       setHexDraft(upper);
       onPatchSettings({ paper_color: upper });
+    }
+  };
+
+  const commitInkHex = (nextHex: string) => {
+    const clean = nextHex.trim().startsWith("#") ? nextHex.trim() : `#${nextHex.trim()}`;
+    if (parseHexToRgb(clean)) {
+      const upper = clean.toUpperCase();
+      setInkDraft(upper);
+      onPatchSettings({ text_color: upper });
     }
   };
 
@@ -171,7 +207,8 @@ export const StickyNoteEditorPanel: React.FC<StickyNoteEditorPanelProps> = ({
             {noteStyle === "tape" && (
               <span
                 aria-hidden="true"
-                className="pointer-events-none absolute -top-2 left-1/2 -translate-x-1/2 w-12 h-3.5 bg-white/55 border border-slate-400/30 rotate-[-3deg]"
+                style={{ backgroundColor: "rgba(255, 255, 255, 0.55)" }}
+                className="pointer-events-none absolute -top-2 left-1/2 -translate-x-1/2 w-12 h-3.5 border border-slate-400/30 rotate-[-3deg]"
               />
             )}
             {noteStyle === "pin" && (
@@ -285,7 +322,7 @@ export const StickyNoteEditorPanel: React.FC<StickyNoteEditorPanelProps> = ({
                   ? "bg-neutral-50 border-black/10 text-neutral-900"
                   : "bg-white/[0.05] border-white/10 text-zinc-100"
               }`}
-              aria-label="Hex color"
+              aria-label={tr("Kode warna hex kertas", "Paper hex color code")}
             />
           </div>
         </div>
@@ -326,10 +363,94 @@ export const StickyNoteEditorPanel: React.FC<StickyNoteEditorPanelProps> = ({
           color={{ r: parsedRgb.r, g: parsedRgb.g, b: parsedRgb.b, a: 0.98 }}
           isLightMode={isLightMode}
           isId={isId}
+          showOpacity={false}
+          showHexRow={false}
           onChange={(nextRgb) => {
             commitHex(rgbToHex(nextRgb.r, nextRgb.g, nextRgb.b));
           }}
         />
+      </div>
+
+      {/* Text / Ink Color Picker */}
+      <div
+        className={`flex flex-col gap-2.5 pt-2 border-t ${
+          isLightMode ? "border-black/[0.08]" : "border-white/[0.07]"
+        }`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-[12px] font-semibold flex items-center gap-1.5">
+            <Type size={14} className="text-[#0a84ff]" />
+            {tr("Warna Teks", "Text Color")}
+          </span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => onPatchSettings({ text_color: "" })}
+              aria-pressed={!textColorSetting}
+              className={`h-7 px-2.5 rounded-[7px] text-[11px] font-medium border cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0a84ff] ${
+                !textColorSetting
+                  ? isLightMode
+                    ? "border-[#16a34a] bg-[#34c759]/15 text-[#166534]"
+                    : "border-[#16a34a] bg-[#34c759]/15 text-[#34c759]"
+                  : isLightMode
+                    ? "border-black/15 text-neutral-700 hover:bg-black/5"
+                    : "border-white/15 text-zinc-300 hover:bg-white/10"
+              }`}
+            >
+              {tr("Otomatis", "Auto")}
+            </button>
+            <input
+              type="color"
+              value={inkColor}
+              onChange={(e) => commitInkHex(e.target.value)}
+              className={`w-7 h-7 rounded-[7px] border bg-transparent cursor-pointer p-0.5 ${
+                isLightMode ? "border-black/15" : "border-white/15"
+              }`}
+              aria-label={tr("Pemilih warna teks sticky note", "Sticky note text color picker")}
+            />
+            <input
+              type="text"
+              value={inkDraft}
+              maxLength={7}
+              onChange={(e) => {
+                setInkDraft(e.target.value);
+                if (parseHexToRgb(e.target.value)) {
+                  commitInkHex(e.target.value);
+                }
+              }}
+              onBlur={() => setInkDraft(inkColor)}
+              className={`w-[82px] h-7 px-2 rounded-[7px] border text-[11px] font-mono uppercase ${
+                isLightMode
+                  ? "bg-neutral-50 border-black/10 text-neutral-900"
+                  : "bg-white/[0.05] border-white/10 text-zinc-100"
+              }`}
+              aria-label={tr("Kode hex warna teks", "Text hex color")}
+            />
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {STICKY_INK_PRESET_COLORS.map((preset) => {
+            const active = textColorSetting === preset.hex.toUpperCase();
+            return (
+              <button
+                key={preset.hex}
+                type="button"
+                title={isId ? preset.nameId : preset.nameEn}
+                aria-label={isId ? preset.nameId : preset.nameEn}
+                onClick={() => commitInkHex(preset.hex)}
+                style={{ backgroundColor: preset.hex }}
+                className={`w-7 h-7 rounded-[9px] border transition-transform cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0a84ff] ${
+                  active
+                    ? "scale-110 ring-2 ring-[#0a84ff] border-white"
+                    : isLightMode
+                      ? "border-black/25 hover:scale-105"
+                      : "border-white/25 hover:scale-105"
+                }`}
+              />
+            );
+          })}
+        </div>
       </div>
 
       {/* Natural Paper Shape, Tilt & Ruled Lines */}
@@ -416,6 +537,7 @@ export const StickyNoteEditorPanel: React.FC<StickyNoteEditorPanelProps> = ({
           min={-8}
           max={8}
           step={0.5}
+          aria-label={tr("Kemiringan Alami Kertas", "Natural Paper Tilt")}
           value={tiltDeg}
           onChange={(e) => onPatchSettings({ tilt_deg: Number(e.target.value) })}
           className="w-full accent-[#0a84ff] cursor-pointer"

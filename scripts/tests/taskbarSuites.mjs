@@ -542,6 +542,19 @@ export function registerTaskbarSuites(getLoader) {
           name: "Mytool",
         });
       });
+
+      it("shouldStartAppReorderDrag tolerates vertical drift on horizontal dock and is symmetric", () => {
+        const { shouldStartAppReorderDrag } = pinnedAppsHelpers;
+
+        assert.equal(shouldStartAppReorderDrag(2, -15, false), false);
+        assert.equal(shouldStartAppReorderDrag(10, 0, false), false);
+        assert.equal(shouldStartAppReorderDrag(14, -4, false), true);
+        assert.equal(shouldStartAppReorderDrag(12, -12, false), false);
+
+        assert.equal(shouldStartAppReorderDrag(15, 2, true), false);
+        assert.equal(shouldStartAppReorderDrag(3, 14, true), true);
+        assert.equal(shouldStartAppReorderDrag(-12, 12, true), false);
+      });
     });
 
     describe("macosIconMap", () => {
@@ -736,7 +749,7 @@ export function registerTaskbarSuites(getLoader) {
           customColor: "#112233",
           iconSpacing: "roomy",
         });
-        assert.equal(clampedHigh.iconSize, 56);
+        assert.equal(clampedHigh.iconSize, 62);
         assert.equal(clampedHigh.taskbarHeight, 64);
         assert.equal(clampedHigh.cornerRadius, 30);
         assert.equal(clampedHigh.distanceFromEdge, 40);
@@ -782,6 +795,32 @@ export function registerTaskbarSuites(getLoader) {
         assert.equal(hexToRgba("#000", -1), "rgba(0, 0, 0, 0)");
         assert.equal(darkenHex("#ffffff", 0.5), "#808080");
         assert.equal(darkenHex("#fff", 0), "#000000");
+      });
+
+      it("propagates fwZone between pinnedApps and runningApps when one is omitted", () => {
+        const { normalizeNavbarConfig } = navbarConfigService;
+
+        const pinnedOnly = normalizeNavbarConfig({
+          modules: [
+            { id: "pinnedApps", group: 2, enabled: true, view: "full", fwZone: "center" },
+            { id: "runningApps", group: 2, enabled: true, view: "full" },
+          ],
+        });
+        assert.equal(
+          pinnedOnly.modules.find((m) => m.id === "runningApps")?.fwZone,
+          "center"
+        );
+
+        const runningOnly = normalizeNavbarConfig({
+          modules: [
+            { id: "pinnedApps", group: 2, enabled: true, view: "full" },
+            { id: "runningApps", group: 2, enabled: true, view: "full", fwZone: "center" },
+          ],
+        });
+        assert.equal(
+          runningOnly.modules.find((m) => m.id === "pinnedApps")?.fwZone,
+          "center"
+        );
       });
 
       it("falls back to defaults on corrupt localStorage JSON and applies one-time migrations", async () => {
@@ -1409,6 +1448,77 @@ export function registerTaskbarSuites(getLoader) {
         assert.equal(moduleAliases.MODULE_ID_ALIASES.system, "pantau_sistem");
         assert.equal(moduleAliases.MODULE_ID_ALIASES.media, "sedang_diputar");
         assert.equal(moduleAliases.MODULE_ID_ALIASES.mixer, "mixer_suara");
+      });
+
+      it("iosFancyTheme and iosFancyPreviewData cover all 40 catalog modules and aliases cleanly", async () => {
+        const { loadModule } = getLoader();
+        const fs = await import("node:fs");
+        const catalogRaw = JSON.parse(
+          fs.readFileSync(new URL("../../src/modules/modules.catalog.json", import.meta.url), "utf8")
+        );
+        const { IOS_FANCY_THEMES } = await loadModule("/src/modules/components/iosFancyTheme.ts");
+        const { IOS_FANCY_PREVIEW_SPECS } = await loadModule("/src/modules/components/iosFancyPreviewData.ts");
+        const { resolveIosFancyModuleKey } = await loadModule("/src/modules/components/IosFancyModulePreview.tsx");
+
+        assert.equal(catalogRaw.length, 40);
+        for (const item of catalogRaw) {
+          assert.ok(IOS_FANCY_THEMES[item.id], `Missing iOS Fancy theme for ${item.id}`);
+          assert.ok(IOS_FANCY_PREVIEW_SPECS[item.id], `Missing iOS Fancy preview spec for ${item.id}`);
+          assert.equal(resolveIosFancyModuleKey(item.id), item.id);
+        }
+        assert.equal(resolveIosFancyModuleKey("system"), "pantau_sistem");
+        assert.equal(resolveIosFancyModuleKey("media"), "sedang_diputar");
+        assert.equal(resolveIosFancyModuleKey("mixer"), "mixer_suara");
+      });
+
+      it("agendaUtils merges, filters, sorts, and formats Google Calendar iCal + local events cleanly", async () => {
+        const { loadModule } = getLoader();
+        const agendaUtils = await loadModule("/src/utils/agendaUtils.ts");
+
+        const now = new Date(2026, 11, 2, 13, 0, 0, 0);
+        const placeholderLocals = [
+          { id: "ev_1", title: "Rapat tim", time: "14:00" },
+          { id: "ev_2", title: "Review sprint", time: "16:30" },
+        ];
+        const icalEvents = [
+          { id: "ical_past", title: "Yesterday call", time: "11:00", date_key: "2026-12-01" },
+          { id: "ical_ended", title: "Morning standup", time: "09:00", date_key: "2026-12-02" },
+          { id: "ical_allday", title: "Company Retreat", time: "all_day", date_key: "2026-12-02" },
+          { id: "ical_next", title: "Design Sync", time: "15:30", date_key: "2026-12-02" },
+          { id: "ical_tmrw", title: "Product Demo", time: "10:00", date_key: "2026-12-03" },
+        ];
+
+        const syncedOnly = agendaUtils.mergeUpcomingAgendaEvents(
+          placeholderLocals,
+          icalEvents,
+          now,
+          { hasStoredLocal: false }
+        );
+        assert.deepEqual(
+          syncedOnly.map((e) => e.id),
+          ["ical_next", "ical_allday", "ical_tmrw"]
+        );
+
+        const withUserLocal = agendaUtils.mergeUpcomingAgendaEvents(
+          [{ id: "custom_1", title: "Quick Call", time: "13:45" }],
+          icalEvents,
+          now,
+          { hasStoredLocal: true }
+        );
+        assert.equal(withUserLocal[0].id, "custom_1");
+        assert.equal(withUserLocal[1].id, "ical_next");
+
+        const cdToday = agendaUtils.formatAgendaCountdown(syncedOnly[0], now, "id");
+        assert.equal(cdToday.short, "2j");
+        assert.equal(cdToday.full, "15:30 · 2j 30m");
+
+        const cdTmrw = agendaUtils.formatAgendaCountdown(syncedOnly[2], now, "en");
+        assert.equal(cdTmrw.short, "1d");
+        assert.equal(cdTmrw.full, "Tomorrow · 10:00");
+
+        const cdAllDay = agendaUtils.formatAgendaCountdown(syncedOnly[1], now, "id");
+        assert.equal(cdAllDay.short, "1hr");
+        assert.equal(cdAllDay.full, "Hari ini · Seharian");
       });
     });
   });

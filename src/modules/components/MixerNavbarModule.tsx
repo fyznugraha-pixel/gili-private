@@ -1,12 +1,12 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
-import { Sliders, Headphones, Speaker, VolumeX, Volume2 } from "lucide-react";
+import { Headphones, Speaker, VolumeX, Volume2 } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { NavbarModuleProps } from "../registry";
 import { NavbarPopoverShell, useNavbarIsLightSurface } from "./NavbarPopoverShell";
 import { Tooltip } from "../../components/ui/Tooltip";
 import { MixerAppIcon } from "../../components/ui/MixerAppIcon";
-import { makeTriggerA11yProps, TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
+import { TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
 import { getNavbarTooltipSide, tx, useTaskbarLang } from "../../services/taskbarI18n";
 import {
   BaseAudioSession,
@@ -14,6 +14,8 @@ import {
   dedupeAudioSessions,
   getAudioSessionKey,
 } from "../../utils/audioSessionUtils";
+import { IosFancyTrigger } from "./IosFancyCard";
+import { IosSoundwaveArcs, IosVerticalSliders } from "./iosFancyVisuals";
 
 type AudioSessionItem = NormalizedAudioSession<BaseAudioSession>;
 
@@ -43,7 +45,7 @@ export const MixerNavbarModule: React.FC<NavbarModuleProps> = ({
   const isVertical = config?.position === "left" || config?.position === "right";
   const isCompact = view === "compact" || isVertical;
   const [isOpen, setIsOpen] = useState(false);
-  const anchorRef = useRef<HTMLDivElement>(null);
+  const anchorRef = useRef<HTMLElement>(null);
   const [sessions, setSessions] = useState<AudioSessionItem[]>([]);
   const [masterVol, setMasterVol] = useState<number | null>(null);
 
@@ -157,6 +159,26 @@ export const MixerNavbarModule: React.FC<NavbarModuleProps> = ({
       ? `Sound Mixer (${sessions.length} active ${sessions.length === 1 ? "app" : "apps"})`
       : `Mixer Suara (${sessions.length} aplikasi aktif)`;
 
+  const sliderPalette = ["#38bdf8", "#4ade80", "#64748b", "#c084fc", "#fbbf24"];
+  const mixerLevels = [
+    { pct: masterVol ?? 55, color: sliderPalette[0] },
+    ...[0, 1, 2, 3].map((i) => {
+      const s = sessions[i];
+      if (!s) {
+        return {
+          pct: Math.max(25, (masterVol ?? 65) - i * 12),
+          color: sliderPalette[i + 1],
+          muted: i === 1 && sessions.length === 0,
+        };
+      }
+      return {
+        pct: s.muted ? 8 : s.volume,
+        color: sliderPalette[i + 1],
+        muted: s.muted,
+      };
+    }),
+  ];
+
   return (
     <>
       <Tooltip
@@ -166,40 +188,40 @@ export const MixerNavbarModule: React.FC<NavbarModuleProps> = ({
         isLightMode={isLight}
         wrapperClassName={isVertical ? "w-full" : undefined}
       >
-        <div
+        <IosFancyTrigger
           ref={anchorRef}
+          moduleId="mixer_suara"
+          variant={isCompact ? "compact" : "pill"}
+          isVertical={isVertical}
+          active={isOpen}
           onClick={handleToggle}
-          {...makeTriggerA11yProps(
-            handleToggle,
-            `${tx(lang, "Sound Mixer", "Mixer Suara")} (${mixerAppsCount})`,
-            isOpen
-          )}
-          className={`flex items-center cursor-pointer select-none transition-all ${TRIGGER_FOCUS_RING} ${
-            isCompact
-              ? `gili-mod-compact${isVertical ? " gili-mod-vertical" : ""} justify-center rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11]`
-              : "gili-mod-pill px-3 gap-2.5 rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.07]"
-          }`}
+          aria-label={`${tx(lang, "Sound Mixer", "Mixer Suara")} (${mixerAppsCount})`}
+          aria-expanded={isOpen}
+          aria-haspopup="dialog"
+          className={TRIGGER_FOCUS_RING}
         >
           {isCompact ? (
-            <Sliders size={15} className="text-zinc-200" />
+            <span className="relative z-[1] flex items-center justify-center">
+              <IosVerticalSliders levels={mixerLevels} compact />
+            </span>
           ) : (
-            <>
-              <div className="flex items-end gap-[3px] h-[16px] shrink-0">
-                <i className="w-[3px] h-[12px] rounded-[1.5px] bg-[#22c55e]" />
-                <i className="w-[3px] h-[8px] rounded-[1.5px] bg-[#3882F6]" />
-                <i className="w-[3px] h-[15px] rounded-[1.5px] bg-[#a855f7]" />
-              </div>
-              <div className="flex flex-col leading-[1.15] min-w-0 max-w-[115px]">
-                <span className="text-[11.5px] font-semibold text-white truncate">
+            <span className="relative z-[1] flex items-center gap-2.5">
+              <IosVerticalSliders levels={mixerLevels} />
+              <span className="flex flex-col leading-[1.08] text-left">
+                <span className="text-[11px] font-bold text-white leading-none">
                   Mixer
                 </span>
-                <span className="text-[10px] text-zinc-400 truncate">
-                  {sessions.length > 0 ? mixerAppsCount : `Master ${volLabel}`}
+                <span className="text-[9.5px] font-medium text-zinc-300/90 tabular-nums leading-none mt-[3px]">
+                  {sessions.length > 0
+                    ? lang === "en"
+                      ? `${sessions.length} ${sessions.length === 1 ? "app" : "apps"}`
+                      : `${sessions.length} app`
+                    : volLabel}
                 </span>
-              </div>
-            </>
+              </span>
+            </span>
           )}
-        </div>
+        </IosFancyTrigger>
       </Tooltip>
 
       <NavbarPopoverShell
@@ -313,7 +335,7 @@ export const AudioOutputNavbarModule: React.FC<NavbarModuleProps> = ({
   const isVertical = config?.position === "left" || config?.position === "right";
   const isCompact = view === "compact" || isVertical;
   const [isOpen, setIsOpen] = useState(false);
-  const anchorRef = useRef<HTMLDivElement>(null);
+  const anchorRef = useRef<HTMLElement>(null);
   const [endpoints, setEndpoints] = useState<AudioEndpointItem[]>([]);
   const [masterVol, setMasterVol] = useState<number | null>(null);
   const [switchError, setSwitchError] = useState<string | null>(null);
@@ -393,32 +415,41 @@ export const AudioOutputNavbarModule: React.FC<NavbarModuleProps> = ({
         isLightMode={isLight}
         wrapperClassName={isVertical ? "w-full" : undefined}
       >
-        <div
+        <IosFancyTrigger
           ref={anchorRef}
+          moduleId="output_audio"
+          variant={isCompact ? "compact" : "pill"}
+          isVertical={isVertical}
+          active={isOpen}
           onClick={handleToggle}
-          {...makeTriggerA11yProps(
-            handleToggle,
-            `${outputTitle}: ${currentDevice}`,
-            isOpen
-          )}
-          className={`flex items-center cursor-pointer select-none transition-all ${TRIGGER_FOCUS_RING} ${
-            isCompact
-              ? `gili-mod-compact${isVertical ? " gili-mod-vertical" : ""} justify-center rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11]`
-              : "gili-mod-pill px-3 gap-2.5 rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.07]"
-          }`}
+          aria-label={`${outputTitle}: ${currentDevice}`}
+          aria-expanded={isOpen}
+          aria-haspopup="dialog"
+          className={TRIGGER_FOCUS_RING}
+          bottomProgress={
+            masterVol !== null
+              ? { pct: masterVol, color: "#0f172a", trackColor: "rgba(15,23,42,0.14)" }
+              : undefined
+          }
         >
-          <Headphones size={15} className="text-[#60a5fa] shrink-0" />
-          {!isCompact && (
-            <div className="flex flex-col leading-[1.15] min-w-0 max-w-[115px]">
-              <span className="text-[11.5px] font-semibold text-white truncate">
+          {isCompact ? (
+            <span className="relative z-[1] flex items-center justify-center gap-0.5">
+              <IosSoundwaveArcs color="rgba(15,23,42,0.45)" mirrored />
+              <Headphones size={16} className="text-[#0f172a] shrink-0" />
+              <IosSoundwaveArcs color="rgba(15,23,42,0.45)" />
+            </span>
+          ) : (
+            <span className="relative z-[1] flex items-center gap-2.5">
+              <span className="w-[24px] h-[24px] rounded-full bg-white/60 shadow-sm flex items-center justify-center shrink-0">
+                <Headphones size={13} className="text-[#0f172a]" />
+              </span>
+              <span className="text-[11.5px] font-bold text-[#0f172a] truncate max-w-[105px]">
                 {currentDevice}
               </span>
-              <span className="text-[10px] text-zinc-400 tabular-nums truncate">
-                Vol {volLabel}
-              </span>
-            </div>
+              <IosSoundwaveArcs color="rgba(15,23,42,0.34)" />
+            </span>
           )}
-        </div>
+        </IosFancyTrigger>
       </Tooltip>
 
       <NavbarPopoverShell

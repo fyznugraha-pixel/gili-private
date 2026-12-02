@@ -14,7 +14,7 @@ import { listen } from "@tauri-apps/api/event";
 import { MediaPayload } from "../../types";
 import { NavbarModuleProps } from "../registry";
 import { NavbarPopoverShell, useNavbarIsLightSurface } from "./NavbarPopoverShell";
-import { MediaThumbnail } from "../../components/ui/MediaThumbnail";
+import { MediaThumbnail, useResolvedThumbnail } from "../../components/ui/MediaThumbnail";
 import { ScrollingText } from "../../components/ui/ScrollingText";
 import { Tooltip } from "../../components/ui/Tooltip";
 import { getMediaBranding } from "../../utils/playerBranding";
@@ -24,6 +24,7 @@ import {
 } from "../../services/artworkService";
 import { getNavbarTooltipSide, tx, useTaskbarLang } from "../../services/taskbarI18n";
 import { makeTriggerA11yProps, TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
+import { IosFancyTrigger } from "./IosFancyCard";
 
 const MEDIA_STORAGE_KEY = "gili_live_media_v1";
 
@@ -47,7 +48,7 @@ export const MediaNavbarModule: React.FC<NavbarModuleProps> = ({
   const isCompact = view === "compact" || isVertical;
   const [isOpen, setIsOpen] = useState(false);
   const [suppressOuterTip, setSuppressOuterTip] = useState(false);
-  const anchorRef = useRef<HTMLDivElement>(null);
+  const anchorRef = useRef<HTMLElement>(null);
 
   const [media, setMedia] = useState<MediaPayload | null>(() => {
     try {
@@ -162,6 +163,8 @@ export const MediaNavbarModule: React.FC<NavbarModuleProps> = ({
   const artist = media?.artist?.trim() || tx(lang, "Media Player", "Pemutar Media");
   const hasMedia = Boolean(media?.title);
   const hasCoverContext = Boolean(media && (media.title?.trim() || media.artist?.trim() || media.thumbnail));
+  const resolvedThumb = useResolvedThumbnail(media);
+  const backdropThumb = resolvedThumb || media?.thumbnail || null;
   const branding = getMediaBranding(media);
 
   const triggerAction = async (
@@ -215,103 +218,136 @@ export const MediaNavbarModule: React.FC<NavbarModuleProps> = ({
         isLightMode={isLight}
         wrapperClassName={isVertical ? "w-full" : undefined}
       >
-        <div
+        <IosFancyTrigger
           ref={anchorRef}
+          asDiv
+          moduleId="sedang_diputar"
+          variant={isCompact ? "compact" : "pill"}
+          isVertical={isVertical}
+          active={isOpen}
           onClick={handleToggle}
+          backgroundOverride={hasCoverContext && backdropThumb ? "#08080c" : undefined}
+          backdrop={
+            hasCoverContext && backdropThumb ? (
+              <span className="absolute inset-0 overflow-hidden">
+                <span className="absolute -inset-8 overflow-hidden pointer-events-none">
+                  <img
+                    src={backdropThumb}
+                    alt=""
+                    className="w-full h-full object-cover scale-[1.35] blur-[30px] saturate-[185%] opacity-65 transition-opacity duration-500 ease-out"
+                  />
+                </span>
+                <span className="absolute inset-0 bg-gradient-to-b from-black/15 via-black/30 to-black/55" />
+              </span>
+            ) : null
+          }
           {...makeTriggerA11yProps(
             handleToggle,
             `${musicPrefix}: ${title}, ${artist}`,
             isOpen
           )}
-          className={`relative flex items-center cursor-pointer select-none group/mediapill ${TRIGGER_FOCUS_RING} ${
-            isCompact
-              ? `gili-mod-compact${isVertical ? " gili-mod-vertical" : ""} justify-center rounded-[12px] bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08]`
-              : "gili-mod-pill px-2.5 gap-2.5 rounded-[12px] bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] shadow-sm overflow-hidden"
-          }`}
-          style={{
-            transition:
-              "all 0.35s cubic-bezier(0.22, 1, 0.36, 1), background-color 150ms ease",
-          }}
+          style={!isCompact ? { paddingLeft: 0 } : undefined}
+          className={`group/mediapill ${TRIGGER_FOCUS_RING}`}
         >
           {isCompact ? (
-            <div className="relative w-[min(28px,calc(var(--navbar-mod-size,40px)-6px))] h-[min(28px,calc(var(--navbar-mod-size,40px)-6px))] shrink-0">
-              <div className="w-full h-full rounded-[8px] bg-gradient-to-br from-pink-500 via-rose-500 to-indigo-600 flex items-center justify-center overflow-hidden shadow-sm ring-1 ring-white/10">
-                {hasCoverContext && media ? (
+            <span className="relative z-[1] w-full h-full flex items-center justify-center">
+              {hasCoverContext && media ? (
+                <span className="w-full h-full flex items-center justify-center overflow-hidden">
                   <MediaThumbnail media={media} size="compact" />
-                ) : (
-                  <Music size={13} className="text-[#ffffff]/90" />
-                )}
-              </div>
-              {isPlaying && (
-                <div className="absolute bottom-0 right-0 h-[10px] px-[2.5px] rounded-[4px] bg-[#090a0f]/95 flex items-center justify-center gap-[1.5px] ring-1 ring-white/15 shadow-sm pointer-events-none">
-                  <span className="w-[1.5px] h-[5px] bg-emerald-400 rounded-full animate-eq-bar" style={{ animationDelay: "0ms" }} />
-                  <span className="w-[1.5px] h-[5px] bg-emerald-400 rounded-full animate-eq-bar" style={{ animationDelay: "180ms" }} />
-                  <span className="w-[1.5px] h-[5px] bg-emerald-400 rounded-full animate-eq-bar" style={{ animationDelay: "360ms" }} />
-                </div>
+                </span>
+              ) : (
+                <Music size={16} className="text-rose-200" />
               )}
-            </div>
+              <span className="absolute bottom-[4px] right-[4px] w-[15px] h-[15px] rounded-full bg-white text-neutral-900 flex items-center justify-center shadow pointer-events-none">
+                {isPlaying ? (
+                  <Pause size={8} className="fill-current" />
+                ) : (
+                  <Play size={8} className="ml-[0.5px] fill-current" />
+                )}
+              </span>
+            </span>
           ) : (
-            <>
-              <div className="relative w-[min(26px,calc(var(--navbar-mod-size,40px)-8px))] h-[min(26px,calc(var(--navbar-mod-size,40px)-8px))] rounded-[7px] bg-gradient-to-br from-pink-500 via-rose-500 to-indigo-600 flex items-center justify-center overflow-hidden shrink-0 shadow-sm ring-1 ring-white/10">
+            <span className="relative z-[1] flex items-center gap-2.5 h-full w-full min-w-0">
+              <div className="relative h-full aspect-square bg-zinc-900 flex items-center justify-center overflow-hidden shrink-0">
                 {hasCoverContext && media ? (
                   <MediaThumbnail media={media} size="compact" />
                 ) : (
-                  <Music size={13} className="text-[#ffffff]/90" />
+                  <Music size={15} className="text-white/90" />
                 )}
               </div>
 
-              <div className="flex flex-col justify-center min-w-0 max-w-[125px] overflow-hidden leading-tight flex-1">
-                <ScrollingText
-                  text={title}
-                  className="text-[11.5px] font-semibold text-white/95 tracking-tight leading-tight"
-                />
-                <ScrollingText
-                  text={artist}
-                  className="text-[10px] text-zinc-400 font-medium tracking-tight leading-tight mt-0.5"
-                />
-              </div>
+              <span className="flex flex-col justify-center gap-[2px] flex-1 min-w-0 py-[2px]">
+                <span className="flex items-center gap-2 min-w-0">
+                  <div className="flex flex-col justify-center gap-[1px] min-w-0 max-w-[116px] overflow-hidden flex-1">
+                    <ScrollingText
+                      text={title}
+                      className="text-[11px] font-bold text-white tracking-tight"
+                      style={{
+                        padding: 0,
+                        height: "12px",
+                        display: "flex",
+                        alignItems: "center",
+                        lineHeight: 1.05,
+                      }}
+                    />
+                    <ScrollingText
+                      text={artist}
+                      className="text-[9.5px] text-white/75 font-medium tracking-tight"
+                      style={{
+                        padding: 0,
+                        height: "10px",
+                        display: "flex",
+                        alignItems: "center",
+                        lineHeight: 1.05,
+                      }}
+                    />
+                  </div>
 
-              {hasMedia && (
-                <div
-                  className="shrink-0 ml-0.5 flex items-center"
-                  onMouseEnter={() => setSuppressOuterTip(true)}
-                  onMouseLeave={() => setSuppressOuterTip(false)}
-                >
-                  <Tooltip content={toggleBtnLabel} side={tooltipSide} isLightMode={isLight}>
-                    <button
-                      type="button"
-                      onClick={(e) => triggerAction("toggle", e)}
-                      className={`w-6 h-6 rounded-full bg-white/[0.08] hover:bg-white/[0.2] flex items-center justify-center text-white/90 hover:text-white transition-all active:scale-90 cursor-pointer border border-white/[0.08] ${TRIGGER_FOCUS_RING}`}
+                  {hasMedia && (
+                    <div
+                      className="shrink-0 flex items-center"
+                      onMouseEnter={() => setSuppressOuterTip(true)}
+                      onMouseLeave={() => setSuppressOuterTip(false)}
                     >
-                      {isPlaying ? (
-                        <Pause size={10} className="fill-current" />
-                      ) : (
-                        <Play size={10} className="ml-0.5 fill-current" />
-                      )}
-                    </button>
-                  </Tooltip>
-                </div>
-              )}
+                      <Tooltip content={toggleBtnLabel} side={tooltipSide} isLightMode={isLight}>
+                        <button
+                          type="button"
+                          onClick={(e) => triggerAction("toggle", e)}
+                          className={`w-[22px] h-[22px] rounded-full hover:brightness-110 flex items-center justify-center text-white transition-all active:scale-90 cursor-pointer shrink-0 ${TRIGGER_FOCUS_RING}`}
+                          style={{
+                            background:
+                              "linear-gradient(180deg, rgba(255,255,255,0.28) 0%, rgba(255,255,255,0.12) 100%)",
+                            border: "1px solid rgba(255,255,255,0.26)",
+                            boxShadow:
+                              "inset 0 1px 1px rgba(255,255,255,0.38), 0 2px 6px rgba(0,0,0,0.32)",
+                          }}
+                        >
+                          {isPlaying ? (
+                            <Pause size={10} className="fill-current" />
+                          ) : (
+                            <Play size={10} className="ml-0.5 fill-current" />
+                          )}
+                        </button>
+                      </Tooltip>
+                    </div>
+                  )}
+                </span>
 
-              {progress.duration > 0 && isPlaying && (
-                <div
-                  className={`absolute bottom-0 left-2 right-2 h-[2px] rounded-full overflow-hidden pointer-events-none ${
-                    isLight ? "bg-black/[0.14]" : "bg-white/[0.12]"
-                  }`}
-                >
-                  <div
-                    className={`h-full transition-all duration-300 ${
-                      isLight
-                        ? "bg-gradient-to-r from-pink-600 via-rose-500 to-amber-500"
-                        : "bg-gradient-to-r from-pink-500 via-rose-400 to-indigo-400"
-                    }`}
-                    style={{ width: `${pct}%` }}
-                  />
-                </div>
-              )}
-            </>
+                {hasMedia && (
+                  <span className="block w-full h-[2.5px] rounded-full bg-white/[0.22] overflow-hidden">
+                    <span
+                      className="block h-full rounded-full bg-white transition-all duration-300"
+                      style={{
+                        width: `${progress.duration > 0 ? Math.max(pct, 2) : 0}%`,
+                        boxShadow: "0 0 6px rgba(255,255,255,0.55)",
+                      }}
+                    />
+                  </span>
+                )}
+              </span>
+            </span>
           )}
-        </div>
+        </IosFancyTrigger>
       </Tooltip>
 
       <NavbarPopoverShell
@@ -466,7 +502,7 @@ export const MediaNavbarModule: React.FC<NavbarModuleProps> = ({
           <button
             type="button"
             onClick={handleOpenNotchMedia}
-            className={`group w-full min-w-0 h-8.5 px-3 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] active:scale-[0.98] border border-white/[0.08] text-zinc-200 hover:text-white text-[11px] font-medium flex items-center justify-between gap-2 transition-all cursor-pointer ${TRIGGER_FOCUS_RING}`}
+            className={`group w-full min-w-0 h-[34px] px-3 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] active:scale-[0.98] border border-white/[0.08] text-zinc-200 hover:text-white text-[11px] font-medium flex items-center justify-between gap-2 transition-all cursor-pointer ${TRIGGER_FOCUS_RING}`}
           >
             <div className="flex items-center gap-2 min-w-0 flex-1">
               <MessageSquareQuote size={13} className="text-pink-400 shrink-0 transition-transform group-hover:scale-110" />

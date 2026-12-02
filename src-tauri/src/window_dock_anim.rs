@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::mem::size_of;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Once, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -19,15 +19,23 @@ use windows::Win32::Graphics::Gdi::{
     DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ, MONITORINFO, MONITOR_DEFAULTTONEAREST, SRCCOPY,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    keybd_event, GetAsyncKeyState, IsWindowEnabled, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, VK_MENU,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
-    BringWindowToTop, CreateWindowExW, DefWindowProcW, DestroyWindow, DrawIconEx,
-    GetClassLongPtrW, GetForegroundWindow, GetWindowPlacement, GetWindowRect, IsIconic, IsWindow,
-    RegisterClassW, SendMessageW, SetForegroundWindow, ShowWindow, ShowWindowAsync,
-    UpdateLayeredWindowIndirect, DI_NORMAL, GCLP_HICON, GCLP_HICONSM, HICON, ICON_BIG, ICON_SMALL,
-    ICON_SMALL2, SW_MINIMIZE, SW_RESTORE, SW_SHOWNOACTIVATE, ULW_ALPHA, UPDATELAYEREDWINDOWINFO,
-    WINDOWPLACEMENT, WM_GETICON, WM_MOUSEACTIVATE, WM_NCHITTEST, WM_SETCURSOR, HTTRANSPARENT,
-    MA_NOACTIVATE, WNDCLASSW, WPF_RESTORETOMAXIMIZED, WS_DISABLED, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    AllowSetForegroundWindow, BringWindowToTop, CreateWindowExW, DefWindowProcW, DestroyWindow,
+    DrawIconEx, GetAncestor, GetClassLongPtrW, GetForegroundWindow, GetLastActivePopup,
+    GetWindow, GetWindowLongW, GetWindowPlacement, GetWindowRect, GetWindowThreadProcessId,
+    IsIconic, IsWindow, IsWindowVisible, RegisterClassW, SendMessageTimeoutW, SetForegroundWindow,
+    SetWindowPos, ShowWindow, ShowWindowAsync, SwitchToThisWindow, UpdateLayeredWindowIndirect,
+    ASFW_ANY, DI_NORMAL, GA_ROOTOWNER, GCLP_HICON, GCLP_HICONSM, GWL_EXSTYLE, GW_OWNER, HICON,
+    HTTRANSPARENT, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, ICON_BIG, ICON_SMALL, ICON_SMALL2,
+    MA_NOACTIVATE,
+    SMTO_ABORTIFHUNG, SMTO_NORMAL, SWP_ASYNCWINDOWPOS, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
+    SW_MINIMIZE, SW_RESTORE, SW_SHOWNOACTIVATE, ULW_ALPHA, UPDATELAYEREDWINDOWINFO,
+    WINDOWPLACEMENT, WM_GETICON, WM_MOUSEACTIVATE, WM_NCHITTEST, WM_NULL, WM_SETCURSOR, WNDCLASSW,
+    WPF_RESTORETOMAXIMIZED, WS_DISABLED, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
 extern "system" {
@@ -80,10 +88,22 @@ struct WindowSnapshot {
 static SNAPSHOT_CACHE: OnceLock<Mutex<HashMap<isize, (Instant, Arc<WindowSnapshot>)>>> =
     OnceLock::new();
 static LAST_DOCK_ANCHOR: OnceLock<Mutex<Option<(Instant, DockAnchorRect)>>> = OnceLock::new();
+static TRANSITION_DISABLE_COUNTS: OnceLock<Mutex<HashMap<isize, usize>>> = OnceLock::new();
 static ACTIVE_ANIM_GEN: AtomicU64 = AtomicU64::new(0);
+static GENIE_DISABLE_SEQ: AtomicU64 = AtomicU64::new(0);
+static ACTIVE_ANIM_TARGET: AtomicIsize = AtomicIsize::new(0);
+static ACTIVE_ANIM_TRANSITION_LOCK: Mutex<()> = Mutex::new(());
 static ACTIVE_GENIE_DEPTH: AtomicUsize = AtomicUsize::new(0);
 static GENIE_ANIMATION_ENABLED: AtomicBool = AtomicBool::new(true);
 static ANIM_HOST_CLASS_ONCE: Once = Once::new();
+
+fn begin_active_anim(hwnd: isize) -> u64 {
+    let _guard = ACTIVE_ANIM_TRANSITION_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    ACTIVE_ANIM_TARGET.store(hwnd, Ordering::SeqCst);
+    ACTIVE_ANIM_GEN.fetch_add(1, Ordering::SeqCst) + 1
+}
 
 pub fn is_genie_animation_enabled() -> bool {
     GENIE_ANIMATION_ENABLED.load(Ordering::Acquire)
@@ -92,6 +112,7 @@ pub fn is_genie_animation_enabled() -> bool {
 pub fn set_genie_animation_enabled(enabled: bool) {
     let prev = GENIE_ANIMATION_ENABLED.swap(enabled, Ordering::AcqRel);
     if !enabled && prev {
+        GENIE_DISABLE_SEQ.fetch_add(1, Ordering::SeqCst);
         ACTIVE_ANIM_GEN.fetch_add(1, Ordering::SeqCst);
         clear_snapshot_cache();
     }
@@ -168,6 +189,10 @@ pub fn get_recent_dock_anchor(max_age: Duration) -> Option<DockAnchorRect> {
         .map(|(_, rect)| rect.clone())
 }
 
+fn transition_disable_counts() -> &'static Mutex<HashMap<isize, usize>> {
+    TRANSITION_DISABLE_COUNTS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
 struct TransitionDisableGuard {
     hwnd: HWND,
     applied: bool,
@@ -175,31 +200,57 @@ struct TransitionDisableGuard {
 
 impl TransitionDisableGuard {
     fn acquire(hwnd: HWND) -> Self {
-        let val: u32 = 1;
-        let ok = unsafe {
-            DwmSetWindowAttribute(
-                hwnd,
-                DWMWA_TRANSITIONS_FORCEDISABLED,
-                &val as *const u32 as *const c_void,
-                size_of::<u32>() as u32,
-            )
-            .is_ok()
-        };
-        Self { hwnd, applied: ok }
+        let key = hwnd.0 as isize;
+        let mut counts = transition_disable_counts()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let current = counts.get(&key).copied().unwrap_or(0);
+        if current == 0 {
+            let val: u32 = 1;
+            let ok = unsafe {
+                DwmSetWindowAttribute(
+                    hwnd,
+                    DWMWA_TRANSITIONS_FORCEDISABLED,
+                    &val as *const u32 as *const c_void,
+                    size_of::<u32>() as u32,
+                )
+                .is_ok()
+            };
+            if !ok {
+                return Self { hwnd, applied: false };
+            }
+            counts.insert(key, 1);
+        } else {
+            counts.insert(key, current + 1);
+        }
+        Self { hwnd, applied: true }
     }
 }
 
 impl Drop for TransitionDisableGuard {
     fn drop(&mut self) {
-        if self.applied && unsafe { IsWindow(self.hwnd).as_bool() } {
-            let val: u32 = 0;
-            unsafe {
-                let _ = DwmSetWindowAttribute(
-                    self.hwnd,
-                    DWMWA_TRANSITIONS_FORCEDISABLED,
-                    &val as *const u32 as *const c_void,
-                    size_of::<u32>() as u32,
-                );
+        if !self.applied {
+            return;
+        }
+        let key = self.hwnd.0 as isize;
+        let mut counts = transition_disable_counts()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(c) = counts.get_mut(&key) {
+            *c = c.saturating_sub(1);
+            if *c == 0 {
+                counts.remove(&key);
+                if unsafe { IsWindow(self.hwnd).as_bool() } {
+                    let val: u32 = 0;
+                    unsafe {
+                        let _ = DwmSetWindowAttribute(
+                            self.hwnd,
+                            DWMWA_TRANSITIONS_FORCEDISABLED,
+                            &val as *const u32 as *const c_void,
+                            size_of::<u32>() as u32,
+                        );
+                    }
+                }
             }
         }
     }
@@ -569,12 +620,29 @@ fn build_fallback_icon_snapshot(hwnd: HWND) -> Arc<WindowSnapshot> {
     }
 
     unsafe {
-        let mut hicon_raw = SendMessageW(hwnd, WM_GETICON, WPARAM(ICON_BIG as usize), LPARAM(0)).0;
+        let query_icon_timeout = |icon_kind: u32| -> isize {
+            let mut out: usize = 0;
+            let res = SendMessageTimeoutW(
+                hwnd,
+                WM_GETICON,
+                WPARAM(icon_kind as usize),
+                LPARAM(0),
+                SMTO_ABORTIFHUNG | SMTO_NORMAL,
+                80,
+                Some(&mut out),
+            );
+            if res.0 != 0 {
+                out as isize
+            } else {
+                0
+            }
+        };
+        let mut hicon_raw = query_icon_timeout(ICON_BIG);
         if hicon_raw == 0 {
-            hicon_raw = SendMessageW(hwnd, WM_GETICON, WPARAM(ICON_SMALL2 as usize), LPARAM(0)).0;
+            hicon_raw = query_icon_timeout(ICON_SMALL2);
         }
         if hicon_raw == 0 {
-            hicon_raw = SendMessageW(hwnd, WM_GETICON, WPARAM(ICON_SMALL as usize), LPARAM(0)).0;
+            hicon_raw = query_icon_timeout(ICON_SMALL);
         }
         if hicon_raw == 0 {
             hicon_raw = GetClassLongPtrW(hwnd, GCLP_HICON) as isize;
@@ -1239,13 +1307,41 @@ fn feather_premul_pixel(px: u32, cov: u8) -> u32 {
     b | (g << 8) | (r << 16) | (a << 24)
 }
 
+pub(crate) fn should_toggle_minimize_window(
+    is_minimized: bool,
+    target_enabled: bool,
+    activate_only: bool,
+    fg_matches_target: bool,
+    fg_is_non_trackable_own_overlay: bool,
+    last_ext_hwnd: isize,
+    target_hwnd: isize,
+) -> bool {
+    if activate_only || is_minimized || !target_enabled {
+        return false;
+    }
+    fg_matches_target || (fg_is_non_trackable_own_overlay && last_ext_hwnd == target_hwnd)
+}
+
+pub(crate) fn is_hwnd_matching_target(fg: HWND, target: HWND) -> bool {
+    if fg.0.is_null() || target.0.is_null() {
+        return false;
+    }
+    if fg == target {
+        return true;
+    }
+    unsafe {
+        GetWindow(fg, GW_OWNER).unwrap_or_default() == target
+            || GetAncestor(fg, GA_ROOTOWNER) == target
+    }
+}
+
 pub fn toggle_window_with_dock_animation(
     app: &tauri::AppHandle,
     hwnd: isize,
     anchor: Option<DockAnchorRect>,
+    activate_only: bool,
     last_ext_fg: &std::sync::atomic::AtomicIsize,
-    fg_is_other_trackable: impl Fn(HWND, HWND) -> bool,
-    is_topmost_visible: impl Fn(HWND) -> bool,
+    fg_is_non_trackable_own_overlay: impl Fn(HWND) -> bool,
     on_state_changed: impl Fn(),
 ) {
     let target = HWND(hwnd as *mut _);
@@ -1253,7 +1349,7 @@ pub fn toggle_window_with_dock_animation(
         return;
     }
 
-    let anim_gen = ACTIVE_ANIM_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    let anim_gen = begin_active_anim(hwnd);
     let genie_enabled = is_genie_animation_enabled();
     if let Some(ref a) = anchor {
         record_last_dock_anchor(a.clone());
@@ -1267,12 +1363,18 @@ pub fn toggle_window_with_dock_animation(
     };
 
     let is_minimized = unsafe { IsIconic(target).as_bool() };
+    let target_enabled = unsafe { IsWindowEnabled(target).as_bool() };
     let fg = unsafe { GetForegroundWindow() };
     let last_ext = last_ext_fg.load(Ordering::Relaxed);
-    let should_minimize = !is_minimized
-        && (fg == target
-            || (!fg_is_other_trackable(fg, target)
-                && (last_ext == hwnd || (last_ext == 0 && is_topmost_visible(target)))));
+    let should_minimize = should_toggle_minimize_window(
+        is_minimized,
+        target_enabled,
+        activate_only,
+        is_hwnd_matching_target(fg, target),
+        fg_is_non_trackable_own_overlay(fg),
+        last_ext,
+        hwnd,
+    );
 
     if should_minimize {
         if genie_enabled
@@ -1312,8 +1414,9 @@ pub fn toggle_window_with_dock_animation(
         return;
     }
 
-    activate_and_restore_hwnd(target, is_minimized);
-    last_ext_fg.store(hwnd, Ordering::Relaxed);
+    if activate_and_restore_hwnd(target) {
+        last_ext_fg.store(hwnd, Ordering::Relaxed);
+    }
     on_state_changed();
 }
 
@@ -1329,7 +1432,7 @@ pub fn restore_window_with_dock_animation(
         return;
     }
 
-    let anim_gen = ACTIVE_ANIM_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    let anim_gen = begin_active_anim(hwnd);
     let genie_enabled = is_genie_animation_enabled();
     if let Some(ref a) = anchor {
         record_last_dock_anchor(a.clone());
@@ -1341,7 +1444,6 @@ pub fn restore_window_with_dock_animation(
     } else {
         None
     };
-    let is_minimized = unsafe { IsIconic(target).as_bool() };
 
     if genie_enabled
         && animate_restore_hwnd(
@@ -1355,8 +1457,9 @@ pub fn restore_window_with_dock_animation(
         return;
     }
 
-    activate_and_restore_hwnd(target, is_minimized);
-    last_ext_fg.store(hwnd, Ordering::Relaxed);
+    if activate_and_restore_hwnd(target) {
+        last_ext_fg.store(hwnd, Ordering::Relaxed);
+    }
     on_state_changed();
 }
 
@@ -1475,11 +1578,14 @@ fn animate_restore_hwnd(
     }
 
     let _guard = TransitionDisableGuard::acquire(target);
+    let start_disable_seq = GENIE_DISABLE_SEQ.load(Ordering::SeqCst);
     let mut restored_live = false;
+    let mut superseded = false;
     let start = Instant::now();
 
     loop {
         if ACTIVE_ANIM_GEN.load(Ordering::Acquire) != anim_gen {
+            superseded = true;
             break;
         }
         let raw_t =
@@ -1512,8 +1618,33 @@ fn animate_restore_hwnd(
         wait_next_anim_frame();
     }
 
-    activate_and_restore_hwnd(target, !restored_live);
-    last_ext_fg.store(hwnd, Ordering::Relaxed);
+    if superseded {
+        let disabled_mid_anim = GENIE_DISABLE_SEQ.load(Ordering::SeqCst) != start_disable_seq;
+        let superseded_by_same_hwnd =
+            !disabled_mid_anim && ACTIVE_ANIM_TARGET.load(Ordering::SeqCst) == hwnd;
+        drop(surface);
+        drop(active_guard);
+        if disabled_mid_anim {
+            if activate_and_restore_hwnd_inner(target, !restored_live) {
+                last_ext_fg.store(hwnd, Ordering::Relaxed);
+            }
+            on_state_changed();
+        } else if !superseded_by_same_hwnd {
+            if !restored_live && unsafe { IsWindow(target).as_bool() && IsIconic(target).as_bool() } {
+                unsafe {
+                    let _ = ShowWindowAsync(target, SW_RESTORE);
+                }
+            }
+            on_state_changed();
+        } else if restored_live {
+            on_state_changed();
+        }
+        return true;
+    }
+
+    if activate_and_restore_hwnd_inner(target, !restored_live) {
+        last_ext_fg.store(hwnd, Ordering::Relaxed);
+    }
     unsafe {
         let _ = DwmFlush();
     }
@@ -1524,28 +1655,160 @@ fn animate_restore_hwnd(
     true
 }
 
-fn activate_and_restore_hwnd(target: HWND, is_minimized: bool) {
+fn is_window_responsive(hwnd: HWND) -> bool {
+    unsafe {
+        SendMessageTimeoutW(
+            hwnd,
+            WM_NULL,
+            WPARAM(0),
+            LPARAM(0),
+            SMTO_ABORTIFHUNG | SMTO_NORMAL,
+            50,
+            None,
+        )
+        .0 != 0
+    }
+}
+
+pub(crate) fn activate_and_restore_hwnd(target: HWND) -> bool {
+    activate_and_restore_hwnd_inner(target, true)
+}
+
+fn activate_and_restore_hwnd_inner(target: HWND, restore_if_minimized: bool) -> bool {
     unsafe {
         use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 
-        let fg = GetForegroundWindow();
-        let fg_tid = windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(fg, None);
-        let cur_tid = GetCurrentThreadId();
-        let attached = if fg_tid != 0 && fg_tid != cur_tid {
-            AttachThreadInput(cur_tid, fg_tid, true).as_bool()
+        if target.0.is_null() || !IsWindow(target).as_bool() {
+            return false;
+        }
+
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+
+        if IsIconic(target).as_bool() {
+            if restore_if_minimized {
+                let _ = ShowWindowAsync(target, SW_RESTORE);
+            }
+            for _ in 0..16 {
+                if !IsWindow(target).as_bool()
+                    || !IsIconic(target).as_bool()
+                    || !is_window_responsive(target)
+                {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+
+        let popup = GetLastActivePopup(target);
+        let focus_target = if !popup.0.is_null()
+            && popup != target
+            && IsWindowVisible(popup).as_bool()
+            && IsWindowEnabled(popup).as_bool()
+        {
+            popup
         } else {
-            false
+            target
         };
 
-        if is_minimized {
-            let _ = ShowWindowAsync(target, SW_RESTORE);
-        }
-        let _ = BringWindowToTop(target);
-        let _ = SetForegroundWindow(target);
+        let is_focused = || {
+            let cur_fg = GetForegroundWindow();
+            is_hwnd_matching_target(cur_fg, target) || is_hwnd_matching_target(cur_fg, focus_target)
+        };
+        let wait_focused = |attempts: usize| {
+            for _ in 0..attempts {
+                if is_focused() {
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            is_focused()
+        };
 
-        if attached {
+        if !is_window_responsive(focus_target) {
+            let _ = SetForegroundWindow(focus_target);
+            return is_focused();
+        }
+
+        // Out-of-process WebView2 hosts clicks without giving gili.exe foreground rights,
+        // so attach to both the current foreground thread (only if responsive) and target thread.
+        let fg = GetForegroundWindow();
+        let fg_tid = GetWindowThreadProcessId(fg, None);
+        let target_tid = GetWindowThreadProcessId(focus_target, None);
+        let cur_tid = GetCurrentThreadId();
+        let attached_fg = !fg.0.is_null()
+            && fg_tid != 0
+            && fg_tid != cur_tid
+            && is_window_responsive(fg)
+            && AttachThreadInput(cur_tid, fg_tid, true).as_bool();
+        let attached_target = target_tid != 0
+            && target_tid != cur_tid
+            && target_tid != fg_tid
+            && AttachThreadInput(cur_tid, target_tid, true).as_bool();
+
+        let _ = BringWindowToTop(focus_target);
+        let _ = SetForegroundWindow(focus_target);
+
+        if attached_target {
+            let _ = AttachThreadInput(cur_tid, target_tid, false);
+        }
+        if attached_fg {
             let _ = AttachThreadInput(cur_tid, fg_tid, false);
         }
+
+        if !is_focused() {
+            SwitchToThisWindow(focus_target, BOOL(1));
+            let _ = SetForegroundWindow(focus_target);
+            let _ = wait_focused(5);
+        }
+
+        // Mask Alt down/up with an unassigned key so DefWindowProc never opens menu mode or AltGr.
+        let alt_physically_held = (GetAsyncKeyState(VK_MENU.0 as i32) as u16 & 0x8000) != 0;
+        if !is_focused() && !alt_physically_held && is_window_responsive(focus_target) {
+            const MASK_VK: u8 = 0xE8;
+            keybd_event(VK_MENU.0 as u8, 0, KEYBD_EVENT_FLAGS(0), 0);
+            keybd_event(MASK_VK, 0, KEYBD_EVENT_FLAGS(0), 0);
+            let _ = SetWindowPos(
+                focus_target,
+                HWND_TOP,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_ASYNCWINDOWPOS,
+            );
+            let _ = SetForegroundWindow(focus_target);
+            keybd_event(MASK_VK, 0, KEYEVENTF_KEYUP, 0);
+            keybd_event(VK_MENU.0 as u8, 0, KEYEVENTF_KEYUP, 0);
+            let _ = wait_focused(5);
+        }
+
+        if !is_focused() && is_window_responsive(focus_target) {
+            let is_topmost = (GetWindowLongW(focus_target, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0) != 0;
+            if !is_topmost {
+                let _ = SetWindowPos(
+                    focus_target,
+                    HWND_TOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW | SWP_ASYNCWINDOWPOS,
+                );
+                let _ = SetWindowPos(
+                    focus_target,
+                    HWND_NOTOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW | SWP_ASYNCWINDOWPOS,
+                );
+            }
+            let _ = SetForegroundWindow(focus_target);
+            let _ = wait_focused(5);
+        }
+
+        is_focused()
     }
 }
 
@@ -1611,5 +1874,18 @@ mod tests {
         assert!(w4k <= MAX_SNAP_W && h4k <= MAX_SNAP_H);
         assert_eq!(w4k, 2560);
         assert!((h4k - 1440).abs() <= 1);
+    }
+
+    #[test]
+    fn test_should_toggle_minimize_window_states() {
+        assert!(!should_toggle_minimize_window(true, true, false, true, false, 100, 100));
+        assert!(!should_toggle_minimize_window(false, true, true, true, false, 100, 100));
+        assert!(!should_toggle_minimize_window(false, false, false, true, false, 100, 100));
+        assert!(should_toggle_minimize_window(false, true, false, true, false, 200, 100));
+        // Desktop foreground with stale last_ext_hwnd must activate, never minimize
+        assert!(!should_toggle_minimize_window(false, true, false, false, false, 100, 100));
+        assert!(should_toggle_minimize_window(false, true, false, false, true, 100, 100));
+        assert!(!should_toggle_minimize_window(false, true, false, false, true, 200, 100));
+        assert!(!should_toggle_minimize_window(false, true, false, false, false, 200, 100));
     }
 }

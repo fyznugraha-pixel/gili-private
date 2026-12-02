@@ -266,3 +266,13 @@ export function getRunningAppMeta(
   return { id: cleanName.toLowerCase(), name: appSegment || capitalized };
 }
 
+export function shouldStartAppReorderDrag(
+  dx: number,
+  dy: number,
+  isVertical: boolean
+): boolean {
+  const primary = isVertical ? Math.abs(dy) : Math.abs(dx);
+  const cross = isVertical ? Math.abs(dx) : Math.abs(dy);
+  return primary > 10 && primary >= cross * 1.15;
+}
+

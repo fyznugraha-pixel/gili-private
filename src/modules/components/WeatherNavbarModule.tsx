@@ -13,11 +13,17 @@ import {
 } from "../../services/weatherService";
 import { useCityModulePolling } from "../../hooks/useCityModulePolling";
 import { Tooltip } from "../../components/ui/Tooltip";
-import { makeTriggerA11yProps, TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
+import { TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
 import { getNavbarTooltipSide, tx, useTaskbarLang } from "../../services/taskbarI18n";
 import type { Language } from "../../services/i18n";
 import { useTemperatureUnit } from "../../hooks/useTemperatureUnit";
 import { TemperatureUnit, formatTemperature } from "../../utils/temperatureUnit";
+import { IosFancyTrigger } from "./IosFancyCard";
+import {
+  IosWeatherScene,
+  classifyWeatherKind,
+  getWeatherSkyGradient,
+} from "./iosFancyVisuals";
 
 const WEATHER_KEY = "gili_weather_cache_v3";
 
@@ -50,7 +56,7 @@ export const WeatherNavbarModule: React.FC<NavbarModuleProps> = ({
   const isVertical = config?.position === "left" || config?.position === "right";
   const isCompact = view === "compact" || isVertical;
   const [isOpen, setIsOpen] = useState(false);
-  const anchorRef = useRef<HTMLDivElement>(null);
+  const anchorRef = useRef<HTMLElement>(null);
   const [weather, setWeather] = useState<WeatherInfo | null>(() => {
     try {
       const raw = localStorage.getItem(WEATHER_KEY);
@@ -128,6 +134,11 @@ export const WeatherNavbarModule: React.FC<NavbarModuleProps> = ({
   const sunClass = isLight ? "text-amber-600" : "text-[#facc15]";
   const rainClass = isLight ? "text-sky-600" : "text-sky-400";
 
+  const weatherKind = isRain
+    ? "rain"
+    : classifyWeatherKind(undefined, weather?.condition);
+  const skyGradient = getWeatherSkyGradient(weatherKind, isCompact);
+
   return (
     <>
       <Tooltip
@@ -141,51 +152,50 @@ export const WeatherNavbarModule: React.FC<NavbarModuleProps> = ({
         isLightMode={isLight}
         wrapperClassName={isVertical ? "w-full" : undefined}
       >
-        <div
+        <IosFancyTrigger
           ref={anchorRef}
+          moduleId="cuaca"
+          variant={isCompact ? "compact" : "pill"}
+          isVertical={isVertical}
+          active={isOpen}
+          backgroundOverride={skyGradient}
           onClick={handleToggle}
-          {...makeTriggerA11yProps(
-            handleToggle,
-            tx(
-              lang,
-              `Weather ${displayCity}: ${fullTempLabel} ${condLabel}`,
-              `Cuaca ${displayCity}: ${fullTempLabel} ${condLabel}`
-            ),
-            isOpen
+          aria-label={tx(
+            lang,
+            `Weather ${displayCity}: ${fullTempLabel} ${condLabel}`,
+            `Cuaca ${displayCity}: ${fullTempLabel} ${condLabel}`
           )}
-          className={`flex items-center cursor-pointer select-none transition-all ${TRIGGER_FOCUS_RING} ${
-            isCompact
-              ? `gili-mod-compact${isVertical ? " gili-mod-vertical" : ""} flex-col justify-center rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11]`
-              : "gili-mod-pill px-3 gap-2.5 rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.07]"
-          }`}
+          aria-expanded={isOpen}
+          aria-haspopup="dialog"
+          className={TRIGGER_FOCUS_RING}
+          backdrop={
+            isCompact ? (
+              <span className="absolute top-[2px] right-[2px]">
+                <IosWeatherScene kind={weatherKind} compact />
+              </span>
+            ) : null
+          }
         >
           {isCompact ? (
-            <>
-              {isRain ? (
-                <CloudRain size={13} className={rainClass} />
-              ) : (
-                <Sun size={13} className={sunClass} />
-              )}
-              <span className="text-[9.5px] font-bold text-white leading-none mt-0.5 tabular-nums">
+            <span className="relative z-[1] flex items-end justify-start w-full h-full px-1.5 pb-1 leading-none">
+              <span className="text-[11px] font-extrabold text-white tabular-nums drop-shadow">
                 {compactTempLabel}
               </span>
-            </>
+            </span>
           ) : (
-            <>
-              {isRain ? (
-                <CloudRain size={16} className={`${rainClass} shrink-0`} />
-              ) : (
-                <Sun size={16} className={`${sunClass} shrink-0`} />
-              )}
-              <div className="flex flex-col leading-[1.15] min-w-0 max-w-[140px]">
-                <span className="text-[11.5px] font-bold text-white tabular-nums truncate">
-                  {fullTempLabel} · {displayCity}
+            <span className="relative z-[1] flex items-center justify-between gap-2.5 min-w-[100px]">
+              <div className="flex flex-col leading-[1.05] min-w-0 text-left">
+                <span className="text-[15px] font-bold text-white tabular-nums truncate drop-shadow-sm">
+                  {compactTempLabel}
                 </span>
-                <span className="text-[10px] text-zinc-400 truncate">{condLabel}</span>
+                <span className="text-[9.5px] font-medium text-sky-100/95 truncate">
+                  {condLabel}
+                </span>
               </div>
-            </>
+              <IosWeatherScene kind={weatherKind} />
+            </span>
           )}
-        </div>
+        </IosFancyTrigger>
       </Tooltip>
 
       <NavbarPopoverShell
@@ -237,7 +247,7 @@ export const WeatherNavbarModule: React.FC<NavbarModuleProps> = ({
                       onClick={() => handleSelectUnit(u)}
                       className={`px-1.5 py-0.5 rounded-[5px] text-[10px] font-semibold cursor-pointer transition-colors ${TRIGGER_FOCUS_RING} ${
                         active
-                          ? "bg-[#3882F6] text-white"
+                          ? "bg-[#3882F6] text-[#ffffff] light-preserve-white"
                           : isLight
                             ? "text-zinc-600 hover:text-zinc-900"
                             : "text-zinc-400 hover:text-white"

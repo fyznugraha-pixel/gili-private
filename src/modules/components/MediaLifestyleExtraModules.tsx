@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
-import { Wind, RefreshCw } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { MediaPayload } from "../../types";
@@ -18,6 +18,9 @@ import {
 } from "../../hooks/useTaskbarAudioSpectrum";
 import { getLocalDateKey } from "../../utils/dateTime";
 import { makeTriggerA11yProps, TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
+import { IosFancyTrigger } from "./IosFancyCard";
+import { IosAqiSpectrumBar } from "./iosFancyVisuals";
+import { Smile } from "lucide-react";
 
 export { AmbientSoundNavbarModule } from "./AmbientSoundNavbarModule";
 
@@ -33,7 +36,7 @@ export const VisualizerNavbarModule: React.FC<NavbarModuleProps> = ({
   const isVertical = config?.position === "left" || config?.position === "right";
   const isCompact = view === "compact" || isVertical;
   const [isOpen, setIsOpen] = useState(false);
-  const anchorRef = useRef<HTMLDivElement>(null);
+  const anchorRef = useRef<HTMLElement>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [bars, setBars] = useState<number[]>([
     4, 6, 8, 5, 7, 4, 6, 5, 8, 6, 4, 7, 4,
@@ -84,7 +87,17 @@ export const VisualizerNavbarModule: React.FC<NavbarModuleProps> = ({
     return () => clearInterval(id);
   }, [isPlaying, isHidden, spectrumUnavailable, barCount]);
 
-  const colors = ["#ec4899", "#a855f7", "#6366f1", "#3882F6"];
+  const vizPalette = [
+    "#ec4899",
+    "#f43f5e",
+    "#e879f9",
+    "#c084fc",
+    "#a855f7",
+    "#818cf8",
+    "#60a5fa",
+    "#38bdf8",
+    "#22d3ee",
+  ];
   const handleToggle = () => setIsOpen((v) => !v);
 
   const visualizerLabel = `${tx(lang, "Music Visualizer", "Visualizer Musik")} (${
@@ -100,37 +113,40 @@ export const VisualizerNavbarModule: React.FC<NavbarModuleProps> = ({
         isLightMode={isLight}
         wrapperClassName={isVertical ? "w-full" : undefined}
       >
-        <div
+        <IosFancyTrigger
           ref={anchorRef}
+          moduleId="visualizer"
+          variant={isCompact ? "compact" : "pill"}
+          isVertical={isVertical}
+          active={isOpen}
           onClick={handleToggle}
-          {...makeTriggerA11yProps(
-            handleToggle,
-            `${tx(lang, "Music Visualizer", "Visualizer Musik")} (${
-              isPlaying ? tx(lang, "Active", "Aktif") : tx(lang, "Paused", "Jeda")
-            })`,
-            isOpen
-          )}
-          className={`flex items-center cursor-pointer select-none transition-all ${TRIGGER_FOCUS_RING} ${
-            isCompact
-              ? `gili-mod-compact${isVertical ? " gili-mod-vertical" : ""} justify-center rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11]`
-              : "gili-mod-pill px-3.5 rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.07]"
-          }`}
+          aria-label={`${tx(lang, "Music Visualizer", "Visualizer Musik")} (${
+            isPlaying ? tx(lang, "Active", "Aktif") : tx(lang, "Paused", "Jeda")
+          })`}
+          aria-expanded={isOpen}
+          aria-haspopup="dialog"
+          className={TRIGGER_FOCUS_RING}
         >
-          <div className="flex items-center gap-[2.5px] h-[min(22px,calc(var(--navbar-mod-size,40px)-8px))] overflow-hidden">
-            {bars.slice(0, barCount).map((h, i) => (
-              <i
-                key={i}
-                style={{
-                  height: `${h}px`,
-                  background: colors[i % colors.length],
-                }}
-                className={`w-[3px] rounded-[1.5px] transition-all ${
-                  hasLiveSpectrum ? "duration-75" : "duration-150"
-                }`}
-              />
-            ))}
-          </div>
-        </div>
+          <span className="relative z-[1] flex items-end justify-center gap-[3px] h-full pt-2 pb-[3px] overflow-hidden">
+            {bars.slice(0, barCount).map((h, i) => {
+              const t = barCount > 1 ? i / (barCount - 1) : 0;
+              const colTop = vizPalette[Math.min(vizPalette.length - 1, Math.floor(t * (vizPalette.length - 1)))];
+              const colBot = vizPalette[Math.min(vizPalette.length - 1, Math.ceil(t * (vizPalette.length - 1)))];
+              return (
+                <i
+                  key={i}
+                  style={{
+                    height: `${Math.max(6, Math.round(h * 1.15))}px`,
+                    background: `linear-gradient(180deg, ${colTop} 0%, ${colBot} 100%)`,
+                  }}
+                  className={`w-[3.5px] rounded-t-full rounded-b-[1px] transition-all ${
+                    hasLiveSpectrum ? "duration-75" : "duration-150"
+                  }`}
+                />
+              );
+            })}
+          </span>
+        </IosFancyTrigger>
       </Tooltip>
 
       <NavbarPopoverShell
@@ -182,7 +198,7 @@ export const AirQualityNavbarModule: React.FC<NavbarModuleProps> = ({
   const isVertical = config?.position === "left" || config?.position === "right";
   const isCompact = view === "compact" || isVertical;
   const [isOpen, setIsOpen] = useState(false);
-  const anchorRef = useRef<HTMLDivElement>(null);
+  const anchorRef = useRef<HTMLElement>(null);
   const [aq, setAq] = useState<AirQualityInfo | null>(() => {
     try {
       const raw = localStorage.getItem(AQI_CACHE_KEY);
@@ -252,6 +268,15 @@ export const AirQualityNavbarModule: React.FC<NavbarModuleProps> = ({
   const handleToggle = () => setIsOpen((v) => !v);
   const aqiTooltip = `${tx(lang, "Air Quality", "Kualitas Udara")} (${displayCity}): AQI ${aqiLabel} · ${status.label}`;
 
+  const aqiBgOverride =
+    aqiVal === undefined
+      ? undefined
+      : aqiVal <= 50
+      ? undefined
+      : aqiVal <= 100
+      ? "linear-gradient(135deg, #5c3a08 0%, #8a550d 55%, #3d2605 100%)"
+      : "linear-gradient(135deg, #5c131d 0%, #881b2a 55%, #3a0b12 100%)";
+
   return (
     <>
       <Tooltip
@@ -261,40 +286,35 @@ export const AirQualityNavbarModule: React.FC<NavbarModuleProps> = ({
         isLightMode={isLight}
         wrapperClassName={isVertical ? "w-full" : undefined}
       >
-        <div
+        <IosFancyTrigger
           ref={anchorRef}
+          moduleId="kualitas_udara"
+          variant={isCompact ? "compact" : "pill"}
+          isVertical={isVertical}
+          active={isOpen}
+          backgroundOverride={aqiBgOverride}
           onClick={handleToggle}
-          {...makeTriggerA11yProps(
-            handleToggle,
-            `${tx(lang, "Air Quality", "Kualitas Udara")} (${displayCity}): AQI ${aqiLabel}`,
-            isOpen
-          )}
-          className={`relative flex items-center cursor-pointer select-none transition-all ${TRIGGER_FOCUS_RING} ${
-            isCompact
-              ? `relative gili-mod-compact${isVertical ? " gili-mod-vertical" : ""} justify-center rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11]`
-              : "gili-mod-pill px-3 gap-2.5 rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.07]"
-          }`}
+          aria-label={`${tx(lang, "Air Quality", "Kualitas Udara")} (${displayCity}): AQI ${aqiLabel}`}
+          aria-expanded={isOpen}
+          aria-haspopup="dialog"
+          className={TRIGGER_FOCUS_RING}
         >
-          <Wind size={15} className="text-[#4ade80] shrink-0" />
           {isCompact ? (
-            <span
-              style={{ backgroundColor: status.badgeBg, color: status.badgeText }}
-              className="gili-mod-badge absolute top-[1px] right-[1px] px-1 h-[14px] rounded-full text-[8.5px] font-bold flex items-center justify-center tabular-nums pointer-events-none"
-            >
-              {aqiLabel}
+            <span className="relative z-[1] flex flex-col items-center justify-center gap-1 w-full px-1.5 leading-none">
+              <span className="text-[10px] font-extrabold text-white tabular-nums">
+                {aqiLabel}
+              </span>
+              <IosAqiSpectrumBar aqi={aqiVal ?? 35} />
             </span>
           ) : (
-            <div className="flex flex-col leading-[1.15] min-w-0 max-w-[140px]">
-              <span className="text-[11.5px] font-bold text-white tabular-nums truncate">
+            <span className="relative z-[1] flex flex-col justify-center gap-1.5 min-w-[106px]">
+              <span className="text-[11.5px] font-bold text-white tabular-nums leading-none truncate">
                 AQI {aqiLabel} · {status.label}
               </span>
-              <span className="text-[10px] text-zinc-400 truncate">
-                {aq ? `PM2.5 ${aq.pm25} · ` : ""}
-                {displayCity}
-              </span>
-            </div>
+              <IosAqiSpectrumBar aqi={aqiVal ?? 35} />
+            </span>
           )}
-        </div>
+        </IosFancyTrigger>
       </Tooltip>
 
       <NavbarPopoverShell
@@ -414,7 +434,7 @@ export const MoodCheckinNavbarModule: React.FC<NavbarModuleProps> = ({
   const isCompact = view === "compact" || isVertical;
   const [isOpen, setIsOpen] = useState(false);
   const [suppressOuterTip, setSuppressOuterTip] = useState(false);
-  const anchorRef = useRef<HTMLDivElement>(null);
+  const anchorRef = useRef<HTMLElement>(null);
   const [selectedMood, setSelectedMood] = useState<number | null>(() => {
     try {
       const today = getLocalDateKey();
@@ -457,9 +477,27 @@ export const MoodCheckinNavbarModule: React.FC<NavbarModuleProps> = ({
         isLightMode={isLight}
         wrapperClassName={isVertical ? "w-full" : undefined}
       >
-        <div
+        <IosFancyTrigger
           ref={anchorRef}
+          asDiv
+          moduleId="check_in_mood"
+          variant={isCompact ? "compact" : "pill"}
+          isVertical={isVertical}
+          active={isOpen}
           onClick={handleToggle}
+          backdrop={
+            <>
+              <span
+                className="absolute -right-4 top-1/2 -translate-y-1/2 w-16 h-16 rounded-full opacity-55"
+                style={{
+                  background:
+                    "radial-gradient(circle, rgba(255,255,255,0.7) 0%, rgba(236,72,153,0.16) 65%, transparent 100%)",
+                }}
+              />
+              <span className="absolute right-1 top-1/2 -translate-y-1/2 w-14 h-14 rounded-full border border-white/25 pointer-events-none" />
+              <span className="absolute right-4 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full border border-white/20 pointer-events-none" />
+            </>
+          }
           {...makeTriggerA11yProps(
             handleToggle,
             `${tx(lang, "Today's Mood", "Mood Hari Ini")}: ${
@@ -467,24 +505,24 @@ export const MoodCheckinNavbarModule: React.FC<NavbarModuleProps> = ({
             }`,
             isOpen
           )}
-          className={`flex items-center cursor-pointer select-none transition-all ${TRIGGER_FOCUS_RING} ${
-            isCompact
-              ? `gili-mod-compact${isVertical ? " gili-mod-vertical" : ""} justify-center rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11]`
-              : "gili-mod-pill px-3 gap-2 rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.07]"
-          }`}
+          className={TRIGGER_FOCUS_RING}
         >
           {isCompact ? (
-            <span
-              className="w-4 h-4 rounded-full shadow border border-white/25"
-              style={{ backgroundColor: activeMood?.color || "#52525b" }}
-            />
+            <span className="relative z-[1] flex items-center justify-center">
+              <Smile
+                size={18}
+                className="text-[#2e1f3a]"
+                strokeWidth={2.2}
+              />
+            </span>
           ) : (
-            <>
-              <span className="text-[11px] font-medium text-zinc-200 max-w-[72px] truncate">
+            <span className="relative z-[1] flex items-center gap-2">
+              <Smile size={16} className="text-[#2e1f3a] shrink-0" strokeWidth={2.1} />
+              <span className="text-[12px] font-bold text-[#2e1f3a] max-w-[72px] truncate">
                 {activeMoodLabel || tx(lang, "Mood?", "Mood?")}
               </span>
               <div
-                className="flex items-center gap-1.5"
+                className="flex items-center gap-1"
                 onMouseEnter={() => setSuppressOuterTip(true)}
                 onMouseLeave={() => setSuppressOuterTip(false)}
               >
@@ -502,21 +540,19 @@ export const MoodCheckinNavbarModule: React.FC<NavbarModuleProps> = ({
                         onClick={(e) => selectMood(m.id, e)}
                         style={{ backgroundColor: m.color }}
                         aria-label={moodLabel}
-                        className={`w-[10px] h-[10px] rounded-full transition-all cursor-pointer ${TRIGGER_FOCUS_RING} ${
+                        className={`w-[9px] h-[9px] rounded-full transition-all cursor-pointer ${TRIGGER_FOCUS_RING} ${
                           selectedMood === m.id
-                            ? isLight
-                              ? "ring-2 ring-zinc-900 scale-110 opacity-100"
-                              : "ring-2 ring-white scale-110 opacity-100"
-                            : "opacity-55 hover:opacity-100"
+                            ? "ring-2 ring-[#2e1f3a] scale-110 opacity-100"
+                            : "opacity-65 hover:opacity-100"
                         }`}
                       />
                     </Tooltip>
                   );
                 })}
               </div>
-            </>
+            </span>
           )}
-        </div>
+        </IosFancyTrigger>
       </Tooltip>
 
       <NavbarPopoverShell

@@ -245,13 +245,14 @@ pub fn apply_direct_edit_overlay(
     edit: &DirectInlineEdit,
     note_style: &str,
     paper_color: RgbaColor,
+    custom_ink: Option<RgbaColor>,
     caret_visible: bool,
 ) {
     item.nodes
         .retain(|node| matches!(node, SceneNode::StickyPaper { .. }));
 
     let lum = relative_luminance(paper_color);
-    let (ink_primary, ink_muted, focus_fill, divider_col, caret_color) = if lum > 0.36 {
+    let (_, _, focus_fill, divider_col, caret_color) = if lum > 0.36 {
         (
             RgbaColor::new(0x1C, 0x19, 0x14, 0.96),
             RgbaColor::new(0x2A, 0x24, 0x1A, 0.50),
@@ -266,6 +267,19 @@ pub fn apply_direct_edit_overlay(
             RgbaColor::new(0xFF, 0xFF, 0xFF, 0.08),
             RgbaColor::new(0xFF, 0xFF, 0xFF, 0.18),
             RgbaColor::new(0x60, 0xA5, 0xFA, 0.98),
+        )
+    };
+    let (ink_primary, ink_muted) = if let Some(ink) = custom_ink {
+        (ink, ink.with_alpha(0.56))
+    } else if lum > 0.36 {
+        (
+            RgbaColor::new(0x1C, 0x19, 0x14, 0.96),
+            RgbaColor::new(0x2A, 0x24, 0x1A, 0.50),
+        )
+    } else {
+        (
+            RgbaColor::new(0xF8, 0xFA, 0xFC, 0.96),
+            RgbaColor::new(0xCB, 0xD5, 0xE1, 0.58),
         )
     };
     let selection_fill = RgbaColor::new(10, 132, 255, 0.28);
@@ -499,7 +513,7 @@ mod tests {
             "Kopi".into(),
             false,
         );
-        apply_direct_edit_overlay(&mut item, &edit, "curled", paper_color, true);
+        apply_direct_edit_overlay(&mut item, &edit, "curled", paper_color, None, true);
 
         let editable: Vec<_> = item
             .nodes
@@ -520,16 +534,19 @@ mod tests {
         assert!(!editable[1].1);
         assert!(editable[1].2 >= 4);
 
+        let custom = RgbaColor::new(0x1D, 0x4E, 0xD8, 0.96);
         edit.switch_field(StickyEditField::Body);
-        apply_direct_edit_overlay(&mut item, &edit, "curled", paper_color, true);
+        apply_direct_edit_overlay(&mut item, &edit, "curled", paper_color, Some(custom), true);
         let editable_body: Vec<_> = item
             .nodes
             .iter()
             .filter_map(|n| match n {
-                SceneNode::EditableText { show_caret, .. } => Some(*show_caret),
+                SceneNode::EditableText { show_caret, color, .. } => Some((*show_caret, *color)),
                 _ => None,
             })
             .collect();
-        assert_eq!(editable_body, vec![false, true]);
+        assert_eq!(editable_body.len(), 2);
+        assert!(!editable_body[0].0 && editable_body[1].0);
+        assert_eq!((editable_body[0].1.r, editable_body[0].1.g, editable_body[0].1.b), (0x1D, 0x4E, 0xD8));
     }
 }

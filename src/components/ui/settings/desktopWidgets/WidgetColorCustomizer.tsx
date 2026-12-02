@@ -17,6 +17,7 @@ import {
   WallpaperRegionAnalysis,
   WidgetStyleConfig,
   analyzeWidgetWallpaperContrast,
+  hexToRgba,
   rgbaToHex,
 } from "../../../../services/desktopWidgetsService";
 import { SettingRow } from "../SettingRow";
@@ -24,11 +25,19 @@ import { IosSwitch } from "../../../ios/IosSwitch";
 import { IosSelect } from "../../../ios/IosSelect";
 import { IosSegmentedControl } from "../../../ios/IosSegmentedControl";
 import { HsvColorWheel } from "./HsvColorWheel";
+import { WidgetColorRoleBar } from "./WidgetColorRoleBar";
+import {
+  type ColorRoleKey,
+  computePreviewCardAlpha,
+  shouldAutoPromoteBackgroundMode,
+  srgbRelativeLuminance,
+} from "./hsvColorHelpers";
 import { localizePresetName } from "./desktopWidgetsI18n";
 import { WidgetVisualStylePicker } from "./WidgetVisualStylePicker";
 import {
   applyVisualThemeSelection,
   getThemedPreviewPresentation,
+  resetStyleColorsToTheme,
   resolveVisualStyle,
 } from "./widgetVisualThemes";
 import { useTemperatureUnit } from "../../../../hooks/useTemperatureUnit";
@@ -108,22 +117,96 @@ export const WidgetColorCustomizer: React.FC<WidgetColorCustomizerProps> = ({
     onChange({ ...style, [role]: src });
   };
 
-  const activeRgba: RgbaColor =
-    currentRoleSource.mode === "custom"
-      ? currentRoleSource.color
-      : currentRoleSource.mode === "wallpaper_dominant" && analysis?.dominant_accent
+  const activeVisualStyle = resolveVisualStyle(style);
+  const previewBaseCard: RgbaColor =
+    style.card_color.mode === "custom"
+      ? style.card_color.color
+      : style.card_color.mode === "wallpaper_dominant" && analysis?.dominant_accent
         ? analysis.dominant_accent
-        : { r: 245, g: 245, b: 247, a: 1 };
+        : previewLightBg
+          ? { r: 244, g: 246, b: 250, a: 0.9 }
+          : { r: 20, g: 21, b: 26, a: 0.88 };
+
+  // Mirror Rust contrast.rs effective_surface_luminance so auto_contrast matches Direct2D 1:1
+  const cardLum = srgbRelativeLuminance(
+    previewBaseCard.r,
+    previewBaseCard.g,
+    previewBaseCard.b
+  );
+  const wpLum = previewLightBg ? 0.85 : 0.08;
+  const effectiveBgAlpha =
+    style.background_mode === "glass" && style.card_color.mode !== "custom"
+      ? 0.54
+      : computePreviewCardAlpha(style);
+  const effectivePreviewLum =
+    style.background_mode === "none"
+      ? wpLum
+      : cardLum * effectiveBgAlpha + wpLum * (1 - effectiveBgAlpha);
+  const previewSurfaceIsLight = effectivePreviewLum > 0.52;
+
+  const resolveEffectiveRoleRgba = (role: RoleKey): RgbaColor => {
+    const src = style[role];
+    if (src.mode === "custom") return src.color;
+    if (src.mode === "wallpaper_dominant" && analysis?.dominant_accent) {
+      return role === "text_secondary"
+        ? { ...analysis.dominant_accent, a: 0.72 }
+        : analysis.dominant_accent;
+    }
+    if (role === "card_color") return previewBaseCard;
+    if (role === "accent" && style.text_primary.mode !== "auto_contrast") {
+      return resolveEffectiveRoleRgba("text_primary");
+    }
+    if (role === "text_secondary" && style.text_primary.mode === "custom") {
+      const p = style.text_primary.color;
+      return { r: p.r, g: p.g, b: p.b, a: 0.78 };
+    }
+    if (
+      role === "text_secondary" &&
+      style.text_primary.mode === "wallpaper_dominant" &&
+      analysis?.dominant_accent
+    ) {
+      const p = analysis.dominant_accent;
+      return { r: p.r, g: p.g, b: p.b, a: 0.78 };
+    }
+    if (previewSurfaceIsLight) {
+      return role === "text_secondary"
+        ? { r: 17, g: 18, b: 22, a: 0.72 }
+        : { r: 17, g: 18, b: 22, a: 0.96 };
+    }
+    return role === "text_secondary"
+      ? { r: 255, g: 255, b: 255, a: 0.78 }
+      : { r: 255, g: 255, b: 255, a: 0.98 };
+  };
+
+  const resolvedRoleColors: Record<ColorRoleKey, RgbaColor> = {
+    card_color: resolveEffectiveRoleRgba("card_color"),
+    text_primary: resolveEffectiveRoleRgba("text_primary"),
+    text_secondary: resolveEffectiveRoleRgba("text_secondary"),
+    accent: resolveEffectiveRoleRgba("accent"),
+  };
+
+  const activeRgba: RgbaColor = resolvedRoleColors[activeRole];
+
+  const applyRoleColorChange = (role: RoleKey, nextColor: RgbaColor, commitHex?: string) => {
+    const promotedBg = shouldAutoPromoteBackgroundMode(
+      role,
+      style.background_mode,
+      activeVisualStyle
+    );
+    const nextStyle: WidgetStyleConfig = {
+      ...style,
+      ...(promotedBg ? { background_mode: promotedBg } : {}),
+      [role]: { mode: "custom", color: nextColor },
+    };
+    onChange(nextStyle, commitHex);
+  };
 
   const handleWheelChange = (nextColor: RgbaColor) => {
-    onChange({ ...style, [activeRole]: { mode: "custom", color: nextColor } });
+    applyRoleColorChange(activeRole, nextColor);
   };
 
   const handleWheelCommit = (finalColor: RgbaColor) => {
-    onChange(
-      { ...style, [activeRole]: { mode: "custom", color: finalColor } },
-      rgbaToHex(finalColor)
-    );
+    applyRoleColorChange(activeRole, finalColor, rgbaToHex(finalColor));
   };
 
   const applyMonochromeToAllRoles = (baseColor: RgbaColor) => {
@@ -141,37 +224,6 @@ export const WidgetColorCustomizer: React.FC<WidgetColorCustomizerProps> = ({
     );
   };
 
-  const activeVisualStyle = resolveVisualStyle(style);
-  const previewBaseCard: RgbaColor =
-    style.card_color.mode === "custom"
-      ? style.card_color.color
-      : style.card_color.mode === "wallpaper_dominant" && analysis?.dominant_accent
-        ? analysis.dominant_accent
-        : previewLightBg
-          ? { r: 244, g: 246, b: 250, a: 0.9 }
-          : { r: 20, g: 21, b: 26, a: 0.88 };
-
-  // Mirror Rust contrast.rs effective_surface_luminance so auto_contrast matches Direct2D 1:1
-  const srgbToLin = (ch: number) => {
-    const v = ch / 255;
-    return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
-  };
-  const cardLum =
-    0.2126 * srgbToLin(previewBaseCard.r) +
-    0.7152 * srgbToLin(previewBaseCard.g) +
-    0.0722 * srgbToLin(previewBaseCard.b);
-  const wpLum = previewLightBg ? 0.85 : 0.08;
-  const effectivePreviewLum =
-    style.background_mode === "solid"
-      ? cardLum
-      : style.background_mode === "glass"
-        ? cardLum * 0.54 + wpLum * 0.46
-        : style.background_mode === "subtle_tint"
-          ? cardLum * Math.max(0.1, Math.min(0.25, style.tint_opacity)) +
-            wpLum * (1 - Math.max(0.1, Math.min(0.25, style.tint_opacity)))
-          : wpLum;
-  const previewSurfaceIsLight = effectivePreviewLum > 0.52;
-
   const resolvedPreviewColor = (src: ColorRoleSource, fallback: string): string => {
     if (src.mode === "custom") {
       const c = src.color;
@@ -179,13 +231,21 @@ export const WidgetColorCustomizer: React.FC<WidgetColorCustomizerProps> = ({
     }
     if (src.mode === "wallpaper_dominant" && analysis?.dominant_accent) {
       const c = analysis.dominant_accent;
-      return `rgba(${c.r}, ${c.g}, ${c.b}, 1)`;
+      return `rgba(${c.r}, ${c.g}, ${c.b}, ${fallback === "secondary" ? 0.72 : 1})`;
     }
     if (fallback === "accent") {
       return resolvedPreviewColor(style.text_primary, "primary");
     }
     if (fallback === "secondary" && style.text_primary.mode === "custom") {
       const c = style.text_primary.color;
+      return `rgba(${c.r}, ${c.g}, ${c.b}, 0.78)`;
+    }
+    if (
+      fallback === "secondary" &&
+      style.text_primary.mode === "wallpaper_dominant" &&
+      analysis?.dominant_accent
+    ) {
+      const c = analysis.dominant_accent;
       return `rgba(${c.r}, ${c.g}, ${c.b}, 0.78)`;
     }
     if (previewSurfaceIsLight) return fallback === "primary" ? "#111216" : "rgba(17,18,22,0.70)";
@@ -441,6 +501,7 @@ export const WidgetColorCustomizer: React.FC<WidgetColorCustomizerProps> = ({
             type="range"
             min={10}
             max={25}
+            aria-label={tr("Opasitas Tint Tipis", "Subtle Tint Opacity")}
             value={Math.round(style.tint_opacity * 100)}
             onChange={(e) =>
               onChange({ ...style, tint_opacity: Number(e.target.value) / 100 })
@@ -451,71 +512,86 @@ export const WidgetColorCustomizer: React.FC<WidgetColorCustomizerProps> = ({
       )}
 
       {/* Role picker + HSV Color Wheel */}
-      <div className="flex flex-col gap-3 pt-2 border-t border-white/[0.06]">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className={`text-[11px] font-semibold uppercase tracking-[0.06em] ${mutedText}`}>
-            {tr("Peran Warna", "Color Role")}
-          </span>
-          <IosSegmentedControl<RoleKey>
-            value={activeRole}
-            onChange={setActiveRole}
-            options={[
-              { value: "text_primary", label: tr("Utama", "Primary") },
-              { value: "text_secondary", label: tr("Sekunder", "Secondary") },
-              { value: "accent", label: tr("Aksen", "Accent") },
-              { value: "card_color", label: tr("Kartu", "Card") },
-            ]}
-          />
-        </div>
+      <div className={`flex flex-col gap-3 pt-2 border-t ${isLightMode ? "border-black/[0.08]" : "border-white/[0.06]"}`}>
+        <WidgetColorRoleBar
+          activeRole={activeRole}
+          backgroundMode={style.background_mode}
+          sources={{
+            card_color: style.card_color,
+            text_primary: style.text_primary,
+            text_secondary: style.text_secondary,
+            accent: style.accent,
+          }}
+          resolvedColors={resolvedRoleColors}
+          isLightMode={isLightMode}
+          isId={isId}
+          onSelectRole={setActiveRole}
+          onQuickPickColor={(role, pickedHex) => {
+            const currentAlpha = resolvedRoleColors[role].a;
+            const parsed = hexToRgba(pickedHex, currentAlpha);
+            if (parsed) {
+              applyRoleColorChange(role, parsed, rgbaToHex(parsed));
+            }
+          }}
+          onResetThemeColors={() =>
+            onChange(resetStyleColorsToTheme(style, activeVisualStyle))
+          }
+        />
 
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
+            aria-pressed={currentRoleSource.mode === "auto_contrast"}
             onClick={() => setRole(activeRole, { mode: "auto_contrast" })}
             className={`px-3 py-1.5 rounded-[10px] text-[11.5px] font-medium border cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0a84ff] ${currentRoleSource.mode === "auto_contrast"
-              ? "border-[#16a34a] bg-[#34c759]/15 text-[#16a34a] dark:text-[#34c759]"
+              ? isLightMode
+                ? "border-[#16a34a] bg-[#34c759]/15 text-[#166534]"
+                : "border-[#16a34a] bg-[#34c759]/15 text-[#34c759]"
               : isLightMode
                 ? "border-black/15 text-neutral-800 hover:bg-black/[0.05]"
-                : "border-white/10 text-zinc-200 hover:bg-white/[0.06]"
+                : "border-white/15 text-zinc-200 hover:bg-white/[0.06]"
               }`}
           >
             {tr("Otomatis (Kontras Wallpaper)", "Auto (Wallpaper Contrast)")}
           </button>
           <button
             type="button"
+            aria-pressed={currentRoleSource.mode === "wallpaper_dominant"}
             onClick={() => setRole(activeRole, { mode: "wallpaper_dominant" })}
             className={`px-3 py-1.5 rounded-[10px] text-[11.5px] font-medium border cursor-pointer flex items-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0a84ff] ${currentRoleSource.mode === "wallpaper_dominant"
-              ? "border-[#9333ea] bg-[#af52de]/15 text-[#7e22ce] dark:text-[#c084fc]"
+              ? isLightMode
+                ? "border-[#9333ea] bg-[#af52de]/15 text-[#7e22ce]"
+                : "border-[#9333ea] bg-[#af52de]/15 text-[#c084fc]"
               : isLightMode
                 ? "border-black/15 text-neutral-800 hover:bg-black/[0.05]"
-                : "border-white/10 text-zinc-200 hover:bg-white/[0.06]"
+                : "border-white/15 text-zinc-200 hover:bg-white/[0.06]"
               }`}
           >
             <Pipette size={12} aria-hidden="true" /> {tr("Ambil dari Wallpaper", "Pick from Wallpaper")}
           </button>
           <button
             type="button"
-            onClick={() => applyMonochromeToAllRoles(activeRgba)}
+            onClick={() => applyMonochromeToAllRoles(resolvedRoleColors.text_primary)}
             className={`px-3 py-1.5 rounded-[10px] text-[11.5px] font-medium border cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0a84ff] ${isLightMode
               ? "border-black/15 bg-black/[0.04] text-neutral-900 hover:bg-black/[0.08]"
               : "border-white/15 bg-white/[0.06] text-white hover:bg-white/[0.12]"
               }`}
             title={tr(
-              "Menyamakan warna Utama, Sekunder, dan Aksen agar tidak ada warna biru/aksen terpisah",
-              "Match Primary, Secondary, and Accent colors cleanly across monochrome widgets"
+              "Menyamakan warna Teks Utama, Teks Sekunder, dan Aksen tanpa mengubah warna latar",
+              "Match Main Text, Sub Text, and Accent colors without changing card background"
             )}
           >
-            {tr("Terapkan ke Semua (Seragam)", "Apply to All (Uniform)")}
+            {tr("Seragamkan Teks", "Uniform Text")}
           </button>
           <button
             type="button"
             onClick={() => applyMonochromeToAllRoles({ r: 255, g: 255, b: 255, a: 1 })}
             className={`px-3 py-1.5 rounded-[10px] text-[11.5px] font-semibold border cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0a84ff] ${isLightMode
-              ? "border-black/15 bg-neutral-900 text-white hover:bg-neutral-800"
+              ? "border-black/15 bg-[#18181f] text-[#ffffff] light-preserve-white hover:bg-[#272730]"
               : "border-white/25 bg-white/15 hover:bg-white/25 text-white"
               }`}
           >
-            {tr("Putih Semua", "All White")}
+            {tr("Teks Putih Semua", "All White Text")}
           </button>
         </div>
 
@@ -534,13 +610,14 @@ export const WidgetColorCustomizer: React.FC<WidgetColorCustomizerProps> = ({
               key={hex}
               type="button"
               title={hex}
+              aria-label={tr(`Warna terbaru ${hex}`, `Recent color ${hex}`)}
               onClick={() => {
                 const r = parseInt(hex.slice(1, 3), 16);
                 const g = parseInt(hex.slice(3, 5), 16);
                 const b = parseInt(hex.slice(5, 7), 16);
                 if (!Number.isNaN(r)) handleWheelCommit({ r, g, b, a: activeRgba.a });
               }}
-              className="w-6 h-6 rounded-full border border-white/25 cursor-pointer hover:scale-110 transition-transform"
+              className="w-[24px] h-[24px] rounded-full border border-white/25 cursor-pointer hover:scale-110 transition-transform focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0a84ff]"
               style={{ backgroundColor: hex }}
             />
           ))}
@@ -613,6 +690,7 @@ export const WidgetColorCustomizer: React.FC<WidgetColorCustomizerProps> = ({
             type="range"
             min={85}
             max={140}
+            aria-label={tr("Skala Ukuran Teks", "Text Size Scale")}
             value={Math.round(style.text_scale * 100)}
             onChange={(e) =>
               onChange({ ...style, text_scale: Number(e.target.value) / 100 })
@@ -680,7 +758,14 @@ export const WidgetColorCustomizer: React.FC<WidgetColorCustomizerProps> = ({
           <input
             type="text"
             value={presetName}
+            aria-label={tr("Nama preset warna", "Color preset name")}
             onChange={(e) => setPresetName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && presetName.trim()) {
+                onSavePreset(presetName.trim(), style);
+                setPresetName("");
+              }
+            }}
             placeholder={tr(
               "Simpan gaya ini sebagai preset...",
               "Save this style as a preset..."
@@ -692,14 +777,15 @@ export const WidgetColorCustomizer: React.FC<WidgetColorCustomizerProps> = ({
           />
           <button
             type="button"
+            disabled={!presetName.trim()}
             onClick={() => {
               if (!presetName.trim()) return;
               onSavePreset(presetName.trim(), style);
               setPresetName("");
             }}
-            className="h-9 px-3.5 rounded-[10px] bg-[#0a84ff] hover:bg-[#0071e3] text-white text-[12px] font-semibold flex items-center gap-1.5 cursor-pointer"
+            className="h-9 px-3.5 rounded-[10px] bg-[#0a84ff] hover:bg-[#0071e3] disabled:opacity-45 disabled:cursor-not-allowed text-white text-[12px] font-semibold flex items-center gap-1.5 cursor-pointer"
           >
-            <Save size={13} /> {tr("Simpan", "Save")}
+            <Save size={13} aria-hidden="true" /> {tr("Simpan", "Save")}
           </button>
         </div>
       </div>

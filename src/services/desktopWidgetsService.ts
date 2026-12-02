@@ -206,11 +206,22 @@ export async function analyzeWidgetWallpaperContrast(
   });
 }
 
+export interface IcalAgendaEvent {
+  id: string;
+  title: string;
+  time: string;
+  date_key?: string | null;
+}
+
 export interface WidgetIcalStatus {
   configured: boolean;
   synced_count: number;
   updated_label: string;
   error: string | null;
+}
+
+export interface WidgetIcalSnapshot extends WidgetIcalStatus {
+  events: IcalAgendaEvent[];
 }
 
 export async function saveWidgetIcalUrl(url: string): Promise<number> {
@@ -223,6 +234,14 @@ export async function clearWidgetIcalUrl(): Promise<void> {
 
 export async function getWidgetIcalStatus(): Promise<WidgetIcalStatus> {
   return invoke<WidgetIcalStatus>("get_widget_ical_status");
+}
+
+export async function getWidgetIcalSnapshot(
+  forceRefresh = false
+): Promise<WidgetIcalSnapshot> {
+  return invoke<WidgetIcalSnapshot>("get_widget_ical_snapshot", {
+    forceRefresh,
+  });
 }
 
 export async function takePendingWidgetProvider(): Promise<string | null> {

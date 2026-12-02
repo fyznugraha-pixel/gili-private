@@ -274,20 +274,20 @@ html.flyout-window #root {
   .gili-mod-compact {
     width: var(--navbar-mod-size, 40px);
     height: var(--navbar-mod-size, 40px);
-    max-width: calc(var(--navbar-dock-thickness, 48px) - 8px);
-    max-height: calc(var(--navbar-dock-thickness, 48px) - 8px);
+    max-width: calc(var(--navbar-dock-thickness, 48px) - 2px);
+    max-height: calc(var(--navbar-dock-thickness, 48px) - 2px);
     box-sizing: border-box;
     overflow: hidden;
   }
 
   .gili-mod-compact.gili-mod-vertical {
     width: 100%;
-    max-width: calc(var(--navbar-dock-thickness, 48px) - 8px);
+    max-width: calc(var(--navbar-dock-thickness, 48px) - 2px);
   }
 
   .gili-mod-pill {
     height: var(--navbar-mod-size, 40px);
-    max-height: calc(var(--navbar-dock-thickness, 48px) - 8px);
+    max-height: calc(var(--navbar-dock-thickness, 48px) - 2px);
     padding-left: var(--navbar-mod-px, 12px);
     padding-right: var(--navbar-mod-px, 12px);
     gap: var(--navbar-mod-gap, 8px);
@@ -298,39 +298,62 @@ html.flyout-window #root {
   .gili-mod-tray-pill,
   .gili-mod-tray-btn {
     height: var(--navbar-mod-size, 40px);
-    max-height: calc(var(--navbar-dock-thickness, 48px) - 8px);
+    max-height: calc(var(--navbar-dock-thickness, 48px) - 2px);
     box-sizing: border-box;
     overflow: hidden;
   }
 
   .gili-mod-tray-clock {
-    max-height: calc(var(--navbar-dock-thickness, 48px) - 8px);
+    max-height: calc(var(--navbar-dock-thickness, 48px) - 2px);
     box-sizing: border-box;
   }
 
   .gili-mod-tray-vertical {
-    max-width: calc(var(--navbar-dock-thickness, 48px) - 8px);
+    max-width: calc(var(--navbar-dock-thickness, 48px) - 2px);
     box-sizing: border-box;
+  }
+
+  .gili-ios-card {
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22),
+      0 2px 8px rgba(0, 0, 0, 0.24);
+  }
+
+  .gili-ios-card:hover {
+    filter: brightness(1.07);
+  }
+
+  .gili-ios-card:active {
+    transform: scale(0.975);
+  }
+
+  .gili-ios-card:focus-visible {
+    outline: 2px solid rgba(255, 255, 255, 0.65);
+    outline-offset: 1px;
+  }
+
+  .gili-ios-card-active {
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34),
+      0 0 0 1.5px rgba(255, 255, 255, 0.45), 0 4px 12px rgba(0, 0, 0, 0.32);
+  }
+
+  .navbar-surface-light .gili-ios-card {
+    border-color: rgba(15, 23, 42, 0.18);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.36),
+      0 2px 8px rgba(15, 23, 42, 0.14);
   }
 }
 
 [data-gili-navbar-dock] .gili-mod-unified {
-  max-height: calc(var(--navbar-dock-thickness, 48px) - 8px);
+  max-height: calc(var(--navbar-dock-thickness, 48px) - 2px);
   max-width: 100%;
   box-sizing: border-box;
   overflow: hidden;
   align-items: center;
 }
 
-[data-gili-navbar-dock] .gili-mod-unified > * {
-  height: var(--navbar-mod-size, 40px) !important;
-  max-height: calc(var(--navbar-dock-thickness, 48px) - 8px) !important;
-  box-sizing: border-box;
-  overflow: hidden;
-}
-
-[data-gili-navbar-dock].flex-col .gili-mod-unified > * {
-  max-width: calc(var(--navbar-dock-thickness, 48px) - 8px) !important;
+[data-gili-navbar-dock].flex-col .gili-mod-unified {
+  max-width: calc(var(--navbar-dock-thickness, 48px) - 2px) !important;
 }
 
 [data-gili-navbar-dock][data-dock-dense="true"] .gili-mod-pill {
@@ -401,7 +424,7 @@ html.flyout-window #root {
   line-height: 1;
 }
 
-[data-gili-navbar-dock][data-dock-dense="true"] .gili-mod-compact.flex-col svg {
+[data-gili-navbar-dock][data-dock-dense="true"] .gili-mod-compact .flex-col svg:not(.gili-ios-visual-svg) {
   width: 11px;
   height: 11px;
 }

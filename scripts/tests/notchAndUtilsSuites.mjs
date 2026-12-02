@@ -1757,6 +1757,263 @@ function registerTemperatureUnitSuite(getLoader) {
   });
 }
 
+function registerWidgetColorHelpersSuite(getLoader) {
+  describe("Desktop widget color helpers & theme reset", () => {
+    it("lifts achromatic white, black, and neutral colors into chromatic RGB when dragging hue", async () => {
+      const loader = getLoader();
+      const mod = await loader.loadModule(
+        "/src/components/ui/settings/desktopWidgets/hsvColorHelpers.ts"
+      );
+
+      for (const achromatic of [
+        { r: 255, g: 255, b: 255, a: 1 },
+        { r: 0, g: 0, b: 0, a: 1 },
+        { r: 245, g: 245, b: 247, a: 0.9 },
+      ]) {
+        const red = mod.applyHueDrag(achromatic, 0);
+        const blue = mod.applyHueDrag(achromatic, 220);
+        assert.notDeepEqual(
+          [red.r, red.g, red.b],
+          [blue.r, blue.g, blue.b],
+          "dragging hue must change RGB even from achromatic starting colors"
+        );
+        assert.equal(red.a, achromatic.a);
+        assert.ok(red.r > red.b, "hue 0 should shift toward red");
+        assert.ok(blue.b > blue.r, "hue 220 should shift toward blue");
+      }
+
+      const saturated = { r: 220, g: 40, b: 40, a: 0.85 };
+      const shifted = mod.applyHueDrag(saturated, 120);
+      assert.ok(shifted.g > shifted.r && shifted.g > shifted.b);
+      assert.equal(shifted.a, 0.85);
+    });
+
+    it("preserves dark luminance on hue drag, wraps hsvToRgb cleanly, and matches WCAG luminance", async () => {
+      const loader = getLoader();
+      const mod = await loader.loadModule(
+        "/src/components/ui/settings/desktopWidgets/hsvColorHelpers.ts"
+      );
+
+      for (const dark of [
+        { r: 11, g: 18, b: 32, a: 1 },
+        { r: 7, g: 18, b: 12, a: 1 },
+        { r: 22, g: 24, b: 32, a: 0.88 },
+      ]) {
+        const next = mod.applyHueDrag(dark, 200);
+        assert.ok(
+          Math.max(next.r, next.g, next.b) < 65,
+          `expected dark luminance preserved, got ${JSON.stringify(next)}`
+        );
+        assert.equal(next.a, dark.a);
+      }
+
+      assert.deepEqual(mod.hsvToRgb(-30, 1, 1), [255, 0, 128]);
+      assert.deepEqual(mod.hsvToRgb(420, 1, 1), [255, 255, 0]);
+      assert.ok(mod.srgbRelativeLuminance(0x3b, 0x82, 0xf6) < 0.36);
+      assert.ok(mod.srgbRelativeLuminance(0xf9, 0x73, 0x16) < 0.36);
+    });
+
+    it("promotes background_mode from none ONLY when editing card_color and computes matching preview alphas", async () => {
+      const loader = getLoader();
+      const mod = await loader.loadModule(
+        "/src/components/ui/settings/desktopWidgets/hsvColorHelpers.ts"
+      );
+
+      assert.equal(
+        mod.shouldAutoPromoteBackgroundMode("card_color", "none", "modern"),
+        "glass"
+      );
+      assert.equal(
+        mod.shouldAutoPromoteBackgroundMode("card_color", "none", "cartoon"),
+        "solid"
+      );
+      assert.equal(
+        mod.shouldAutoPromoteBackgroundMode("text_primary", "none", "modern"),
+        null
+      );
+      assert.equal(
+        mod.shouldAutoPromoteBackgroundMode("card_color", "solid", "cartoon"),
+        null
+      );
+
+      const baseStyle = {
+        visual_style: "modern",
+        background_mode: "none",
+        tint_opacity: 0.2,
+        text_primary: { mode: "auto_contrast" },
+        text_secondary: { mode: "auto_contrast" },
+        accent: { mode: "auto_contrast" },
+        card_color: { mode: "custom", color: { r: 32, g: 64, b: 128, a: 0.5 } },
+        shadow_color: { r: 0, g: 0, b: 0, a: 0.55 },
+        shadow_enabled: true,
+        halo_enabled: false,
+        font_family: "Segoe UI Variable",
+        font_weight: 500,
+        text_scale: 1,
+      };
+
+      assert.equal(mod.computePreviewCardAlpha(baseStyle), 0);
+      assert.equal(
+        mod.computePreviewCardAlpha({ ...baseStyle, background_mode: "subtle_tint" }),
+        0.2
+      );
+      assert.ok(
+        Math.abs(
+          mod.computePreviewCardAlpha({ ...baseStyle, background_mode: "glass" }) - 0.28
+        ) < 0.001
+      );
+      assert.ok(
+        Math.abs(
+          mod.computePreviewCardAlpha({ ...baseStyle, background_mode: "solid" }) - 0.48
+        ) < 0.001
+      );
+    });
+
+    it("restores background and text colors for all 18 visual themes while preserving typography", async () => {
+      const loader = getLoader();
+      const themesMod = await loader.loadModule(
+        "/src/components/ui/settings/desktopWidgets/widgetVisualThemes.ts"
+      );
+
+      assert.equal(themesMod.WIDGET_VISUAL_THEMES.length, 18);
+
+      const customTypographyStyle = {
+        visual_style: "cartoon",
+        background_mode: "solid",
+        tint_opacity: 0.18,
+        text_primary: { mode: "custom", color: { r: 1, g: 2, b: 3, a: 1 } },
+        text_secondary: { mode: "custom", color: { r: 4, g: 5, b: 6, a: 0.9 } },
+        accent: { mode: "custom", color: { r: 7, g: 8, b: 9, a: 1 } },
+        card_color: { mode: "custom", color: { r: 10, g: 20, b: 30, a: 0.8 } },
+        shadow_color: { r: 0, g: 0, b: 0, a: 0.55 },
+        shadow_enabled: true,
+        halo_enabled: true,
+        font_family: "Cascadia Code",
+        font_weight: 800,
+        text_scale: 1.25,
+      };
+
+      for (const theme of themesMod.WIDGET_VISUAL_THEMES) {
+        const reset = themesMod.resetStyleColorsToTheme(customTypographyStyle, theme.id);
+        assert.deepEqual(reset.card_color, theme.curatedStyle.card_color);
+        assert.deepEqual(reset.text_primary, theme.curatedStyle.text_primary);
+        assert.deepEqual(reset.text_secondary, theme.curatedStyle.text_secondary);
+        assert.deepEqual(reset.accent, theme.curatedStyle.accent);
+        assert.equal(reset.background_mode, theme.curatedStyle.background_mode);
+        assert.equal(reset.font_family, "Cascadia Code");
+        assert.equal(reset.font_weight, 800);
+        assert.equal(reset.text_scale, 1.25);
+        assert.equal(reset.halo_enabled, true);
+      }
+    });
+  });
+}
+
+function registerAiMarkdownSuite(getLoader) {
+  describe("AI Chat Markdown parser", () => {
+    it("parses bold, italic, bold-italic, strikethrough, inline code, and escapes accurately", async () => {
+      const loader = getLoader();
+      const { parseMarkdownInline } = await loader.loadModule("/src/utils/aiMarkdown.ts");
+
+      assert.deepEqual(parseMarkdownInline("Halo **dunia** dan __kamu__!"), [
+        { type: "text", text: "Halo " },
+        { type: "bold", children: [{ type: "text", text: "dunia" }] },
+        { type: "text", text: " dan " },
+        { type: "bold", children: [{ type: "text", text: "kamu" }] },
+        { type: "text", text: "!" },
+      ]);
+
+      assert.deepEqual(parseMarkdownInline("**1. Langkah:** coba ***cepat*** dan *pelan*"), [
+        { type: "bold", children: [{ type: "text", text: "1. Langkah:" }] },
+        { type: "text", text: " coba " },
+        { type: "boldItalic", children: [{ type: "text", text: "cepat" }] },
+        { type: "text", text: " dan " },
+        { type: "italic", children: [{ type: "text", text: "pelan" }] },
+      ]);
+
+      assert.deepEqual(parseMarkdownInline("**tebal *miring*** ~~coret~~"), [
+        {
+          type: "bold",
+          children: [
+            { type: "text", text: "tebal " },
+            { type: "italic", children: [{ type: "text", text: "miring" }] },
+          ],
+        },
+        { type: "text", text: " " },
+        { type: "strike", children: [{ type: "text", text: "coret" }] },
+      ]);
+
+      assert.deepEqual(parseMarkdownInline("`**bukan bold**` \\*literal\\*"), [
+        { type: "code", text: "**bukan bold**" },
+        { type: "text", text: " *literal*" },
+      ]);
+    });
+
+    it("guards snake_case, math operators, unclosed streaming bold, and unsafe links", async () => {
+      const loader = getLoader();
+      const { parseMarkdownInline } = await loader.loadModule("/src/utils/aiMarkdown.ts");
+
+      assert.deepEqual(parseMarkdownInline("snake_case_name dan 2 * 3 * 4"), [
+        { type: "text", text: "snake_case_name dan 2 * 3 * 4" },
+      ]);
+      assert.deepEqual(parseMarkdownInline("Sedang mengetik **belum selesai"), [
+        { type: "text", text: "Sedang mengetik **belum selesai" },
+      ]);
+      assert.deepEqual(parseMarkdownInline("[Klik](javascript:alert(1)) [Local](file:///C:/a)"), [
+        { type: "text", text: "[Klik](javascript:alert(1)) [Local](file:///C:/a)" },
+      ]);
+      assert.deepEqual(parseMarkdownInline("[Docs](https://example.com/guide)"), [
+        {
+          type: "link",
+          label: [{ type: "text", text: "Docs" }],
+          href: "https://example.com/guide",
+        },
+      ]);
+    });
+
+    it("parses headings, lists, blockquotes, hr, and closed or streaming fenced code blocks", async () => {
+      const loader = getLoader();
+      const { parseMarkdownBlocks } = await loader.loadModule("/src/utils/aiMarkdown.ts");
+
+      const blocks = parseMarkdownBlocks([
+        "# Judul Utama",
+        "",
+        "> Catatan penting",
+        "- Poin satu",
+        "  - Sub poin",
+        "1. Langkah pertama",
+        "---",
+        "```ts",
+        "const x = 1;",
+        "```",
+        "```py",
+        "print('streaming')",
+      ].join("\n"));
+
+      assert.deepEqual(blocks, [
+        { type: "heading", level: 1, text: "Judul Utama" },
+        { type: "blockquote", lines: ["Catatan penting"] },
+        {
+          type: "list",
+          ordered: false,
+          items: [
+            { indent: 0, text: "Poin satu" },
+            { indent: 1, text: "Sub poin" },
+          ],
+        },
+        {
+          type: "list",
+          ordered: true,
+          items: [{ indent: 0, marker: "1.", text: "Langkah pertama" }],
+        },
+        { type: "hr" },
+        { type: "code", language: "ts", content: "const x = 1;", closed: true },
+        { type: "code", language: "py", content: "print('streaming')", closed: false },
+      ]);
+    });
+  });
+}
+
 export function registerNotchAndUtilsSuites(getLoader) {
   registerNotchGeometrySuite(getLoader);
   registerCalculatorSuite(getLoader);
@@ -1767,6 +2024,8 @@ export function registerNotchAndUtilsSuites(getLoader) {
   registerAiRouterAndConversationSuite(getLoader);
   registerStandbyClockPolicySuite(getLoader);
   registerTemperatureUnitSuite(getLoader);
+  registerWidgetColorHelpersSuite(getLoader);
+  registerAiMarkdownSuite(getLoader);
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {

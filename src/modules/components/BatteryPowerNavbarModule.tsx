@@ -1,13 +1,10 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
-import { Battery, BatteryCharging, Plug, ExternalLink } from "lucide-react";
+import { Battery, BatteryCharging, Plug, ExternalLink, Zap } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { NavbarModuleProps } from "../registry";
-import {
-  NavbarPopoverShell,
-  CircularRingSvg,
-  useNavbarIsLightSurface,
-} from "./NavbarPopoverShell";
-import { makeTriggerA11yProps, TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
+import { NavbarPopoverShell, useNavbarIsLightSurface } from "./NavbarPopoverShell";
+import { IosFancyTrigger } from "./IosFancyCard";
+import { TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
 import { getNavbarTooltipSide, tx, useTaskbarLang } from "../../services/taskbarI18n";
 import { Tooltip } from "../../components/ui/Tooltip";
 
@@ -38,7 +35,7 @@ export const BatteryPowerNavbarModule: React.FC<NavbarModuleProps> = ({
   const isVertical = config?.position === "left" || config?.position === "right";
   const isCompact = view === "compact" || isVertical;
   const [isOpen, setIsOpen] = useState(false);
-  const anchorRef = useRef<HTMLDivElement>(null);
+  const anchorRef = useRef<HTMLElement>(null);
   const [power, setPower] = useState<SystemPowerInfo | null>(null);
   const [loaded, setLoaded] = useState(false);
 
@@ -69,12 +66,7 @@ export const BatteryPowerNavbarModule: React.FC<NavbarModuleProps> = ({
     ? "#f59e0b"
     : pct !== null && pct <= 20 && !power?.is_charging
     ? "#ef4444"
-    : "#10b981";
-  const pctTextColor = power?.battery_saver
-    ? "text-amber-300"
-    : pct !== null && pct <= 20 && !power?.is_charging
-    ? "text-red-300"
-    : "text-[#6ee7b7]";
+    : "#22c55e";
 
   const statusText = !loaded
     ? tx(lang, "Loading power...", "Memuat daya...")
@@ -91,6 +83,12 @@ export const BatteryPowerNavbarModule: React.FC<NavbarModuleProps> = ({
       ? tx(lang, `Battery ${pct}% (${statusText})`, `Baterai ${pct}% (${statusText})`)
       : tx(lang, "System Power: AC Power Source", "Daya Sistem: Sumber Listrik AC");
 
+  const cardGradient = power?.battery_saver
+    ? "linear-gradient(135deg, #3b2207 0%, #78350f 55%, #271706 100%)"
+    : pct !== null && pct <= 20 && !power?.is_charging
+    ? "linear-gradient(135deg, #3f0d16 0%, #7f1d1d 55%, #28080e 100%)"
+    : undefined;
+
   return (
     <>
       <Tooltip
@@ -100,68 +98,85 @@ export const BatteryPowerNavbarModule: React.FC<NavbarModuleProps> = ({
         isLightMode={isLight}
         wrapperClassName={isVertical ? "w-full" : ""}
       >
-        <div
+        <IosFancyTrigger
           ref={anchorRef}
+          moduleId="baterai_daya"
+          variant={isCompact ? "compact" : "pill"}
+          isVertical={isVertical}
+          active={isOpen}
+          backgroundOverride={cardGradient}
           onClick={handleToggle}
-          {...makeTriggerA11yProps(
-            handleToggle,
-            tx(
-              lang,
-              `Battery & Power: ${pct !== null ? `${pct}%` : "AC Power"}`,
-              `Baterai & Daya: ${pct !== null ? `${pct}%` : "Sumber AC"}`
-            ),
-            isOpen
+          aria-label={tx(
+            lang,
+            `Battery & Power: ${pct !== null ? `${pct}%` : "AC Power"}`,
+            `Baterai & Daya: ${pct !== null ? `${pct}%` : "Sumber AC"}`
           )}
-          className={`flex items-center cursor-pointer select-none transition-all ${TRIGGER_FOCUS_RING} ${
-            isCompact
-              ? isVertical
-                ? "gili-mod-compact gili-mod-vertical justify-center rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11]"
-                : "gili-mod-compact justify-center rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11]"
-              : "gili-mod-pill px-3 gap-2.5 rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.07]"
-          }`}
+          aria-expanded={isOpen}
+          aria-haspopup="dialog"
+          className={TRIGGER_FOCUS_RING}
+          backdrop={
+            pct !== null ? (
+              isCompact ? (
+                <span
+                  className="absolute inset-x-0 bottom-0 transition-all duration-300"
+                  style={{
+                    height: `${pct}%`,
+                    background: `linear-gradient(180deg, ${ringColor}bb 0%, ${ringColor}dd 100%)`,
+                  }}
+                />
+              ) : (
+                <span
+                  className="absolute inset-y-0 left-0 transition-all duration-300"
+                  style={{
+                    width: `${pct}%`,
+                    background: `linear-gradient(90deg, ${ringColor}cc 0%, ${ringColor}77 100%)`,
+                  }}
+                />
+              )
+            ) : null
+          }
         >
-          {pct !== null ? (
-            <CircularRingSvg
-              size={26}
-              strokeWidth={2.2}
-              progress={pct / 100}
-              color={ringColor}
-            >
-              <span
-                className={`leading-none ${pctTextColor} ${
-                  pct >= 100
-                    ? "text-[7.5px] font-extrabold tracking-[-0.05em]"
-                    : "text-[8.5px] font-bold tracking-tight tabular-nums"
-                }`}
-              >
-                {pct}
+          {isCompact ? (
+            pct !== null ? (
+              <span className="relative z-[1] flex flex-col items-center justify-center leading-none">
+                <span className="text-[11px] font-extrabold text-white tabular-nums drop-shadow">
+                  {pct}%
+                </span>
+                {power?.is_charging && (
+                  <Zap size={10} className="text-white mt-0.5" fill="currentColor" />
+                )}
               </span>
-            </CircularRingSvg>
+            ) : (
+              <span className="relative z-[1] flex items-center justify-center">
+                <Plug size={15} className="text-emerald-300" />
+              </span>
+            )
           ) : (
-            <Plug size={15} className="text-emerald-400 shrink-0" />
+            <span className="relative z-[1] flex items-center justify-between gap-4 min-w-[104px]">
+              <div className="flex flex-col leading-[1.1] min-w-0 text-left">
+                <span className="text-[14px] font-extrabold text-white tabular-nums truncate drop-shadow-sm">
+                  {pct !== null ? `${pct}%` : tx(lang, "AC Power", "Daya AC")}
+                </span>
+                <span className="text-[9.5px] font-medium text-white/90 truncate tabular-nums">
+                  {pct !== null
+                    ? power?.is_charging
+                      ? tx(lang, "Charging", "Mengisi")
+                      : formatRemaining(power?.seconds_remaining ?? null, lang)
+                    : tx(lang, "Desktop", "Desktop")}
+                </span>
+              </div>
+              {pct !== null ? (
+                power?.is_charging ? (
+                  <Zap size={15} className="text-emerald-300 shrink-0" fill="currentColor" />
+                ) : (
+                  <Battery size={15} className="text-emerald-200 shrink-0" />
+                )
+              ) : (
+                <Plug size={15} className="text-emerald-300 shrink-0" />
+              )}
+            </span>
           )}
-
-          {!isCompact && (
-            <div className="flex flex-col leading-[1.15] min-w-0 max-w-[125px]">
-              <span className="text-[11.5px] font-bold text-white tabular-nums truncate">
-                {pct !== null
-                  ? power?.is_charging
-                    ? tx(lang, `${pct}% · Charging`, `${pct}% · Mengisi`)
-                    : `${pct}% · ${formatRemaining(power?.seconds_remaining ?? null, lang)}`
-                  : tx(lang, "AC Power", "Daya AC")}
-              </span>
-              <span className="text-[10px] text-zinc-400 truncate">
-                {power?.battery_saver
-                  ? tx(lang, "Power Saver", "Hemat Daya")
-                  : power
-                  ? power.is_charging
-                    ? tx(lang, "Plugged in", "Terhubung charger")
-                    : tx(lang, "Battery Mode", "Mode Baterai")
-                  : tx(lang, "No battery", "Tanpa baterai")}
-              </span>
-            </div>
-          )}
-        </div>
+        </IosFancyTrigger>
       </Tooltip>
 
       <NavbarPopoverShell

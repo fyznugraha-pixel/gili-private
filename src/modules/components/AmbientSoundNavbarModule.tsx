@@ -14,6 +14,8 @@ import {
 import { makeTriggerA11yProps, TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
 import { getNavbarTooltipSide, tx, useTaskbarLang } from "../../services/taskbarI18n";
 import { Tooltip } from "../../components/ui/Tooltip";
+import { IosFancyTrigger } from "./IosFancyCard";
+import { IosSymmetricWaveform } from "./iosFancyVisuals";
 
 export type { AmbientPreset };
 
@@ -89,7 +91,7 @@ export const AmbientSoundNavbarModule: React.FC<NavbarModuleProps> = ({
   const [playing, setPlaying] = useState(false);
   const [isOpen, setIsOpen] = useState(false);
   const [suppressOuterTip, setSuppressOuterTip] = useState(false);
-  const anchorRef = useRef<HTMLDivElement>(null);
+  const anchorRef = useRef<HTMLElement>(null);
   const graphRef = useRef<ActiveSoundGraph | null>(null);
 
   const persistPrefs = (nextIdx: number, nextVol: number) => {
@@ -168,41 +170,39 @@ export const AmbientSoundNavbarModule: React.FC<NavbarModuleProps> = ({
         isLightMode={isLight}
         wrapperClassName={isVertical ? "w-full" : ""}
       >
-        <div
+        <IosFancyTrigger
           ref={anchorRef}
+          asDiv
+          moduleId="suara_ambient"
+          variant={isCompact ? "compact" : "pill"}
+          isVertical={isVertical}
+          active={isOpen || playing}
           onClick={handleToggle}
+          backdrop={
+            <span
+              className="absolute inset-0 opacity-20"
+              style={{
+                backgroundImage:
+                  "repeating-linear-gradient(125deg, transparent 0px, transparent 7px, rgba(186,230,253,0.45) 7px, rgba(186,230,253,0.45) 8px)",
+              }}
+            />
+          }
           {...makeTriggerA11yProps(
             handleToggle,
             tx(lang, `Ambient sound ${activeCopy.label}`, `Suara ambient ${activeCopy.label}`),
             isOpen
           )}
-          className={`flex items-center cursor-pointer select-none transition-all ${TRIGGER_FOCUS_RING} ${
-            isCompact
-              ? isVertical
-                ? "gili-mod-compact gili-mod-vertical justify-center rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11] relative"
-                : "gili-mod-compact justify-center rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11] relative"
-              : "gili-mod-pill px-3 gap-2 rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.07]"
-          }`}
+          className={TRIGGER_FOCUS_RING}
         >
-          <span style={{ color: activePreset.accent }} className="shrink-0">
-            {getPresetIcon(activePreset.id, 16)}
-          </span>
-          {isCompact && playing && (
-            <span
-              className="absolute bottom-1.5 right-1.5 w-1.5 h-1.5 rounded-full animate-pulse"
-              style={{ backgroundColor: activePreset.accent }}
-            />
-          )}
-          {!isCompact && (
-            <>
-              <div className="flex flex-col leading-[1.15] min-w-0 max-w-[110px]">
-                <span className="text-[12px] font-semibold text-white truncate">
-                  {activeCopy.label}
-                </span>
-                <span className="text-[10px] text-zinc-300 truncate">
-                  {playing ? tx(lang, "Now playing", "Sedang diputar") : tx(lang, "Ambient", "Ambient")}
-                </span>
-              </div>
+          {isCompact ? (
+            <span className="relative z-[1] flex flex-col items-center justify-center gap-0.5 leading-none">
+              <span style={{ color: activePreset.accent }} className="shrink-0">
+                {getPresetIcon(activePreset.id, 14)}
+              </span>
+              <IosSymmetricWaveform active={playing} compact />
+            </span>
+          ) : (
+            <span className="relative z-[1] flex items-center gap-2.5">
               <div
                 onMouseEnter={() => setSuppressOuterTip(true)}
                 onMouseLeave={() => setSuppressOuterTip(false)}
@@ -220,15 +220,21 @@ export const AmbientSoundNavbarModule: React.FC<NavbarModuleProps> = ({
                         ? tx(lang, "Stop ambient sound", "Hentikan suara ambient")
                         : tx(lang, "Play ambient sound", "Putar suara ambient")
                     }
-                    className={`w-6 h-6 rounded-full bg-white/[0.09] hover:bg-white/[0.18] flex items-center justify-center text-white cursor-pointer ml-0.5 shrink-0 ${TRIGGER_FOCUS_RING}`}
+                    className={`w-[24px] h-[24px] rounded-full bg-white/[0.14] hover:bg-white/[0.24] flex items-center justify-center text-sky-100 cursor-pointer shrink-0 ${TRIGGER_FOCUS_RING}`}
                   >
-                    {playing ? <Pause size={10} /> : <Play size={10} />}
+                    {playing ? <Pause size={10} /> : getPresetIcon(activePreset.id, 13)}
                   </button>
                 </Tooltip>
               </div>
-            </>
+              <span className="flex flex-col items-end justify-center gap-0.5 leading-none">
+                <span className="text-[10px] font-semibold text-white/95 tabular-nums truncate">
+                  {activeCopy.label} · {Math.round(volume * 100)}%
+                </span>
+                <IosSymmetricWaveform active={playing} />
+              </span>
+            </span>
           )}
-        </div>
+        </IosFancyTrigger>
       </Tooltip>
 
       <NavbarPopoverShell

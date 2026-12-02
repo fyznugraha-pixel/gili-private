@@ -1,10 +1,12 @@
 import React, { useState, useEffect, useRef } from "react";
 import { Droplet, Plus, RotateCcw } from "lucide-react";
 import { NavbarModuleProps } from "../registry";
-import { NavbarPopoverShell, CircularRingSvg, useNavbarIsLightSurface } from "./NavbarPopoverShell";
+import { NavbarPopoverShell, useNavbarIsLightSurface } from "./NavbarPopoverShell";
+import { IosFancyTrigger } from "./IosFancyCard";
+import { IosLiquidWave } from "./iosFancyVisuals";
 import { Tooltip } from "../../components/ui/Tooltip";
 import { getLocalDateKey, useMinuteTick } from "../../utils/dateTime";
-import { makeTriggerA11yProps, TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
+import { TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
 import { getNavbarTooltipSide, tx, useTaskbarLang } from "../../services/taskbarI18n";
 import {
   WATER_STORAGE_KEY,
@@ -24,7 +26,7 @@ export const WaterNavbarModule: React.FC<NavbarModuleProps> = ({
   const isVertical = config?.position === "left" || config?.position === "right";
   const isCompact = view === "compact" || isVertical;
   const [isOpen, setIsOpen] = useState(false);
-  const anchorRef = useRef<HTMLDivElement>(null);
+  const anchorRef = useRef<HTMLElement>(null);
   const now = useMinuteTick(60000);
   const todayKey = getLocalDateKey(now);
   const [daily, setDaily] = useState(() => getDailyIntake(now));
@@ -76,53 +78,39 @@ export const WaterNavbarModule: React.FC<NavbarModuleProps> = ({
         isLightMode={isLight}
         wrapperClassName={isVertical ? "w-full" : undefined}
       >
-        <div
+        <IosFancyTrigger
           ref={anchorRef}
+          moduleId="water_tracker"
+          variant={isCompact ? "compact" : "pill"}
+          isVertical={isVertical}
+          active={isOpen}
           onClick={handleToggle}
-          {...makeTriggerA11yProps(
-            handleToggle,
-            tx(
-              lang,
-              `Water Tracker: ${ml} of ${targetMl} ml`,
-              `Water Tracker: ${ml} dari ${targetMl} ml`
-            ),
-            isOpen
+          aria-label={tx(
+            lang,
+            `Water Tracker: ${ml} of ${targetMl} ml`,
+            `Water Tracker: ${ml} dari ${targetMl} ml`
           )}
-          className={`flex items-center cursor-pointer select-none transition-all ${TRIGGER_FOCUS_RING} ${
-            isCompact
-              ? `gili-mod-compact${isVertical ? " gili-mod-vertical" : ""} justify-center rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11]`
-              : "gili-mod-pill px-3 gap-2.5 rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.07]"
-          }`}
+          aria-expanded={isOpen}
+          aria-haspopup="dialog"
+          className={TRIGGER_FOCUS_RING}
+          backdrop={<IosLiquidWave fillPct={Math.round(progress * 100)} />}
         >
-          <CircularRingSvg
-            size={24}
-            strokeWidth={2.4}
-            progress={progress}
-            color="#38bdf8"
-          >
-            <Droplet
-              size={10}
-              className={isLight ? "text-sky-600" : "text-[#38bdf8]"}
-            />
-          </CircularRingSvg>
-
-          {!isCompact && (
-            <div className="flex flex-col leading-[1.15] min-w-0 max-w-[100px]">
-              <span className="text-[11.5px] font-bold text-white tabular-nums truncate">
+          {isCompact ? (
+            <span className="relative z-[1] flex flex-col items-center justify-center leading-none">
+              <Droplet size={13} className="text-sky-100 shrink-0" />
+              <span className="text-[8.5px] font-bold text-white tabular-nums mt-0.5">
+                {Math.round(progress * 100)}%
+              </span>
+            </span>
+          ) : (
+            <span className="relative z-[1] flex items-center gap-3">
+              <span className="text-[13px] font-bold text-white tabular-nums tracking-tight">
                 {litersText}
               </span>
-              <span className="text-[10px] text-zinc-400 truncate">
-                {ml >= targetMl
-                  ? tx(lang, "Goal reached!", "Target tercapai!")
-                  : tx(
-                      lang,
-                      `${Math.round(progress * 100)}% daily`,
-                      `${Math.round(progress * 100)}% harian`
-                    )}
-              </span>
-            </div>
+              <Droplet size={15} className="text-sky-100 shrink-0" />
+            </span>
           )}
-        </div>
+        </IosFancyTrigger>
       </Tooltip>
 
       <NavbarPopoverShell

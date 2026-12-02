@@ -1,8 +1,10 @@
 import React, { useState } from "react";
 import { NavbarConfig } from "../../../types/navbar";
-import { Sliders, RotateCcw, AlertTriangle, Lock } from "lucide-react";
+import { RotateCcw, AlertTriangle, Lock } from "lucide-react";
 import { Language } from "../../../services/i18n";
 import { NavbarOptionGroup } from "./NavbarOptionGroup";
+import { TactileGeneralIcon } from "../SettingsTactileIcons";
+import { NavbarCardHeader } from "./NavbarCardHeader";
 
 interface NavbarBehaviorCardProps {
   config: NavbarConfig;
@@ -27,10 +29,10 @@ export const NavbarBehaviorCard: React.FC<NavbarBehaviorCardProps> = ({
   const [showResetConfirm, setShowResetConfirm] = useState(false);
 
   const cardBg = isLightMode
-    ? "bg-white border-black/[0.08] shadow-[0_2px_10px_rgba(0,0,0,0.03)]"
-    : "bg-[#121318] border-white/[0.07] shadow-[0_4px_20px_rgba(0,0,0,0.28)]";
-  const textTitle = isLightMode ? "text-neutral-900" : "text-white";
-  const textSub = isLightMode ? "text-neutral-600" : "text-zinc-400";
+    ? "bg-white border-black/[0.09] shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
+    : "bg-[#171921] border-white/[0.08] shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]";
+  const textTitle = isLightMode ? "text-[#14171F]" : "text-[#F3F4F8]";
+  const textSub = isLightMode ? "text-[#50586A]" : "text-[#9CA3B4]";
 
   const renderToggleRow = (
     title: string,
@@ -95,23 +97,18 @@ export const NavbarBehaviorCard: React.FC<NavbarBehaviorCardProps> = ({
   );
 
   return (
-    <div className={`flex flex-col gap-4 p-5 rounded-[18px] border ${cardBg}`}>
-      {/* Title */}
-      <div className="flex items-center gap-3">
-        <div className="w-9 h-9 rounded-[10px] bg-emerald-500/10 text-emerald-500 flex items-center justify-center shrink-0">
-          <Sliders size={18} />
-        </div>
-        <div className="flex flex-col">
-          <span className={`text-[13px] font-semibold ${textTitle}`}>
-            {isId ? "Perilaku & Interaksi" : "Behavior & Interaction"}
-          </span>
-          <span className={`text-[11px] ${textSub}`}>
-            {isId
-              ? "Atur auto-hide, efek zoom kursor, & integrasi sama taskbar Windows"
-              : "Configure auto-hide, cursor magnification & Windows taskbar integration"}
-          </span>
-        </div>
-      </div>
+    <div className={`flex flex-col gap-4 p-5 rounded-[16px] border ${cardBg}`}>
+      <NavbarCardHeader
+        icon={<TactileGeneralIcon size={17} />}
+        tone="neutral"
+        title={isId ? "Perilaku & Interaksi" : "Behavior & Interaction"}
+        subtitle={
+          isId
+            ? "Atur auto-hide, efek zoom kursor, & integrasi sama taskbar Windows"
+            : "Configure auto-hide, cursor magnification & Windows taskbar integration"
+        }
+        isLightMode={isLightMode}
+      />
 
       {/* Toggle Rows */}
       <div className="flex flex-col">
@@ -242,8 +239,9 @@ export const NavbarBehaviorCard: React.FC<NavbarBehaviorCardProps> = ({
           >
             <button
               type="button"
+              aria-pressed={config.clock24h}
               onClick={() => onChange({ clock24h: true })}
-              className={`px-2 py-0.5 rounded-[6px] text-[11px] font-medium transition-all ${
+              className={`px-2 py-0.5 rounded-[6px] text-[11px] font-medium transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3B82F6] ${
                 config.clock24h
                   ? "bg-[#0a84ff] text-white shadow-sm"
                   : isLightMode
@@ -255,8 +253,9 @@ export const NavbarBehaviorCard: React.FC<NavbarBehaviorCardProps> = ({
             </button>
             <button
               type="button"
+              aria-pressed={!config.clock24h}
               onClick={() => onChange({ clock24h: false })}
-              className={`px-2 py-0.5 rounded-[6px] text-[11px] font-medium transition-all ${
+              className={`px-2 py-0.5 rounded-[6px] text-[11px] font-medium transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3B82F6] ${
                 !config.clock24h
                   ? "bg-[#0a84ff] text-white shadow-sm"
                   : isLightMode
@@ -316,8 +315,8 @@ export const NavbarBehaviorCard: React.FC<NavbarBehaviorCardProps> = ({
             {renderToggleRow(
               isId ? "1. Output Suara & Mixer" : "1. Sound Output & Mixer",
               isId
-                ? "Pakai jendela Gili (Board 95/97) untuk volume & output suara"
-                : "Use Gili flyout (Board 95/97) for sound devices & volume mixer",
+                ? "Pakai jendela Gili untuk volume & output suara"
+                : "Use Gili flyout for sound devices & volume mixer",
               !!config.useGiliVolumeOutput,
               () => onChange({ useGiliVolumeOutput: !config.useGiliVolumeOutput })
             )}
@@ -325,8 +324,8 @@ export const NavbarBehaviorCard: React.FC<NavbarBehaviorCardProps> = ({
             {renderToggleRow(
               isId ? "2. Pengaturan Cepat" : "2. Quick Settings",
               isId
-                ? "Pakai jendela Gili (Board 90/94) untuk Wi-Fi, Bluetooth, media, & baterai"
-                : "Use Gili flyout (Board 90/94) for toggles, media, & battery",
+                ? "Pakai jendela Gili untuk Wi-Fi, Bluetooth, media, & baterai"
+                : "Use Gili flyout for toggles, media, & battery",
               !!config.useGiliQuickSettings,
               () => onChange({ useGiliQuickSettings: !config.useGiliQuickSettings })
             )}
@@ -334,8 +333,8 @@ export const NavbarBehaviorCard: React.FC<NavbarBehaviorCardProps> = ({
             {renderToggleRow(
               isId ? "3. Notifikasi + Kalender" : "3. Notifications + Calendar",
               isId
-                ? "Pakai jendela Gili (Board 96/98) untuk daftar notifikasi & kalender"
-                : "Use Gili flyout (Board 96/98) for notifications & calendar",
+                ? "Pakai jendela Gili untuk daftar notifikasi & kalender"
+                : "Use Gili flyout for notifications & calendar",
               !!config.useGiliNotificationsCalendar,
               () =>
                 onChange({
@@ -346,8 +345,8 @@ export const NavbarBehaviorCard: React.FC<NavbarBehaviorCardProps> = ({
             {renderToggleRow(
               isId ? "4. Cari" : "4. Search",
               isId
-                ? "Pakai jendela Gili (Board 88/92) untuk pencarian aplikasi & file"
-                : "Use Gili flyout (Board 88/92) for system & web search",
+                ? "Pakai jendela Gili untuk pencarian aplikasi & file"
+                : "Use Gili flyout for system & web search",
               !!config.useGiliSearch,
               () => onChange({ useGiliSearch: !config.useGiliSearch })
             )}
@@ -355,8 +354,8 @@ export const NavbarBehaviorCard: React.FC<NavbarBehaviorCardProps> = ({
             {renderToggleRow(
               isId ? "5. Menu Mulai" : "5. Start Menu",
               isId
-                ? "Pakai jendela Gili (Board 87/91) untuk menu Mulai"
-                : "Use Gili flyout (Board 87/91) for start menu",
+                ? "Pakai jendela Gili untuk menu Mulai"
+                : "Use Gili flyout for start menu",
               !!config.useGiliStart,
               () => onChange({ useGiliStart: !config.useGiliStart })
             )}
@@ -375,7 +374,7 @@ export const NavbarBehaviorCard: React.FC<NavbarBehaviorCardProps> = ({
           <div
             className={`flex items-center gap-2 p-2 rounded-[10px] border text-[11px] leading-relaxed ${
               isLightMode
-                ? "bg-amber-500/12 border-amber-600/25 text-amber-900"
+                ? "bg-amber-500/[0.12] border-amber-600/25 text-amber-900"
                 : "bg-amber-500/10 border-amber-500/20 text-amber-300"
             }`}
           >

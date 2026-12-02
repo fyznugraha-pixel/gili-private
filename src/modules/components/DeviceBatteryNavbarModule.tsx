@@ -7,9 +7,11 @@ import {
   BluetoothDeviceItem,
   BluetoothStatus,
 } from "../../services/connectivityService";
-import { makeTriggerA11yProps, TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
+import { TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
 import { getNavbarTooltipSide, tx, useTaskbarLang } from "../../services/taskbarI18n";
 import { Tooltip } from "../../components/ui/Tooltip";
+import { IosFancyTrigger } from "./IosFancyCard";
+import { IosProgressRing } from "./iosFancyVisuals";
 
 export const DeviceBatteryNavbarModule: React.FC<NavbarModuleProps> = ({
   view = "compact",
@@ -21,7 +23,7 @@ export const DeviceBatteryNavbarModule: React.FC<NavbarModuleProps> = ({
   const isVertical = config?.position === "left" || config?.position === "right";
   const isCompact = view === "compact" || isVertical;
   const [isOpen, setIsOpen] = useState(false);
-  const anchorRef = useRef<HTMLDivElement>(null);
+  const anchorRef = useRef<HTMLElement>(null);
   const [btEnabled, setBtEnabled] = useState(false);
   const [connectedDevices, setConnectedDevices] = useState<BluetoothDeviceItem[]>([]);
 
@@ -60,6 +62,9 @@ export const DeviceBatteryNavbarModule: React.FC<NavbarModuleProps> = ({
       ? tx(lang, `Device Battery (${devName}): ${devBat}%`, `Baterai Perangkat (${devName}): ${devBat}%`)
       : tx(lang, `Bluetooth Device: ${devName}`, `Perangkat Bluetooth: ${devName}`);
 
+  const ringDevices = connectedDevices.slice(0, 3);
+  const ringPalette = ["#34d399", "#38bdf8", "#4ade80"];
+
   return (
     <>
       <Tooltip
@@ -69,39 +74,70 @@ export const DeviceBatteryNavbarModule: React.FC<NavbarModuleProps> = ({
         isLightMode={isLight}
         wrapperClassName={isVertical ? "w-full" : ""}
       >
-        <div
+        <IosFancyTrigger
           ref={anchorRef}
+          moduleId="baterai_perangkat"
+          variant={isCompact ? "compact" : "pill"}
+          isVertical={isVertical}
+          active={isOpen}
           onClick={handleToggle}
-          {...makeTriggerA11yProps(
-            handleToggle,
-            tx(lang, `Device Battery: ${devName}`, `Baterai Perangkat: ${devName}`),
-            isOpen
-          )}
-          className={`relative flex items-center cursor-pointer select-none transition-all ${TRIGGER_FOCUS_RING} ${
-            isCompact
-              ? isVertical
-                ? "relative gili-mod-compact gili-mod-vertical justify-center rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11]"
-                : "relative gili-mod-compact justify-center rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11]"
-              : "gili-mod-pill px-3 gap-2.5 rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.07]"
-          }`}
+          aria-label={tx(lang, `Device Battery: ${devName}`, `Baterai Perangkat: ${devName}`)}
+          aria-expanded={isOpen}
+          aria-haspopup="dialog"
+          className={TRIGGER_FOCUS_RING}
         >
-          <Headphones
-            size={15}
-            className={primary ? "text-[#10b981] shrink-0" : "text-zinc-400 shrink-0"}
-          />
           {isCompact ? (
-            devBat !== null && (
-              <span className="gili-mod-badge absolute top-[1px] right-[1px] px-1 h-[14px] rounded-full bg-[#10b981] text-[8.5px] font-bold text-[#052e16] flex items-center justify-center tabular-nums pointer-events-none">
-                {devBat}%
-              </span>
-            )
+            <span className="relative z-[1] flex items-center justify-center">
+              <IosProgressRing
+                pct={devBat ?? (primary ? 100 : 12)}
+                size={29}
+                strokeWidth={2.5}
+                color={primary ? "#34d399" : "#64748b"}
+              >
+                <span className="flex flex-col items-center leading-none">
+                  <Headphones size={9} className={primary ? "text-emerald-200" : "text-zinc-400"} />
+                  <span className="text-[7.5px] font-bold text-white tabular-nums mt-[1px]">
+                    {devBat !== null ? `${devBat}%` : primary ? "BT" : "--"}
+                  </span>
+                </span>
+              </IosProgressRing>
+            </span>
+          ) : ringDevices.length > 1 ? (
+            <span className="relative z-[1] flex items-center gap-2.5">
+              {ringDevices.map((dev, idx) => {
+                const bat = typeof dev.battery === "number" ? dev.battery : null;
+                return (
+                  <span key={dev.name} className="flex flex-col items-center leading-none gap-[1px]">
+                    <IosProgressRing
+                      pct={bat ?? 100}
+                      size={22}
+                      strokeWidth={2.2}
+                      color={ringPalette[idx % ringPalette.length]}
+                    >
+                      <Headphones size={10} className="text-white" />
+                    </IosProgressRing>
+                    <span className="text-[8px] font-bold text-white tabular-nums">
+                      {bat !== null ? `${bat}%` : "BT"}
+                    </span>
+                  </span>
+                );
+              })}
+            </span>
           ) : (
-            <>
-              <div className="flex flex-col leading-[1.15] min-w-0 max-w-[100px]">
-                <span className="text-[11.5px] font-semibold text-white truncate">
+            <span className="relative z-[1] flex items-center gap-2.5">
+              <IosProgressRing
+                pct={devBat ?? (primary ? 100 : 10)}
+                size={25}
+                strokeWidth={2.4}
+                color={primary ? "#34d399" : "#64748b"}
+              >
+                <Headphones size={11} className={primary ? "text-emerald-200" : "text-zinc-400"} />
+              </IosProgressRing>
+              <div className="flex flex-col leading-[1.15] min-w-0 max-w-[105px] text-left">
+                <span className="text-[11px] font-bold text-white truncate">
                   {devName}
                 </span>
-                <span className="text-[10px] text-[#34d399] tabular-nums truncate">
+                <span className="text-[9.5px] text-[#34d399] font-semibold tabular-nums truncate">
                   {devBat !== null
                     ? `${devBat}%`
                     : primary
@@ -109,17 +145,9 @@ export const DeviceBatteryNavbarModule: React.FC<NavbarModuleProps> = ({
                     : tx(lang, "Disconnected", "Tidak terhubung")}
                 </span>
               </div>
-              {devBat !== null && (
-                <div className="w-[22px] h-[9px] rounded-[3px] border border-emerald-400 p-[1px] flex items-center shrink-0">
-                  <i
-                    className="h-full bg-emerald-400 rounded-[1px]"
-                    style={{ width: `${devBat}%` }}
-                  />
-                </div>
-              )}
-            </>
+            </span>
           )}
-        </div>
+        </IosFancyTrigger>
       </Tooltip>
 
       <NavbarPopoverShell

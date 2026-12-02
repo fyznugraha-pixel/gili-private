@@ -20,18 +20,22 @@ import { NavbarStyleShareModal } from "./NavbarStyleShareModal";
 import { TaskbarProBanner } from "./TaskbarProBanner";
 import { getNavbarModuleById } from "../../../modules/registry";
 import { isSameCatalogModuleId } from "../../../modules/moduleAliases";
-import { LayoutTemplate, RotateCcw, Share2 } from "lucide-react";
+import { ArrowCounterClockwise } from "@phosphor-icons/react/ArrowCounterClockwise";
+import { Layout } from "@phosphor-icons/react/Layout";
+import { ShareNetwork } from "@phosphor-icons/react/ShareNetwork";
 import { Language, getLanguage } from "../../../services/i18n";
 import { useGiliProLicense } from "../../../hooks/useGiliProLicense";
 
 interface NavbarSettingsTabProps {
   isLightMode?: boolean;
   optLanguage?: Language;
+  sectionHeader?: React.ReactNode;
 }
 
 export const NavbarSettingsTab: React.FC<NavbarSettingsTabProps> = ({
   isLightMode = false,
   optLanguage,
+  sectionHeader,
 }) => {
   const currentLang = optLanguage || getLanguage();
   const isId = currentLang === "id";
@@ -230,8 +234,19 @@ export const NavbarSettingsTab: React.FC<NavbarSettingsTabProps> = ({
   const enabledModulesCount = config.modules.filter((m) => m.enabled).length;
 
   return (
-    <div className="flex flex-col gap-5 pb-12 w-full select-none">
-      {/* 1. Top Quick Status & Presets Bar */}
+    <div className="flex flex-col flex-1 min-h-0 w-full select-none overflow-hidden">
+      {/* 1. Pinned Top Live Preview (above scroll container so cards never bleed behind or above it) */}
+      <NavbarLivePreview
+        config={config}
+        isProLocked={isProLocked}
+        isLightMode={isLightMode}
+      />
+
+      {/* 2. Scrollable Taskbar Settings Content */}
+      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden settings-scroll px-6 pt-4 pb-12 flex flex-col gap-5">
+        {sectionHeader}
+
+        {/* Top Quick Status & Presets Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <span
@@ -286,25 +301,30 @@ export const NavbarSettingsTab: React.FC<NavbarSettingsTabProps> = ({
           <button
             type="button"
             onClick={() => setIsStyleShareOpen(true)}
-            className={`flex items-center gap-1.5 px-3 py-2 rounded-[10px] border text-[12px] font-semibold transition-all cursor-pointer shrink-0 ${
+            className={`flex items-center gap-1.5 px-3 py-2 rounded-[10px] border text-[12px] font-semibold transition-colors active:scale-[0.98] cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3B82F6] ${
               isLightMode
-                ? "bg-black/[0.04] text-neutral-800 hover:bg-black/[0.08] border-black/10"
-                : "bg-white/[0.05] text-zinc-200 hover:bg-white/[0.1] border-white/10"
+                ? "bg-white text-[#14171F] hover:bg-[#F1F3F7] border-black/[0.1] shadow-[inset_0_1px_0_rgba(255,255,255,0.9)]"
+                : "bg-[#171921] text-[#F3F4F8] hover:bg-[#1F222C] border-white/[0.1] shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]"
             }`}
           >
-            <Share2 size={14} />
+            <ShareNetwork size={15} weight="fill" aria-hidden="true" />
             <span>{isId ? "Bagikan Style" : "Share Style"}</span>
           </button>
           <button
             type="button"
             onClick={() => setIsPresetsOpen(true)}
-            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] border text-[12px] font-semibold transition-all cursor-pointer shrink-0 ${
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] border text-[12px] font-semibold transition-colors active:scale-[0.98] cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3B82F6] ${
               isLightMode
-                ? "bg-blue-500/10 text-blue-700 hover:bg-blue-500/15 border-blue-500/25"
-                : "bg-[#0a84ff]/15 text-[#60a5fa] hover:bg-[#0a84ff]/25 border-[#0a84ff]/30"
+                ? "bg-white text-[#14171F] hover:bg-[#F1F3F7] border-black/[0.1] shadow-[inset_0_1px_0_rgba(255,255,255,0.9)]"
+                : "bg-[#171921] text-[#F3F4F8] hover:bg-[#1F222C] border-white/[0.1] shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]"
             }`}
           >
-            <LayoutTemplate size={14} />
+            <Layout
+              size={15}
+              weight="fill"
+              aria-hidden="true"
+              className={isLightMode ? "text-[#1D4ED8]" : "text-[#60A5FA]"}
+            />
             <span>{isId ? "Preset Taskbar" : "Taskbar Presets"}</span>
           </button>
         </div>
@@ -336,7 +356,7 @@ export const NavbarSettingsTab: React.FC<NavbarSettingsTabProps> = ({
               onClick={handleUndoPreset}
               className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[8px] bg-[#2f8bff] text-white font-semibold hover:bg-[#1d7ae8] transition-colors cursor-pointer"
             >
-              <RotateCcw size={12} />
+              <ArrowCounterClockwise size={13} weight="bold" aria-hidden="true" />
               <span>{isId ? "Urungkan" : "Undo"}</span>
             </button>
             <button
@@ -371,13 +391,6 @@ export const NavbarSettingsTab: React.FC<NavbarSettingsTabProps> = ({
           />
         </div>
       )}
-
-      {/* 2. Sticky Live Preview */}
-      <NavbarLivePreview
-        config={config}
-        isProLocked={isProLocked}
-        isLightMode={isLightMode}
-      />
 
       {/* 3. Shape & Sizing */}
       <NavbarShapeCard
@@ -422,16 +435,17 @@ export const NavbarSettingsTab: React.FC<NavbarSettingsTabProps> = ({
         optLanguage={currentLang}
       />
 
-      {/* 8. Behavior & Taskbar Sync */}
-      <NavbarBehaviorCard
-        config={config}
-        onChange={handlePatch}
-        onReset={handleReset}
-        isProLocked={isProLocked}
-        onRequirePro={handleRequirePro}
-        isLightMode={isLightMode}
-        optLanguage={currentLang}
-      />
+        {/* 8. Behavior & Taskbar Sync */}
+        <NavbarBehaviorCard
+          config={config}
+          onChange={handlePatch}
+          onReset={handleReset}
+          isProLocked={isProLocked}
+          onRequirePro={handleRequirePro}
+          isLightMode={isLightMode}
+          optLanguage={currentLang}
+        />
+      </div>
 
       {/* 9. Add Module Gallery Modal */}
       <AddModuleDialog

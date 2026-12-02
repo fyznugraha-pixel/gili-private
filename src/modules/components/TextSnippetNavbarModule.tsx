@@ -1,12 +1,13 @@
 import React, { useRef, useState } from "react";
-import { AlignLeft, Check, Copy, Plus, Trash2 } from "lucide-react";
+import { Check, Copy, Plus, Trash2 } from "lucide-react";
 import { NavbarModuleProps } from "../registry";
 import { NavbarPopoverShell, useNavbarIsLightSurface } from "./NavbarPopoverShell";
 import { Tooltip } from "../../components/ui/Tooltip";
 import { copyTextToClipboard } from "../../utils/clipboard";
-import { makeTriggerA11yProps, TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
+import { TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
 import { getNavbarTooltipSide, tx, useTaskbarLang } from "../../services/taskbarI18n";
 import type { Language } from "../../services/i18n";
+import { IosFancyTrigger } from "./IosFancyCard";
 
 interface TextSnippet {
   id: string;
@@ -74,7 +75,7 @@ export const TextSnippetNavbarModule: React.FC<NavbarModuleProps> = ({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [code, setCode] = useState("");
   const [text, setText] = useState("");
-  const anchorRef = useRef<HTMLDivElement>(null);
+  const anchorRef = useRef<HTMLElement>(null);
 
   const persist = (next: TextSnippet[]) => {
     setSnippets(next);
@@ -126,38 +127,45 @@ export const TextSnippetNavbarModule: React.FC<NavbarModuleProps> = ({
         isLightMode={isLight}
         wrapperClassName={isVertical ? "w-full" : undefined}
       >
-        <div
+        <IosFancyTrigger
           ref={anchorRef}
+          moduleId="text_snippet"
+          variant={isCompact ? "compact" : "pill"}
+          isVertical={isVertical}
+          active={isOpen}
           onClick={handleToggle}
-          {...makeTriggerA11yProps(handleToggle, "Text snippet", isOpen)}
-          className={`flex items-center cursor-pointer select-none transition-all ${TRIGGER_FOCUS_RING} ${
-            isCompact
-              ? `gili-mod-compact${isVertical ? " gili-mod-vertical" : ""} justify-center rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11]`
-              : "gili-mod-pill px-3 gap-2 rounded-[12px] bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.07]"
-          }`}
-        >
-          <AlignLeft size={16} className="text-zinc-200 shrink-0" />
-          {!isCompact && (
-            first ? (
-              <div className="flex items-center gap-1.5 min-w-0 max-w-[145px]">
-                <span
-                  className={`px-1.5 py-0.5 rounded-[5px] font-mono text-[10px] shrink-0 ${
-                    isLight
-                      ? "bg-black/[0.08] text-blue-700"
-                      : "bg-white/[0.12] text-blue-300"
-                  }`}
-                >
-                  {first.code}
-                </span>
-                <span className="text-[11px] text-zinc-200 truncate">{first.text}</span>
-              </div>
-            ) : (
-              <span className="text-[11.5px] text-zinc-300 truncate max-w-[120px]">
-                {tx(lang, "Empty snippets", "Snippet kosong")}
+          aria-label="Text snippet"
+          aria-expanded={isOpen}
+          aria-haspopup="dialog"
+          className={TRIGGER_FOCUS_RING}
+          backdrop={
+            !isCompact ? (
+              <span className="absolute right-2 top-1 font-mono text-[6.5px] leading-[1.2] text-emerald-300/25 text-right select-none">
+                const key = &quot;;&quot;;
+                <br />
+                return expand();
               </span>
-            )
+            ) : null
+          }
+        >
+          {isCompact ? (
+            <span className="relative z-[1] flex flex-col items-center justify-center leading-none font-mono">
+              <span className="text-[12px] font-bold text-[#34d399]">&lt;/&gt;</span>
+              <span className="text-[7.5px] font-semibold text-emerald-100/85 mt-0.5 tabular-nums">
+                {first ? first.code : snippets.length}
+              </span>
+            </span>
+          ) : (
+            <span className="relative z-[1] flex items-center gap-2 min-w-0">
+              <span className="font-mono text-[13px] font-bold text-[#34d399] shrink-0">
+                &lt;/&gt;
+              </span>
+              <span className="text-[12px] font-bold text-white truncate max-w-[115px]">
+                {first ? first.code : tx(lang, "Empty snippets", "Snippet kosong")}
+              </span>
+            </span>
           )}
-        </div>
+        </IosFancyTrigger>
       </Tooltip>
 
       <NavbarPopoverShell
