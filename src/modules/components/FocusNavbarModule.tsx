@@ -107,7 +107,7 @@ export const FocusNavbarModule: React.FC<NavbarModuleProps> = ({
             </span>
           ) : (
             <span className="relative z-[1] flex items-center gap-2.5">
-              <span className="w-[22px] h-[22px] rounded-full bg-[#6d4aff] flex items-center justify-center shrink-0 shadow-sm">
+              <span className="gili-preserve-white w-[22px] h-[22px] rounded-full bg-[#6d4aff] flex items-center justify-center shrink-0 shadow-sm">
                 <Moon size={12} fill="currentColor" className="text-white" />
               </span>
               <span className="text-[12px] font-bold text-white truncate">
@@ -131,7 +131,7 @@ export const FocusNavbarModule: React.FC<NavbarModuleProps> = ({
                     }`}
                   >
                     <span
-                      className={`absolute top-[2px] w-[12px] h-[12px] rounded-full bg-white shadow transition-all ${
+                      className={`gili-preserve-white absolute top-[2px] w-[12px] h-[12px] rounded-full bg-white shadow transition-all ${
                         dnd ? "right-[2px]" : "left-[2px]"
                       }`}
                     />

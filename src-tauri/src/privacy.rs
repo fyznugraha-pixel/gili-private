@@ -1,5 +1,5 @@
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter};
 use windows::core as windows_core;
 use windows_core::implement;
@@ -580,11 +580,13 @@ pub fn start_privacy_monitor(app_handle: AppHandle) {
 
         let mut last_cam = false;
         let mut last_mic = false;
-        let mut last_emit = Instant::now() - Duration::from_secs(10); // Trigger immediate first emit
+        let mut has_emitted = false;
+        let mut sleep_ms = 2500u64;
 
         loop {
-            std::thread::sleep(Duration::from_millis(2500));
+            std::thread::sleep(Duration::from_millis(sleep_ms));
             if crate::standby_window::is_deep_eco_active() {
+                sleep_ms = 4000;
                 continue;
             }
 
@@ -613,12 +615,16 @@ pub fn start_privacy_monitor(app_handle: AppHandle) {
             };
 
             let state_changed = cam_active != last_cam || mic_active != last_mic;
-            let heartbeat_due = last_emit.elapsed() >= Duration::from_secs(5);
+            sleep_ms = if cam_active || mic_active || cam_reg_candidate || mic_reg_candidate {
+                2000
+            } else {
+                4000
+            };
 
-            if state_changed || heartbeat_due {
+            if state_changed || !has_emitted {
                 last_cam = cam_active;
                 last_mic = mic_active;
-                last_emit = Instant::now();
+                has_emitted = true;
 
                 #[derive(serde::Serialize, Clone)]
                 struct PrivacyPayload {

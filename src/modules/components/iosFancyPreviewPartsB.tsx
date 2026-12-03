@@ -45,11 +45,18 @@ const VIZ_PALETTE = [
   "#22d3ee",
 ];
 
+export interface PreviewAppearanceOptions {
+  isFollowTaskbar?: boolean;
+  isFollowLight?: boolean;
+}
+
 export function renderSystemMediaLifestylePreview(
   key: IosFancyModuleKey,
   copy: { title: string; sub: string; compactVal: string },
-  compact: boolean
+  compact: boolean,
+  themeOpts: PreviewAppearanceOptions = {}
 ): PreviewVisualParts {
+  const { isFollowTaskbar = false, isFollowLight = false } = themeOpts;
   switch (key) {
     case "pantau_sistem":
       return {
@@ -134,27 +141,48 @@ export function renderSystemMediaLifestylePreview(
         ),
       };
 
-    case "output_audio":
+    case "output_audio": {
+      const isCardLight = isFollowTaskbar ? isFollowLight : true;
       return {
-        bottomProgress: { pct: 74, color: "#0f172a", trackColor: "rgba(15,23,42,0.14)" },
+        bottomProgress: {
+          pct: 74,
+          color: isCardLight ? "#0f172a" : "#ffffff",
+          trackColor: isCardLight ? "rgba(15,23,42,0.14)" : "rgba(255,255,255,0.2)",
+        },
         content: compact ? (
           <span className="relative z-[1] flex items-center justify-center gap-0.5">
-            <IosSoundwaveArcs color="rgba(15,23,42,0.42)" mirrored />
-            <Headphones size={15} className="text-[#0f172a]" />
-            <IosSoundwaveArcs color="rgba(15,23,42,0.42)" />
+            <IosSoundwaveArcs
+              color={isCardLight ? "rgba(15,23,42,0.42)" : "rgba(255,255,255,0.52)"}
+              mirrored
+            />
+            <Headphones size={15} className={isCardLight ? "text-[#0f172a]" : "text-white"} />
+            <IosSoundwaveArcs
+              color={isCardLight ? "rgba(15,23,42,0.42)" : "rgba(255,255,255,0.52)"}
+            />
           </span>
         ) : (
           <span className="relative z-[1] flex items-center gap-2.5">
-            <span className="w-[23px] h-[23px] rounded-full bg-white/60 flex items-center justify-center shrink-0">
-              <Headphones size={13} className="text-[#0f172a]" />
+            <span
+              className={`w-[23px] h-[23px] rounded-full flex items-center justify-center shrink-0 ${
+                isCardLight ? "bg-white/60" : "bg-white/15"
+              }`}
+            >
+              <Headphones size={13} className={isCardLight ? "text-[#0f172a]" : "text-white"} />
             </span>
-            <span className="text-[11.5px] font-bold text-[#0f172a] truncate">
+            <span
+              className={`text-[11.5px] font-bold truncate ${
+                isCardLight ? "text-[#0f172a]" : "text-white"
+              }`}
+            >
               {copy.title}
             </span>
-            <IosSoundwaveArcs color="rgba(15,23,42,0.34)" />
+            <IosSoundwaveArcs
+              color={isCardLight ? "rgba(15,23,42,0.34)" : "rgba(255,255,255,0.42)"}
+            />
           </span>
         ),
       };
+    }
 
     case "desktop_virtual":
       return {
@@ -199,12 +227,12 @@ export function renderSystemMediaLifestylePreview(
           </span>
         ) : (
           <span className="relative z-[1] flex items-center gap-2.5">
-            <span className="w-[21px] h-[21px] rounded-full bg-[#6d4aff] flex items-center justify-center shrink-0">
+            <span className="gili-preserve-white w-[21px] h-[21px] rounded-full bg-[#6d4aff] flex items-center justify-center shrink-0">
               <Moon size={11} fill="currentColor" className="text-white" />
             </span>
             <span className="text-[12px] font-bold text-white">{copy.title}</span>
             <span className="w-[26px] h-[15px] rounded-full bg-[#7c5cff] relative shrink-0">
-              <span className="absolute top-[2px] right-[2px] w-[11px] h-[11px] rounded-full bg-white" />
+              <span className="gili-preserve-white absolute top-[2px] right-[2px] w-[11px] h-[11px] rounded-full bg-white" />
             </span>
           </span>
         ),
@@ -375,12 +403,16 @@ export function renderSystemMediaLifestylePreview(
     case "sedang_diputar":
       return {
         bottomProgress: compact
-          ? { pct: 62, color: "#ffffff", trackColor: "rgba(255,255,255,0.2)" }
+          ? {
+              pct: 62,
+              color: isFollowLight ? "#0f172a" : "#ffffff",
+              trackColor: isFollowLight ? "rgba(15,23,42,0.16)" : "rgba(255,255,255,0.2)",
+            }
           : undefined,
         content: compact ? (
           <span className="relative z-[1] flex items-center justify-center w-full h-full">
             <span className="w-[24px] h-[24px] rounded-[6px] bg-gradient-to-br from-rose-500 to-purple-600" />
-            <span className="absolute bottom-[4px] right-[4px] w-[14px] h-[14px] rounded-full bg-white text-black flex items-center justify-center">
+            <span className="gili-preserve-white absolute bottom-[4px] right-[4px] w-[14px] h-[14px] rounded-full bg-white text-black border border-black/15 flex items-center justify-center">
               <Play size={8} className="ml-[0.5px] fill-current" />
             </span>
           </span>
@@ -457,6 +489,13 @@ export function renderSystemMediaLifestylePreview(
             className="absolute -right-2 -bottom-2 w-7 h-7 rounded-full opacity-55 blur-[4px]"
             style={{ background: "#fb923c" }}
           />
+        ) : isFollowTaskbar ? (
+          <span className="absolute inset-0 flex items-center pointer-events-none">
+            <span
+              className="h-[1px] w-full opacity-35"
+              style={{ background: "linear-gradient(90deg, #94a3b8 0%, #fbbf24 65%, #fb923c 100%)" }}
+            />
+          </span>
         ) : (
           <span className="absolute inset-0 flex flex-col">
             <span
@@ -516,7 +555,11 @@ export function renderSystemMediaLifestylePreview(
 
     case "kontrol_media":
       return {
-        bottomProgress: { pct: 60, color: "rgba(255,255,255,0.75)" },
+        bottomProgress: {
+          pct: 60,
+          color: isFollowLight ? "rgba(15,23,42,0.75)" : "rgba(255,255,255,0.75)",
+          trackColor: isFollowLight ? "rgba(15,23,42,0.14)" : undefined,
+        },
         content: compact ? (
           <span className="relative z-[1] flex items-center justify-center gap-[2px]">
             <SkipBack size={7.5} className="text-white/55 fill-current" />
@@ -658,9 +701,10 @@ export function renderSystemMediaLifestylePreview(
         ),
       };
 
-    case "check_in_mood":
+    case "check_in_mood": {
+      const isCardLight = isFollowTaskbar ? isFollowLight : true;
       return {
-        backdrop: (
+        backdrop: isFollowTaskbar ? null : (
           <>
             <span
               className="absolute -right-4 top-1/2 -translate-y-1/2 w-14 h-14 rounded-full opacity-55"
@@ -675,22 +719,26 @@ export function renderSystemMediaLifestylePreview(
         ),
         content: compact ? (
           <span className="relative z-[1] flex items-center justify-center">
-            <Smile size={17} className="text-[#2e1f3a]" strokeWidth={2.2} />
+            <Smile size={17} className={isCardLight ? "text-[#2e1f3a]" : "text-white"} strokeWidth={2.2} />
           </span>
         ) : (
           <span className="relative z-[1] flex items-center gap-2">
-            <Smile size={15} className="text-[#2e1f3a]" strokeWidth={2.1} />
-            <span className="text-[11.5px] font-bold text-[#2e1f3a]">{copy.title}</span>
+            <Smile size={15} className={isCardLight ? "text-[#2e1f3a]" : "text-white"} strokeWidth={2.1} />
+            <span className={`text-[11.5px] font-bold ${isCardLight ? "text-[#2e1f3a]" : "text-white"}`}>
+              {copy.title}
+            </span>
           </span>
         ),
       };
+    }
 
     case "istirahat_mata":
-    default:
+    default: {
+      const eyeRingColor = isFollowLight ? "#0f172a" : "#ffffff";
       return {
         content: compact ? (
           <span className="relative z-[1] flex items-center justify-center">
-            <IosProgressRing pct={72} size={27} strokeWidth={2.4} color="#ffffff">
+            <IosProgressRing pct={72} size={27} strokeWidth={2.4} color={eyeRingColor}>
               <Eye size={11} className="text-white" />
             </IosProgressRing>
           </span>
@@ -700,9 +748,10 @@ export function renderSystemMediaLifestylePreview(
             <span className="text-[11.5px] font-bold text-white tabular-nums">
               {copy.title}
             </span>
-            <IosProgressRing pct={72} size={21} strokeWidth={2.2} color="#ffffff" />
+            <IosProgressRing pct={72} size={21} strokeWidth={2.2} color={eyeRingColor} />
           </span>
         ),
       };
+    }
   }
 }

@@ -1,6 +1,6 @@
 import React from "react";
 import { IOS_FANCY_THEMES, IosFancyModuleKey } from "./iosFancyTheme";
-import { useNavbarModuleAppearance } from "./navbarModuleThemeContext";
+import { isUniformModuleSurface, useNavbarModuleAppearance } from "./navbarModuleThemeContext";
 
 export interface IosFancyBottomProgress {
   pct: number;
@@ -50,9 +50,7 @@ export const IosFancyTrigger = React.forwardRef<
   ) => {
     const theme = IOS_FANCY_THEMES[moduleId];
     const appearance = useNavbarModuleAppearance();
-    const followTaskbar =
-      appearance.moduleStyle === "followTaskbar" &&
-      Boolean(appearance.frameSurface);
+    const followTaskbar = isUniformModuleSurface(appearance);
     const isLightSurface = followTaskbar
       ? appearance.isLightSurface
       : lightSurfaceOverride ?? Boolean(theme.lightSurface);

@@ -2366,10 +2366,15 @@ fn sync_all_displays_windows_inner(
             return;
         }
 
-        let (pos, top_offset, is_island, dpr) = if let Ok(s) = state_guard.0.lock() {
-            (s.pos, s.top_offset, s.is_island, s.dpr)
+        let (pos, top_offset, is_island, secondary_dprs) = if let Ok(s) = state_guard.0.lock() {
+            let sec_dprs: std::collections::HashMap<String, f32> = s
+                .secondary_pills
+                .iter()
+                .map(|(k, (_, _, sec_dpr))| (k.clone(), *sec_dpr))
+                .collect();
+            (s.pos, s.top_offset, s.is_island, sec_dprs)
         } else {
-            (NotchPos::Top, 0.0, false, 1.0)
+            (NotchPos::Top, 0.0, false, std::collections::HashMap::new())
         };
 
         let sec_count = sec_indices.len();
@@ -2385,7 +2390,12 @@ fn sync_all_displays_windows_inner(
             let sec_idx = i + 1;
             let label = format!("notch_secondary_{}", sec_idx);
             let m_sf = mon.scale_factor();
-            let effective_sf = if dpr > 0.0 { (dpr as f64).max(m_sf) } else { m_sf * get_system_text_scale() };
+            let sec_dpr = secondary_dprs.get(&label).copied().unwrap_or(0.0);
+            let effective_sf = if sec_dpr > 0.0 {
+                (sec_dpr as f64).max(m_sf)
+            } else {
+                m_sf * get_system_text_scale()
+            };
             let phys_offset = if is_island { (top_offset as f64 * effective_sf).round() as i32 } else { 0 };
 
             if let Some(sec_win) = app_handle.get_webview_window(&label) {
@@ -2440,12 +2450,19 @@ fn sync_all_displays_windows_inner(
                                     clear_secondary_notch_tracking(&app_for_sec, &sec_label_for_ev);
                                 }
                                 tauri::WindowEvent::ScaleFactorChanged { .. } | tauri::WindowEvent::Resized(_) => {
-                                    let (p, off, isl, d, target_mon) = app_for_sec
+                                    let (p, off, isl, sec_d, target_mon) = app_for_sec
                                         .state::<PillSize>()
                                         .0
                                         .lock()
-                                        .map(|s| (s.pos, s.top_offset, s.is_island, s.dpr, s.target_monitor.clone()))
-                                        .unwrap_or((NotchPos::Top, 0.0, false, 1.0, None));
+                                        .map(|s| {
+                                            let sd = s
+                                                .secondary_pills
+                                                .get(&sec_label_for_ev)
+                                                .map(|entry| entry.2)
+                                                .unwrap_or(0.0);
+                                            (s.pos, s.top_offset, s.is_island, sd, s.target_monitor.clone())
+                                        })
+                                        .unwrap_or((NotchPos::Top, 0.0, false, 0.0, None));
                                     let cur_is_all = target_mon
                                         .as_deref()
                                         .is_some_and(|t| t.trim().eq_ignore_ascii_case("all"));
@@ -2471,7 +2488,11 @@ fn sync_all_displays_windows_inner(
                                     }
                                     let live_mon = &mons[target_idx];
                                     let sf = live_mon.scale_factor();
-                                    let eff_sf = if d > 0.0 { (d as f64).max(sf) } else { sf * get_system_text_scale() };
+                                    let eff_sf = if sec_d > 0.0 {
+                                        (sec_d as f64).max(sf)
+                                    } else {
+                                        sf * get_system_text_scale()
+                                    };
                                     let p_off = if isl { (off as f64 * eff_sf).round() as i32 } else { 0 };
                                     position_notch_window_on_monitor(&sec_for_events, live_mon, p, p_off);
                                 }
@@ -2576,8 +2597,43 @@ fn update_pill_size(
     let win_label = window.label();
     if win_label.starts_with("notch_secondary_") {
         let sec_dpr = dpr.unwrap_or(0.0);
+        let mut sec_reposition: Option<(NotchPos, f32, bool, Option<String>)> = None;
         if let Ok(mut size) = state.0.lock() {
+            let prev_dpr = size
+                .secondary_pills
+                .get(win_label)
+                .map(|entry| entry.2)
+                .unwrap_or(0.0);
             size.secondary_pills.insert(win_label.to_string(), (width, height, sec_dpr));
+            if sec_dpr > 0.0 && (prev_dpr - sec_dpr).abs() > 0.01 && size.is_island {
+                sec_reposition = Some((
+                    size.pos,
+                    size.top_offset,
+                    size.is_island,
+                    size.target_monitor.clone(),
+                ));
+            }
+        }
+        if let Some((pos_sec, off_sec, isl_sec, target_mon)) = sec_reposition {
+            let cur_is_all = target_mon
+                .as_deref()
+                .is_some_and(|t| t.trim().eq_ignore_ascii_case("all"));
+            let mons = window.available_monitors().unwrap_or_default();
+            let prim = window.primary_monitor().ok().flatten();
+            let descs = display_topology::build_display_descriptors(&mons, prim.as_ref());
+            if let Some(target_idx) =
+                display_topology::resolve_secondary_monitor_index(win_label, &descs, cur_is_all)
+            {
+                let live_mon = &mons[target_idx];
+                let sf = live_mon.scale_factor();
+                let eff_sf = (sec_dpr as f64).max(sf);
+                let phys_offset = if isl_sec {
+                    (off_sec as f64 * eff_sf).round() as i32
+                } else {
+                    0
+                };
+                position_notch_window_on_monitor(&window, live_mon, pos_sec, phys_offset);
+            }
         }
         return;
     }
@@ -5528,9 +5584,29 @@ pub fn run() {
                                     && pt.y <= wp.y + ws.height as i32 + pad
                             });
 
+                        let any_sec_interactive_or_hovered = sec_hit_map.iter().any(|(label, s)| {
+                            s.was_in
+                                || is_window_interactive(label)
+                                || pill
+                                    .secondary_pills
+                                    .get(label)
+                                    .is_some_and(|(_, sec_h, _)| *sec_h >= 120.0)
+                        });
+                        let any_sec_near = any_sec_interactive_or_hovered
+                            || sec_hit_map.values().any(|s| {
+                                s.cached_geom.is_none()
+                                    || s.cached_geom.is_some_and(|(wp, ws, sf)| {
+                                        let approach_pad = (140.0 * sf).round() as i32;
+                                        pt.x >= wp.x - approach_pad
+                                            && pt.x <= wp.x + ws.width as i32 + approach_pad
+                                            && pt.y >= wp.y - approach_pad
+                                            && pt.y <= wp.y + ws.height as i32 + approach_pad
+                                    })
+                            });
+
                         fast_poll = cursor_near_edge
                             || notch_desktop_burst > 0
-                            || !sec_hit_map.is_empty()
+                            || any_sec_near
                             || cached_geom.is_some_and(|(wp, ws, sf)| {
                                 let approach_pad = (140.0 * sf).round() as i32;
                                 pt.x >= wp.x - approach_pad
@@ -5546,7 +5622,7 @@ pub fn run() {
                                 .as_deref()
                                 .is_some_and(|t| t.trim().eq_ignore_ascii_case("all"))
                         {
-                            10
+                            25
                         } else {
                             50
                         };
@@ -5570,7 +5646,7 @@ pub fn run() {
 
                         let is_dragging = IS_SHELF_DRAGGING.load(std::sync::atomic::Ordering::Relaxed);
                         let snipping_active = navbar_window::is_snipping_shortcut_or_overlay_active();
-                        let need_mouse_buttons = !sec_hit_map.is_empty()
+                        let need_mouse_buttons = any_sec_interactive_or_hovered
                             || is_window_interactive("main")
                             || pill.height >= 120.0;
                         let (l_down, r_down) = if need_mouse_buttons {

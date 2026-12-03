@@ -401,15 +401,18 @@ impl CompositionUnderlay {
             let _ = self.target.SetRoot(None::<&Visual>);
             let _ = self.target.SetRoot(&self.visual);
 
-            let sigma = blur_sigma_for_strength(self.blur_strength);
-            if let Some(fresh_brush) = create_gaussian_backdrop_brush_with_sigma(comp, sigma) {
+            if self.brush_pair.is_none() {
                 self.brush_pair = BackdropBrushPair::new(comp, self.blur_strength);
-                return self.visual.SetBrush(&fresh_brush).is_ok();
             }
         }
 
         if let Some(ref mut pair) = self.brush_pair {
             return pair.cycle_on_visual(comp, &self.visual);
+        }
+        if let Some(new_pair) = BackdropBrushPair::new(comp, self.blur_strength) {
+            let applied = self.visual.SetBrush(new_pair.current()).is_ok();
+            self.brush_pair = Some(new_pair);
+            return applied;
         }
         if let Ok(host_brush) = comp.CreateHostBackdropBrush() {
             return self.visual.SetBrush(&host_brush).is_ok();
@@ -641,14 +644,19 @@ fn ensure_acrylic_worker() -> &'static Mutex<Sender<AcrylicCommand>> {
                 loop {
                     drain_thread_messages();
 
-                    let any_visible = slots.values().any(|s| s.visible && s.comp.is_some());
-                    let in_burst = burst_until.is_some_and(|t| Instant::now() < t);
+                    let deep_eco = crate::standby_window::is_deep_eco_active();
+                    let any_visible = !deep_eco && slots.values().any(|s| s.visible && s.comp.is_some());
+                    let in_burst = !deep_eco && burst_until.is_some_and(|t| Instant::now() < t);
+                    let idle_interval = Duration::from_millis(1200);
                     let wait_ms = if !any_visible {
-                        200
+                        500
                     } else if in_burst {
-                        35
+                        85
                     } else {
-                        45
+                        idle_interval
+                            .saturating_sub(last_refresh.elapsed())
+                            .as_millis()
+                            .clamp(60, 1200) as u64
                     };
 
                     let first = rx.recv_timeout(Duration::from_millis(wait_ms));
@@ -806,13 +814,18 @@ fn ensure_acrylic_worker() -> &'static Mutex<Sender<AcrylicCommand>> {
                     }
 
                     let now = Instant::now();
-                    let burst_active = burst_until.is_some_and(|t| now < t);
+                    let deep_eco_now = crate::standby_window::is_deep_eco_active();
+                    let burst_active = !deep_eco_now && burst_until.is_some_and(|t| now < t);
                     let burst_expired = burst_until.is_some_and(|t| now >= t);
-                    let any_visible_now = slots.values().any(|s| s.visible && s.comp.is_some());
-                    let refresh_due = invalidated
-                        || burst_expired
-                        || (burst_active && last_refresh.elapsed() >= Duration::from_millis(85))
-                        || (any_visible_now && last_refresh.elapsed() >= Duration::from_millis(650));
+                    let any_visible_now =
+                        !deep_eco_now && slots.values().any(|s| s.visible && s.comp.is_some());
+                    let refresh_due = !deep_eco_now
+                        && (invalidated
+                            || became_visible
+                            || burst_expired
+                            || (burst_active && last_refresh.elapsed() >= Duration::from_millis(85))
+                            || (any_visible_now
+                                && last_refresh.elapsed() >= Duration::from_millis(1200)));
 
                     if burst_expired {
                         burst_until = None;
@@ -820,8 +833,7 @@ fn ensure_acrylic_worker() -> &'static Mutex<Sender<AcrylicCommand>> {
 
                     if refresh_due {
                         if let Some(ref comp) = compositor {
-                            let force_revalidate =
-                                invalidated || became_visible || burst_active || burst_expired;
+                            let force_revalidate = invalidated || became_visible || burst_expired;
                             let mut refreshed_any = false;
                             for slot in slots.values_mut() {
                                 if slot.visible {

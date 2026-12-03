@@ -101,7 +101,8 @@ const LiveThumbnail: React.FC<LiveThumbnailProps> = ({
 
     let isCancelled = false;
     let retryTimer: number | null = null;
-    const delays = [0, 500, 1300];
+    // Wait past initial DWM live-slot settle (~90ms) to avoid redundant PrintWindow/JPEG captures.
+    const delays = [140, 550, 1350];
 
     const attemptCapture = (attemptIdx: number) => {
       if (isCancelled) return;
@@ -130,7 +131,7 @@ const LiveThumbnail: React.FC<LiveThumbnailProps> = ({
       }
     };
 
-    attemptCapture(0);
+    retryTimer = window.setTimeout(() => attemptCapture(0), delays[0]);
 
     return () => {
       isCancelled = true;

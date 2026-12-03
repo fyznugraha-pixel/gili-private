@@ -483,7 +483,7 @@ export const NavbarShapeCard: React.FC<NavbarShapeCardProps> = ({
           <input
             type="range"
             min={0}
-            max={24}
+            max={30}
             disabled={isFullWidth}
             value={isFullWidth ? 0 : config.cornerRadius}
             onChange={(e) => onChange({ cornerRadius: Number(e.target.value) })}
@@ -515,7 +515,7 @@ export const NavbarShapeCard: React.FC<NavbarShapeCardProps> = ({
           <input
             type="range"
             min={0}
-            max={32}
+            max={40}
             disabled={isEdgeFlush}
             value={isEdgeFlush ? 0 : config.distanceFromEdge}
             onChange={(e) => onChange({ distanceFromEdge: Number(e.target.value) })}

@@ -161,6 +161,7 @@ export const NavbarApp: React.FC = () => {
   const autoHideTimerRef = useRef<number | null>(null);
   const isProLockedRef = useRef(true);
   const latestConfigRef = useRef<NavbarConfig | null>(null);
+  const lastHandledConfigSigRef = useRef("");
 
   // 1. Initial config load & live sync
   useEffect(() => {
@@ -176,6 +177,7 @@ export const NavbarApp: React.FC = () => {
       }
       const activeCfg = latestConfigRef.current ?? cfg;
       latestConfigRef.current = activeCfg;
+      lastHandledConfigSigRef.current = JSON.stringify(activeCfg);
       setConfig(activeCfg);
       if (proStatus !== null) {
         applyNavbarActivation(activeCfg, proStatus.isLocked, isSecondaryNavbar);
@@ -188,6 +190,9 @@ export const NavbarApp: React.FC = () => {
     });
 
     const handleConfigUpdate = (payload: NavbarConfig) => {
+      const sig = JSON.stringify(payload);
+      if (sig === lastHandledConfigSigRef.current) return;
+      lastHandledConfigSigRef.current = sig;
       latestConfigRef.current = payload;
       setConfig(payload);
       applyNavbarActivation(payload, isProLockedRef.current, isSecondaryNavbar);

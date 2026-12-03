@@ -15,6 +15,7 @@ import {
 import { makeTriggerA11yProps, TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
 import { getNavbarTooltipSide, tx, useTaskbarLang } from "../../services/taskbarI18n";
 import { IosFancyTrigger } from "./IosFancyCard";
+import { isUniformModuleSurface, useNavbarModuleAppearance } from "./navbarModuleThemeContext";
 
 export const MediaControlNavbarModule: React.FC<NavbarModuleProps> = ({
   view = "compact",
@@ -80,6 +81,9 @@ export const MediaControlNavbarModule: React.FC<NavbarModuleProps> = ({
   }, []);
 
   const isPlaying = Boolean(media?.is_playing);
+  const appearance = useNavbarModuleAppearance();
+  const isFollowLight =
+    isUniformModuleSurface(appearance) && appearance.isLightSurface;
   const currentTitle = media?.title?.trim() || "";
   const currentArtist = media?.artist?.trim() || "";
 
@@ -145,7 +149,13 @@ export const MediaControlNavbarModule: React.FC<NavbarModuleProps> = ({
             sendSmtc("toggle", e);
           }}
           bottomProgress={
-            isPlaying ? { pct: 60, color: "rgba(255,255,255,0.75)" } : undefined
+            isPlaying
+              ? {
+                  pct: 60,
+                  color: isFollowLight ? "rgba(15,23,42,0.75)" : "rgba(255,255,255,0.75)",
+                  trackColor: isFollowLight ? "rgba(15,23,42,0.14)" : undefined,
+                }
+              : undefined
           }
           {...makeTriggerA11yProps(
             handleToggle,

@@ -182,7 +182,7 @@ export const TodoNavbarModule: React.FC<NavbarModuleProps> = ({
                 {topTodo ? topTodo.text : tx(lang, "All tasks done!", "Semua tugas beres!")}
               </span>
               {pendingTodos.length > 0 && (
-                <span className="min-w-[18px] h-[18px] px-1 rounded-[6px] bg-[#ff5a5f] text-[10px] font-bold text-white flex items-center justify-center tabular-nums shrink-0 shadow-sm">
+                <span className="gili-preserve-white min-w-[18px] h-[18px] px-1 rounded-[6px] bg-[#ff5a5f] text-[10px] font-bold text-white flex items-center justify-center tabular-nums shrink-0 shadow-sm">
                   {pendingTodos.length}
                 </span>
               )}

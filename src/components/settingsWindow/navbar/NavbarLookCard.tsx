@@ -470,7 +470,7 @@ export const NavbarLookCard: React.FC<NavbarLookCardProps> = ({
           </div>
           <input
             type="range"
-            min={15}
+            min={20}
             max={100}
             disabled={isFollowNotch}
             value={isFollowNotch ? Math.round(notchOpacity * 100) : config.opacity}

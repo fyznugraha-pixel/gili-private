@@ -20,7 +20,7 @@ import { getLocalDateKey } from "../../utils/dateTime";
 import { makeTriggerA11yProps, TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
 import { IosFancyTrigger } from "./IosFancyCard";
 import { IosAqiSpectrumBar } from "./iosFancyVisuals";
-import { useNavbarModuleAppearance } from "./navbarModuleThemeContext";
+import { isUniformModuleSurface, useNavbarModuleAppearance } from "./navbarModuleThemeContext";
 import { Smile } from "lucide-react";
 
 export { AmbientSoundNavbarModule } from "./AmbientSoundNavbarModule";
@@ -431,7 +431,7 @@ export const MoodCheckinNavbarModule: React.FC<NavbarModuleProps> = ({
   const lang = useTaskbarLang();
   const isLight = useNavbarIsLightSurface(config);
   const appearance = useNavbarModuleAppearance();
-  const isFollowTaskbar = appearance.moduleStyle === "followTaskbar";
+  const isFollowTaskbar = isUniformModuleSurface(appearance);
   const isCardLight = isFollowTaskbar ? appearance.isLightSurface : true;
   const tooltipSide = getNavbarTooltipSide(config?.position);
   const isVertical = config?.position === "left" || config?.position === "right";

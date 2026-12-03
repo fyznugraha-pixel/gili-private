@@ -7,7 +7,7 @@ import { dateLocale, getNavbarTooltipSide, tx, useTaskbarLang } from "../../serv
 import { Tooltip } from "../../components/ui/Tooltip";
 import { IosFancyTrigger } from "./IosFancyCard";
 import { IosAnalogMiniClock } from "./iosFancyVisuals";
-import { useNavbarModuleAppearance } from "./navbarModuleThemeContext";
+import { isUniformModuleSurface, useNavbarModuleAppearance } from "./navbarModuleThemeContext";
 
 const ZONES = [
   { code: "JKT", name: "Jakarta", tz: "Asia/Jakarta" },
@@ -26,8 +26,8 @@ export const JamDuniaNavbarModule: React.FC<NavbarModuleProps> = ({
   const lang = useTaskbarLang();
   const locale = dateLocale(lang);
   const isLight = useNavbarIsLightSurface(config);
-  const { moduleStyle } = useNavbarModuleAppearance();
-  const isFollowTaskbar = moduleStyle === "followTaskbar";
+  const appearance = useNavbarModuleAppearance();
+  const isFollowTaskbar = isUniformModuleSurface(appearance);
   const tooltipSide = getNavbarTooltipSide(config?.position);
   const isVertical = config?.position === "left" || config?.position === "right";
   const isCompact = view === "compact" || isVertical;

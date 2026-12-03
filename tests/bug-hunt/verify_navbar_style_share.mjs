@@ -32,6 +32,7 @@ async function runTests() {
       iconTheme: "neon",
       style: "liquid",
       moduleStyle: "followTaskbar",
+      moduleCustomColor: "#0f766e",
       background: "custom",
       customColor: "#1e1b4b",
       accent: "#a855f7",
@@ -54,7 +55,7 @@ async function runTests() {
 
     const parsedCode = shareService.parseNavbarStyleShareInput(`  \`${code}\` \n`);
     assert.equal(parsedCode.name, "Neon Ungu");
-    assert.equal(parsedCode.recognizedFields, 19);
+    assert.equal(parsedCode.recognizedFields, 20);
     assert.equal(parsedCode.modules, undefined, "style-only encode must omit modules");
     assert.deepEqual(parsedCode.style, {
       shape: "anchored",
@@ -68,6 +69,7 @@ async function runTests() {
       moduleAppsGap: 18,
       style: "liquid",
       moduleStyle: "followTaskbar",
+      moduleCustomColor: "#0f766e",
       background: "custom",
       customColor: "#1e1b4b",
       accent: "#a855f7",
@@ -180,6 +182,19 @@ async function runTests() {
     assert.equal(sanitized.style.iconTheme, "fluent");
     assert.equal("hideWindowsTaskbar" in sanitized.style, false);
     assert.equal("modules" in sanitized.style, false);
+
+    const customModuleStyleParsed = shareService.parseNavbarStyleShareInput(
+      JSON.stringify({
+        format: "gili-taskbar-style",
+        version: 1,
+        style: {
+          moduleStyle: "custom",
+          moduleCustomColor: "bad-hex",
+        },
+      })
+    );
+    assert.equal(customModuleStyleParsed.style.moduleStyle, "custom");
+    assert.equal(customModuleStyleParsed.style.moduleCustomColor, "#1d4ed8");
     assert.equal(
       sanitized.modules,
       undefined,

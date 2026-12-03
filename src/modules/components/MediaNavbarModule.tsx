@@ -25,7 +25,7 @@ import {
 import { getNavbarTooltipSide, tx, useTaskbarLang } from "../../services/taskbarI18n";
 import { makeTriggerA11yProps, TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
 import { IosFancyTrigger } from "./IosFancyCard";
-import { useNavbarModuleAppearance } from "./navbarModuleThemeContext";
+import { isUniformModuleSurface, useNavbarModuleAppearance } from "./navbarModuleThemeContext";
 
 const MEDIA_STORAGE_KEY = "gili_live_media_v1";
 
@@ -44,8 +44,8 @@ export const MediaNavbarModule: React.FC<NavbarModuleProps> = ({
 }) => {
   const lang = useTaskbarLang();
   const isLight = useNavbarIsLightSurface(config);
-  const { moduleStyle } = useNavbarModuleAppearance();
-  const showBlurBackdrop = moduleStyle !== "followTaskbar";
+  const appearance = useNavbarModuleAppearance();
+  const showBlurBackdrop = !isUniformModuleSurface(appearance);
   const tooltipSide = getNavbarTooltipSide(config?.position);
   const isVertical = config?.position === "left" || config?.position === "right";
   const isCompact = view === "compact" || isVertical;
@@ -261,7 +261,7 @@ export const MediaNavbarModule: React.FC<NavbarModuleProps> = ({
               ) : (
                 <Music size={16} className="text-rose-200" />
               )}
-              <span className="absolute bottom-[4px] right-[4px] w-[15px] h-[15px] rounded-full bg-white text-neutral-900 flex items-center justify-center shadow pointer-events-none">
+              <span className="gili-preserve-white absolute bottom-[4px] right-[4px] w-[15px] h-[15px] rounded-full bg-white text-neutral-900 border border-black/15 flex items-center justify-center shadow pointer-events-none">
                 {isPlaying ? (
                   <Pause size={8} className="fill-current" />
                 ) : (

@@ -9,6 +9,7 @@ import {
 } from "./iosFancyPreviewData";
 import { renderProductivityPreview } from "./iosFancyPreviewPartsA";
 import { renderSystemMediaLifestylePreview } from "./iosFancyPreviewPartsB";
+import { isUniformModuleSurface, useNavbarModuleAppearance } from "./navbarModuleThemeContext";
 
 export function resolveIosFancyModuleKey(
   moduleId: string
@@ -22,6 +23,7 @@ export function resolveIosFancyModuleKey(
 export interface IosFancyModulePreviewProps {
   moduleId: string;
   variant?: "compact" | "pill" | "full";
+  isVertical?: boolean;
   lang: Language;
   className?: string;
   style?: React.CSSProperties;
@@ -29,7 +31,7 @@ export interface IosFancyModulePreviewProps {
 }
 
 export const IosFancyModulePreview: React.FC<IosFancyModulePreviewProps> =
-  React.memo(({ moduleId, variant = "pill", lang, className = "", style, onClick }) => {
+  React.memo(({ moduleId, variant = "pill", isVertical = false, lang, className = "", style, onClick }) => {
     const resolvedKey = resolveIosFancyModuleKey(moduleId);
     if (!resolvedKey) {
       return (
@@ -43,17 +45,22 @@ export const IosFancyModulePreview: React.FC<IosFancyModulePreviewProps> =
       );
     }
 
+    const appearance = useNavbarModuleAppearance();
+    const isFollowTaskbar = isUniformModuleSurface(appearance);
+    const isFollowLight = isFollowTaskbar && appearance.isLightSurface;
     const compact = variant === "compact";
     const copy = pickPreviewCopy(IOS_FANCY_PREVIEW_SPECS[resolvedKey], lang);
+    const themeOpts = { isFollowTaskbar, isFollowLight };
     const visual =
       renderProductivityPreview(resolvedKey, copy, compact, lang) ??
-      renderSystemMediaLifestylePreview(resolvedKey, copy, compact);
+      renderSystemMediaLifestylePreview(resolvedKey, copy, compact, themeOpts);
 
     return (
       <IosFancyTrigger
         asDiv
         moduleId={resolvedKey}
         variant={compact ? "compact" : "pill"}
+        isVertical={isVertical}
         backdrop={visual.backdrop}
         bottomProgress={visual.bottomProgress}
         onClick={onClick}

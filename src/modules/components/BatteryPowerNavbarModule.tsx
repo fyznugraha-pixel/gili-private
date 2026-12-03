@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { NavbarModuleProps } from "../registry";
 import { NavbarPopoverShell, useNavbarIsLightSurface } from "./NavbarPopoverShell";
 import { IosFancyTrigger } from "./IosFancyCard";
-import { useNavbarModuleAppearance } from "./navbarModuleThemeContext";
+import { isUniformModuleSurface, useNavbarModuleAppearance } from "./navbarModuleThemeContext";
 import { TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
 import { getNavbarTooltipSide, tx, useTaskbarLang } from "../../services/taskbarI18n";
 import { Tooltip } from "../../components/ui/Tooltip";
@@ -32,8 +32,8 @@ export const BatteryPowerNavbarModule: React.FC<NavbarModuleProps> = ({
 }) => {
   const lang = useTaskbarLang();
   const isLight = useNavbarIsLightSurface(config);
-  const { moduleStyle } = useNavbarModuleAppearance();
-  const isFollowTaskbar = moduleStyle === "followTaskbar";
+  const appearance = useNavbarModuleAppearance();
+  const isFollowTaskbar = isUniformModuleSurface(appearance);
   const tooltipSide = getNavbarTooltipSide(config?.position);
   const isVertical = config?.position === "left" || config?.position === "right";
   const isCompact = view === "compact" || isVertical;

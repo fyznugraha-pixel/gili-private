@@ -85,7 +85,7 @@ export function renderProductivityPreview(
         content: compact ? (
           <span className="relative z-[1] flex flex-col items-center justify-center leading-none">
             <Check size={14} className="text-white" strokeWidth={2.5} />
-            <span className="mt-0.5 px-1 rounded-[4px] bg-[#ff5a5f] text-[8px] font-bold text-white tabular-nums">
+            <span className="gili-preserve-white mt-0.5 px-1 rounded-[4px] bg-[#ff5a5f] text-[8px] font-bold text-white tabular-nums">
               {copy.compactVal}
             </span>
           </span>
@@ -97,7 +97,7 @@ export function renderProductivityPreview(
             <span className="text-[12px] font-bold text-white truncate">
               {copy.title}
             </span>
-            <span className="min-w-[18px] h-[18px] px-1 rounded-[6px] bg-[#ff5a5f] text-[10px] font-bold text-white flex items-center justify-center tabular-nums">
+            <span className="gili-preserve-white min-w-[18px] h-[18px] px-1 rounded-[6px] bg-[#ff5a5f] text-[10px] font-bold text-white flex items-center justify-center tabular-nums">
               {copy.compactVal}
             </span>
           </span>
@@ -393,7 +393,7 @@ export function renderProductivityPreview(
             <span className="w-[12px] h-[12px] rounded-[3px] bg-white/[0.16] text-white flex items-center justify-center">
               ×
             </span>
-            <span className="w-[12px] h-[12px] rounded-[3px] bg-[#ff9500] text-white flex items-center justify-center">
+            <span className="gili-preserve-white w-[12px] h-[12px] rounded-[3px] bg-[#ff9500] text-white flex items-center justify-center">
               =
             </span>
           </span>
@@ -412,7 +412,7 @@ export function renderProductivityPreview(
               <span className="w-[12.5px] h-[12.5px] rounded-[3px] bg-white/[0.18] text-white flex items-center justify-center">
                 ×
               </span>
-              <span className="w-[12.5px] h-[12.5px] rounded-[3px] bg-[#ff9500] text-white flex items-center justify-center">
+              <span className="gili-preserve-white w-[12.5px] h-[12.5px] rounded-[3px] bg-[#ff9500] text-white flex items-center justify-center">
                 =
               </span>
             </span>

@@ -149,6 +149,15 @@ export const NavbarStyleSummaryCard: React.FC<NavbarStyleSummaryCardProps> = ({
             {isId ? "Modul: Ikut Taskbar" : "Modules: Follow Taskbar"}
           </span>
         )}
+        {styleData.moduleStyle === "custom" && (
+          <span className={`px-2 py-0.5 rounded-[7px] border inline-flex items-center gap-1.5 ${chipClass}`}>
+            <span
+              style={{ backgroundColor: styleData.moduleCustomColor || "#1d4ed8" }}
+              className="w-2.5 h-2.5 rounded-full border border-white/25"
+            />
+            {isId ? "Modul: Kustom" : "Modules: Custom"}
+          </span>
+        )}
         <span className={`px-2 py-0.5 rounded-[7px] border ${chipClass}`}>
           {ICON_THEME_LABELS[styleData.iconTheme] || styleData.iconTheme}
         </span>

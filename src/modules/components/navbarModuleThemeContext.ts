@@ -1,6 +1,6 @@
 import React, { useContext } from "react";
 import { NavbarModuleStyle } from "../../types/navbar";
-import { hexToRgba } from "../../services/navbarConfigService";
+import { darkenHex, hexToRgba } from "../../services/navbarConfigService";
 
 export interface TaskbarModuleFrameSurface {
   background: string;
@@ -30,17 +30,39 @@ export function useNavbarModuleAppearance(): NavbarModuleAppearance {
   return useContext(NavbarModuleAppearanceContext);
 }
 
+export function isUniformModuleSurface(appearance: NavbarModuleAppearance): boolean {
+  return (
+    (appearance.moduleStyle === "followTaskbar" || appearance.moduleStyle === "custom") &&
+    Boolean(appearance.frameSurface)
+  );
+}
+
+export function normalizeModuleHexColor(hex: string | null | undefined): string | null {
+  if (typeof hex !== "string") return null;
+  const trimmed = hex.trim();
+  const shortMatch = trimmed.match(/^#([0-9A-Fa-f]{3})$/);
+  if (shortMatch) {
+    const [, c] = shortMatch;
+    return `#${c[0]}${c[0]}${c[1]}${c[1]}${c[2]}${c[2]}`.toLowerCase();
+  }
+  if (/^#[0-9A-Fa-f]{6}$/.test(trimmed)) {
+    return trimmed.toLowerCase();
+  }
+  return null;
+}
+
 function getHexLuminance(hex: string): number {
-  const clean = hex.replace("#", "").trim();
-  const full =
-    clean.length === 3
-      ? `${clean[0]}${clean[0]}${clean[1]}${clean[1]}${clean[2]}${clean[2]}`
-      : clean;
+  const full = normalizeModuleHexColor(hex)?.slice(1) ?? "";
   if (full.length < 6) return 0;
   const r = parseInt(full.slice(0, 2), 16) || 0;
   const g = parseInt(full.slice(2, 4), 16) || 0;
   const b = parseInt(full.slice(4, 6), 16) || 0;
   return (r * 299 + g * 587 + b * 114) / 1000;
+}
+
+export function isModuleCustomColorLight(hex: string | null | undefined): boolean {
+  const valid = normalizeModuleHexColor(hex);
+  return valid ? getHexLuminance(valid) > 165 : false;
 }
 
 export interface ComputeModuleSurfaceOptions {
@@ -49,6 +71,7 @@ export interface ComputeModuleSurfaceOptions {
   isLightSurface: boolean;
   blur: number;
   customColor?: string | null;
+  moduleCustomColor?: string | null;
 }
 
 export function computeTaskbarModuleFrameSurface({
@@ -57,7 +80,42 @@ export function computeTaskbarModuleFrameSurface({
   isLightSurface,
   blur,
   customColor,
+  moduleCustomColor,
 }: ComputeModuleSurfaceOptions): TaskbarModuleFrameSurface | null {
+  if (moduleStyle === "custom") {
+    const resolvedHex = normalizeModuleHexColor(moduleCustomColor) ?? "#1d4ed8";
+    const lum = getHexLuminance(resolvedHex);
+    const isLightCustom = lum > 165;
+    const isVeryBright = lum > 225;
+    const deeperHex = isVeryBright
+      ? darkenHex(resolvedHex, 0.92)
+      : darkenHex(resolvedHex, 0.84);
+    const blurPx = Math.round(Math.max(8, Math.min(26, (blur / 100) * 22 + 4)));
+
+    if (isTranslucent) {
+      return {
+        background: `linear-gradient(165deg, ${hexToRgba(resolvedHex, 0.92)} 0%, ${hexToRgba(deeperHex, 0.86)} 100%)`,
+        borderColor: isLightCustom
+          ? "rgba(15, 23, 42, 0.16)"
+          : "rgba(255, 255, 255, 0.24)",
+        boxShadow: isLightCustom
+          ? "inset 0 1px 0 rgba(255, 255, 255, 0.65), 0 2px 6px rgba(15, 23, 42, 0.08)"
+          : "inset 0 1px 0 rgba(255, 255, 255, 0.24), inset 0 -1px 0 rgba(0, 0, 0, 0.14), 0 2px 8px rgba(0, 0, 0, 0.22)",
+        backdropFilter: `blur(${blurPx}px) saturate(150%)`,
+      };
+    }
+
+    return {
+      background: `linear-gradient(165deg, ${resolvedHex} 0%, ${deeperHex} 100%)`,
+      borderColor: isLightCustom
+        ? "rgba(15, 23, 42, 0.16)"
+        : "rgba(255, 255, 255, 0.18)",
+      boxShadow: isLightCustom
+        ? "inset 0 1px 0 rgba(255, 255, 255, 0.6), 0 1px 2px rgba(15, 23, 42, 0.06)"
+        : "inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 1px 3px rgba(0, 0, 0, 0.26)",
+    };
+  }
+
   if (moduleStyle !== "followTaskbar") {
     return null;
   }

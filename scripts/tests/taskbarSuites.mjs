@@ -1546,6 +1546,56 @@ export function registerTaskbarSuites(getLoader) {
         assert.equal(dockSpacing.resolveAdjacentDockGapPx("core", "apps", opts), 2);
         assert.equal(dockSpacing.resolveAdjacentDockGapPx("module", "core", opts), 2);
       });
+
+      it("computes custom module background surfaces and adaptive contrast cleanly", async () => {
+        const { loadModule } = getLoader();
+        const themeCtx = await loadModule("/src/modules/components/navbarModuleThemeContext.ts");
+        const configSvc = await loadModule("/src/services/navbarConfigService.ts");
+
+        assert.equal(themeCtx.computeTaskbarModuleFrameSurface({
+          moduleStyle: "colorful",
+          isTranslucent: false,
+          isLightSurface: false,
+          blur: 0,
+        }), null);
+
+        const darkCustom = themeCtx.computeTaskbarModuleFrameSurface({
+          moduleStyle: "custom",
+          isTranslucent: false,
+          isLightSurface: false,
+          blur: 0,
+          moduleCustomColor: "#1e1b4b",
+        });
+        assert.ok(darkCustom?.background.includes("#1e1b4b"));
+        assert.equal(themeCtx.isModuleCustomColorLight("#1e1b4b"), false);
+        assert.equal(
+          themeCtx.isUniformModuleSurface({
+            moduleStyle: "custom",
+            isLightSurface: false,
+            isTranslucent: false,
+            frameSurface: darkCustom,
+          }),
+          true
+        );
+
+        const lightCustom = themeCtx.computeTaskbarModuleFrameSurface({
+          moduleStyle: "custom",
+          isTranslucent: true,
+          isLightSurface: true,
+          blur: 60,
+          moduleCustomColor: "#FEF08A",
+        });
+        assert.ok(lightCustom?.background.includes("rgba(254, 240, 138"));
+        assert.ok(lightCustom?.backdropFilter?.includes("blur("));
+        assert.equal(themeCtx.isModuleCustomColorLight("#FEF08A"), true);
+
+        const normalized = configSvc.normalizeNavbarConfig({
+          moduleStyle: "custom",
+          moduleCustomColor: "#059669",
+        });
+        assert.equal(normalized.moduleStyle, "custom");
+        assert.equal(normalized.moduleCustomColor, "#059669");
+      });
     });
   });
 }

@@ -222,7 +222,13 @@ pub fn ensure_watcher() {
                     }
                 }
 
-                let sleep_ms = if cached_surface.is_some() { 25 } else { 45 };
+                let sleep_ms = if crate::standby_window::is_deep_eco_active() {
+                    400
+                } else if cached_surface.is_some() {
+                    25
+                } else {
+                    120
+                };
                 std::thread::sleep(Duration::from_millis(sleep_ms));
             }
         });

@@ -6,7 +6,10 @@ import {
   ChevronRight,
   ChevronUp,
   Wifi,
+  Volume,
+  Volume1,
   Volume2,
+  VolumeX,
   Zap,
 } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
@@ -28,6 +31,7 @@ import {
 
 interface SystemTrayGroupProps {
   accentColor?: string;
+  baseGapPx?: number;
   showSeconds?: boolean;
   use24HourClock?: boolean;
   showDayOfWeek?: boolean;
@@ -95,6 +99,7 @@ const parseBatteryData = (raw: unknown): BatteryState | null => {
 
 export const SystemTrayGroup: React.FC<SystemTrayGroupProps> = ({
   accentColor = "#0a84ff",
+  baseGapPx = 4,
   showSeconds = false,
   use24HourClock = true,
   showDayOfWeek = true,
@@ -127,6 +132,8 @@ export const SystemTrayGroup: React.FC<SystemTrayGroupProps> = ({
   const [unreadCount, setUnreadCount] = useState(0);
   const [battery, setBattery] = useState<BatteryState | null>(null);
   const [isBatteryLoaded, setIsBatteryLoaded] = useState(false);
+  const [masterVolume, setMasterVolume] = useState<number>(1);
+  const [isMasterMuted, setIsMasterMuted] = useState<boolean>(false);
   const isHiddenRef = useRef(isHidden);
   isHiddenRef.current = isHidden;
 
@@ -231,6 +238,66 @@ export const SystemTrayGroup: React.FC<SystemTrayGroupProps> = ({
   }, [renderSys]);
 
   useEffect(() => {
+    if (!renderSys || isPreview) return;
+    let isMounted = true;
+
+    const fetchMasterAudioState = () => {
+      if (isHiddenRef.current) return;
+      Promise.all([
+        invoke<number>("get_master_volume").catch(() => null),
+        invoke<boolean>("get_master_mute").catch(() => null),
+      ]).then(([vol, muted]) => {
+        if (!isMounted) return;
+        if (typeof vol === "number" && Number.isFinite(vol)) {
+          setMasterVolume(Math.max(0, Math.min(1, vol)));
+        }
+        if (typeof muted === "boolean") {
+          setIsMasterMuted(muted);
+        }
+      });
+    };
+
+    if (!isHidden) {
+      fetchMasterAudioState();
+    }
+
+    const unlistenVol = listen<
+      number | { volume?: number; muted?: boolean }
+    >("master-volume-changed", (ev) => {
+      if (!isMounted || isHiddenRef.current) return;
+      const p = ev.payload;
+      if (typeof p === "number" && Number.isFinite(p)) {
+        setMasterVolume(Math.max(0, Math.min(1, p > 1 ? p / 100 : p)));
+      } else if (p && typeof p === "object") {
+        if (typeof p.volume === "number" && Number.isFinite(p.volume)) {
+          setMasterVolume(
+            Math.max(0, Math.min(1, p.volume > 1 ? p.volume / 100 : p.volume))
+          );
+        }
+        if (typeof p.muted === "boolean") {
+          setIsMasterMuted(p.muted);
+        }
+      }
+    });
+
+    const unlistenAudioDev = listen("audio-connected", () => {
+      if (!isMounted || isHiddenRef.current) return;
+      fetchMasterAudioState();
+    });
+
+    const unsubDeepEco = subscribeStandbyDeepEcoPaused((paused) => {
+      if (!paused) fetchMasterAudioState();
+    });
+
+    return () => {
+      isMounted = false;
+      unlistenVol.then((fn) => fn());
+      unlistenAudioDev.then((fn) => fn());
+      unsubDeepEco();
+    };
+  }, [renderSys, isHidden, isPreview]);
+
+  useEffect(() => {
     if (!renderNotif) return;
     let isMounted = true;
 
@@ -269,9 +336,28 @@ export const SystemTrayGroup: React.FC<SystemTrayGroupProps> = ({
   const isCharging = battery ? battery.is_charging : false;
   const batteryPercent = battery ? battery.percent : 100;
   const batteryFillWidth = Math.max(2, Math.round((batteryPercent / 100) * 14));
+  const masterVolumePct = Math.round(masterVolume * 100);
+  const isSpeakerMuted = isMasterMuted || masterVolume <= 0.005;
+  const VolumeIcon = isSpeakerMuted
+    ? VolumeX
+    : masterVolume <= 0.33
+    ? Volume
+    : masterVolume <= 0.66
+    ? Volume1
+    : Volume2;
 
   const controlCenterLabel = tx(lang, "Control Center", "Pusat Kontrol");
-  const volumeLabel = tx(lang, "Sound output & volume", "Output suara & volume");
+  const volumeLabel = isSpeakerMuted
+    ? tx(
+        lang,
+        `Sound output & volume (${masterVolumePct}% · Muted)`,
+        `Output suara & volume (${masterVolumePct}% · Dibisukan)`
+      )
+    : tx(
+        lang,
+        `Sound output & volume (${masterVolumePct}%)`,
+        `Output suara & volume (${masterVolumePct}%)`
+      );
   const batteryTooltip = battery
     ? `${controlCenterLabel} · ${tx(lang, "Battery", "Baterai")} ${battery.percent}%${
         isCharging ? ` (${tx(lang, "Charging", "Mengisi Daya")})` : ""
@@ -308,9 +394,10 @@ export const SystemTrayGroup: React.FC<SystemTrayGroupProps> = ({
 
   return (
     <div
+      style={{ gap: `${Math.max(2, baseGapPx)}px` }}
       className={`flex ${
         isVertical ? "flex-col w-full min-w-0 max-w-full" : "flex-row"
-      } items-center gap-1 shrink-0`}
+      } items-center shrink-0`}
     >
       {/* Hidden System Tray Overflow Toggle */}
       {renderTray && (
@@ -366,7 +453,7 @@ export const SystemTrayGroup: React.FC<SystemTrayGroupProps> = ({
               aria-label={volumeLabel}
               className={subTriggerClass}
             >
-              <Volume2 size={15} strokeWidth={2} />
+              <VolumeIcon size={15} strokeWidth={2} />
             </button>
           </Tooltip>
 
@@ -509,7 +596,7 @@ export const SystemTrayGroup: React.FC<SystemTrayGroupProps> = ({
             }}
             className={`rounded-[12px] bg-transparent text-white flex flex-col justify-center ${
               isVertical
-                ? "w-full max-w-full min-w-0 items-center px-0.5 py-1 overflow-hidden"
+                ? "gili-mod-tray-vertical w-full max-w-full min-w-0 items-center px-0.5 py-1 overflow-hidden"
                 : "gili-mod-tray-clock items-end px-2 py-0.5 overflow-hidden"
             } cursor-pointer hover:bg-white/[0.09] ${trayLiftHoverClass} active:scale-95 shrink-0`}
           >

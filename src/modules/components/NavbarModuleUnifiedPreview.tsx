@@ -30,6 +30,7 @@ export type ModulePreviewVariant = "full" | "compact" | "pill";
 interface NavbarModuleUnifiedPreviewProps {
   moduleId: string;
   variant?: ModulePreviewVariant;
+  isVertical?: boolean;
   className?: string;
   style?: React.CSSProperties;
   onClick?: () => void;
@@ -40,6 +41,7 @@ export const NavbarModuleUnifiedPreview: React.FC<NavbarModuleUnifiedPreviewProp
     ({
       moduleId,
       variant = "full",
+      isVertical = false,
       className = "",
       style,
       onClick,
@@ -50,6 +52,7 @@ export const NavbarModuleUnifiedPreview: React.FC<NavbarModuleUnifiedPreviewProp
         <IosFancyModulePreview
           moduleId={moduleId}
           variant={variant}
+          isVertical={isVertical}
           lang={lang}
           className={`gili-mod-unified ${className}`.trim()}
           style={style}

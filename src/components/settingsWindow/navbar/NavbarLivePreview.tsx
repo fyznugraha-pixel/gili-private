@@ -111,7 +111,7 @@ export const NavbarLivePreview: React.FC<NavbarLivePreviewProps> = ({
           background:
             "radial-gradient(ellipse at 50% 120%, #173a7a 0%, #0e1320 60%, #0b0e17 100%)",
         }}
-        className={`navbar-preview-dark relative w-full h-[134px] rounded-[16px] border overflow-hidden flex items-end justify-center select-none ${
+        className={`relative w-full h-[134px] rounded-[16px] border overflow-hidden flex items-end justify-center select-none ${
           isLightMode
             ? "border-black/15 shadow-md"
             : "border-white/[0.08] shadow-[0_8px_24px_rgba(0,0,0,0.45)]"
@@ -134,7 +134,7 @@ export const NavbarLivePreview: React.FC<NavbarLivePreviewProps> = ({
         </div>
 
         {/* Top-Left LIVE PREVIEW Badge */}
-        <span className="absolute left-3 top-2.5 text-[10px] font-semibold tracking-[0.14em] text-[#8db8ff] inline-flex items-center gap-1.5 z-10">
+        <span className="navbar-preview-dark absolute left-3 top-2.5 text-[10px] font-semibold tracking-[0.14em] text-[#8db8ff] inline-flex items-center gap-1.5 z-10">
           <span
             className={`w-1.5 h-1.5 rounded-full ${
               !isProLocked && config.enabled ? "bg-[#22c55e]" : "bg-zinc-500"
@@ -144,7 +144,7 @@ export const NavbarLivePreview: React.FC<NavbarLivePreviewProps> = ({
         </span>
 
         {/* Top-Right Status Summary */}
-        <span className="absolute right-3 top-2.5 text-[10px] font-medium text-[#8a8fa0] z-10">
+        <span className="navbar-preview-dark absolute right-3 top-2.5 text-[10px] font-medium text-[#8a8fa0] z-10">
           {isFullWidth
             ? `${shapeLabel} · ${positionLabel} · ${alignLabel}`
             : `${shapeLabel} · ${positionLabel} · ${config.cornerRadius}px`}

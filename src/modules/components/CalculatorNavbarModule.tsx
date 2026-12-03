@@ -160,7 +160,7 @@ export const CalculatorNavbarModule: React.FC<NavbarModuleProps> = ({
               <span className="w-[12.5px] h-[12.5px] rounded-[3.5px] bg-white/[0.16] text-white flex items-center justify-center">
                 ×
               </span>
-              <span className="w-[12.5px] h-[12.5px] rounded-[3.5px] bg-[#ff9500] text-white flex items-center justify-center">
+              <span className="gili-preserve-white w-[12.5px] h-[12.5px] rounded-[3.5px] bg-[#ff9500] text-white flex items-center justify-center">
                 =
               </span>
             </span>
@@ -181,7 +181,7 @@ export const CalculatorNavbarModule: React.FC<NavbarModuleProps> = ({
                 <span className="w-[13px] h-[13px] rounded-[3.5px] bg-white/[0.18] text-white flex items-center justify-center">
                   ×
                 </span>
-                <span className="w-[13px] h-[13px] rounded-[3.5px] bg-[#ff9500] text-white flex items-center justify-center">
+                <span className="gili-preserve-white w-[13px] h-[13px] rounded-[3.5px] bg-[#ff9500] text-white flex items-center justify-center">
                   =
                 </span>
               </span>

@@ -1272,7 +1272,7 @@ pub fn sync_window_previews(
         clear_window_previews();
         return Vec::new();
     };
-    let scale_factor = window.scale_factor().unwrap_or(1.0);
+    let scale_factor = crate::effective_webview_scale(window.scale_factor().unwrap_or(1.0));
     let live_hwnds: Vec<isize> = slots
         .iter()
         .take(MAX_PREVIEW_SLOTS)

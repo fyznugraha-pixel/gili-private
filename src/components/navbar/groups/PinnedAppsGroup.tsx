@@ -94,6 +94,7 @@ interface PinnedAppsGroupProps {
   slotSize?: number;
   maxSlotSize?: number;
   iconSize?: number;
+  baseGapPx?: number;
   iconTheme?: NavbarIconTheme;
   position?: NavbarPosition;
   magnifyOnHover?: boolean;
@@ -105,6 +106,7 @@ interface PinnedAppsGroupProps {
   isHidden?: boolean;
   showPinnedApps?: boolean;
   showRunningApps?: boolean;
+  onEmptyChange?: (isEmpty: boolean) => void;
   onAppClick?: (
     app: NavbarAppItem,
     forceNewInstance?: boolean,
@@ -179,6 +181,7 @@ export const PinnedAppsGroup: React.FC<PinnedAppsGroupProps> = ({
   slotSize,
   maxSlotSize,
   iconSize = 40,
+  baseGapPx = 4,
   iconTheme = "fluent",
   position = "bottom",
   magnifyOnHover = false,
@@ -190,6 +193,7 @@ export const PinnedAppsGroup: React.FC<PinnedAppsGroupProps> = ({
   isHidden = false,
   showPinnedApps = true,
   showRunningApps = true,
+  onEmptyChange,
   onAppClick,
   onPreviewStateChange,
 }) => {
@@ -575,6 +579,10 @@ export const PinnedAppsGroup: React.FC<PinnedAppsGroupProps> = ({
     isVertical,
   };
 
+  useLayoutEffect(() => {
+    onEmptyChange?.(liveApps.length === 0);
+  }, [liveApps.length, onEmptyChange]);
+
   const applyDraggedButtonTransform = () => {
     const drag = dragSessionRef.current;
     if (!drag || !drag.hasMoved) return;
@@ -584,14 +592,16 @@ export const PinnedAppsGroup: React.FC<PinnedAppsGroupProps> = ({
     if (!container || !slotEl || !innerEl) return;
 
     const cRect = container.getBoundingClientRect();
-    const naturalLeft = cRect.left + slotEl.offsetLeft;
-    const naturalTop = cRect.top + slotEl.offsetTop;
+    const scaleX = container.offsetWidth > 0 ? cRect.width / container.offsetWidth : 1;
+    const scaleY = container.offsetHeight > 0 ? cRect.height / container.offsetHeight : 1;
+    const naturalLeft = cRect.left + slotEl.offsetLeft * scaleX;
+    const naturalTop = cRect.top + slotEl.offsetTop * scaleY;
 
     const dx = latestStateRef.current.isVertical
       ? 0
-      : drag.pointerX - drag.grabOffsetX - naturalLeft;
+      : (drag.pointerX - drag.grabOffsetX - naturalLeft) / (scaleX || 1);
     const dy = latestStateRef.current.isVertical
-      ? drag.pointerY - drag.grabOffsetY - naturalTop
+      ? (drag.pointerY - drag.grabOffsetY - naturalTop) / (scaleY || 1)
       : 0;
 
     innerEl.style.transition = "none";
@@ -672,8 +682,10 @@ export const PinnedAppsGroup: React.FC<PinnedAppsGroupProps> = ({
         if (fromIdx === -1) return;
 
         const dragSlotEl = slotRefs.current.get(drag.id);
-        const dragW = dragSlotEl ? dragSlotEl.offsetWidth : effectiveSlotSize;
-        const dragH = dragSlotEl ? dragSlotEl.offsetHeight : effectiveSlotSize;
+        const scaleX = container.offsetWidth > 0 ? cRect.width / container.offsetWidth : 1;
+        const scaleY = container.offsetHeight > 0 ? cRect.height / container.offsetHeight : 1;
+        const dragW = (dragSlotEl ? dragSlotEl.offsetWidth : effectiveSlotSize) * scaleX;
+        const dragH = (dragSlotEl ? dragSlotEl.offsetHeight : effectiveSlotSize) * scaleY;
 
         for (let i = 0; i < curApps.length; i++) {
           if (i === fromIdx) continue;
@@ -681,11 +693,11 @@ export const PinnedAppsGroup: React.FC<PinnedAppsGroupProps> = ({
           const el = slotRefs.current.get(targetId);
           if (!el) continue;
 
-          // Use un-transformed layout coordinates so Framer Motion spring animations never cause oscillation
-          const slotLeft = cRect.left + el.offsetLeft;
-          const slotTop = cRect.top + el.offsetTop;
-          const slotW = el.offsetWidth;
-          const slotH = el.offsetHeight;
+          // Use un-transformed layout coordinates scaled to viewport px so springs never oscillate
+          const slotLeft = cRect.left + el.offsetLeft * scaleX;
+          const slotTop = cRect.top + el.offsetTop * scaleY;
+          const slotW = el.offsetWidth * scaleX;
+          const slotH = el.offsetHeight * scaleY;
           const slotRight = slotLeft + slotW;
           const slotBottom = slotTop + slotH;
 
@@ -886,9 +898,10 @@ export const PinnedAppsGroup: React.FC<PinnedAppsGroupProps> = ({
     <div
       ref={containerRef}
       data-pinned-apps-group
+      style={{ gap: `${Math.max(2, baseGapPx)}px` }}
       className={`relative flex ${
         isVertical ? "flex-col w-full min-w-0 max-w-full" : "flex-row"
-      } items-center gap-1 shrink-0`}
+      } items-center shrink-0`}
     >
       <AnimatePresence initial={false}>
       {liveApps.map((app, idx) => {

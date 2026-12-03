@@ -429,16 +429,39 @@ export function useTaskbarSearchItems({
       iconBgClass: "bg-[#192038]",
       iconColorClass: "text-[#60a5fa]",
       control: (
-        <IosSegmentedControl<NavbarModuleStyle>
-          value={config.moduleStyle === "followTaskbar" ? "followTaskbar" : "colorful"}
-          onChange={(moduleStyle) => {
-            void patchConfig({ moduleStyle });
-          }}
-          options={[
-            { value: "colorful", label: isId ? "Warna" : "Colorful" },
-            { value: "followTaskbar", label: isId ? "Ikut Bar" : "Follow Bar" },
-          ]}
-        />
+        <div className="flex items-center gap-2">
+          {config.moduleStyle === "custom" && (
+            <input
+              type="color"
+              aria-label={isId ? "Pilih warna latar modul" : "Pick module background color"}
+              value={config.moduleCustomColor || "#1d4ed8"}
+              onChange={(e) => {
+                void patchConfig({ moduleCustomColor: e.target.value });
+              }}
+              className="w-7 h-7 rounded-[7px] border border-white/15 bg-transparent cursor-pointer p-0.5 shrink-0"
+            />
+          )}
+          <IosSegmentedControl<NavbarModuleStyle>
+            value={
+              config.moduleStyle === "followTaskbar" || config.moduleStyle === "custom"
+                ? config.moduleStyle
+                : "colorful"
+            }
+            onChange={(moduleStyle) => {
+              void patchConfig({
+                moduleStyle,
+                ...(moduleStyle === "custom" && !config.moduleCustomColor
+                  ? { moduleCustomColor: "#1d4ed8" }
+                  : {}),
+              });
+            }}
+            options={[
+              { value: "colorful", label: isId ? "Warna" : "Colorful" },
+              { value: "followTaskbar", label: isId ? "Ikut Bar" : "Follow Bar" },
+              { value: "custom", label: isId ? "Kustom" : "Custom" },
+            ]}
+          />
+        </div>
       ),
     },
     {

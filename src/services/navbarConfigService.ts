@@ -252,9 +252,17 @@ export function normalizeNavbarConfig(raw: unknown): NavbarConfig {
       : "fluent";
 
   const moduleStyle: NavbarModuleStyle =
-    r.moduleStyle === "followTaskbar" || r.moduleStyle === "colorful"
+    r.moduleStyle === "followTaskbar" ||
+    r.moduleStyle === "colorful" ||
+    r.moduleStyle === "custom"
       ? r.moduleStyle
       : DEFAULT_NAVBAR_CONFIG.moduleStyle;
+
+  const moduleCustomColor =
+    typeof r.moduleCustomColor === "string" &&
+    /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(r.moduleCustomColor.trim())
+      ? r.moduleCustomColor.trim()
+      : null;
 
   const accent =
     typeof r.accent === "string" && /^#[0-9a-fA-F]{6}$/.test(r.accent)
@@ -300,6 +308,7 @@ export function normalizeNavbarConfig(raw: unknown): NavbarConfig {
     iconTheme,
     style,
     moduleStyle,
+    moduleCustomColor,
     background,
     customColor: typeof r.customColor === "string" ? r.customColor : null,
     accent,

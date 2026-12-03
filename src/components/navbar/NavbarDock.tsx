@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useLayoutEffect, useId } from "react";
+import React, { useState, useRef, useEffect, useLayoutEffect, useId, useCallback } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
 import { motion } from "framer-motion";
@@ -37,6 +37,7 @@ import {
 import {
   NavbarModuleAppearanceContext,
   computeTaskbarModuleFrameSurface,
+  isModuleCustomColorLight,
 } from "../../modules/components/navbarModuleThemeContext";
 import {
   DockSlotKind,
@@ -81,6 +82,10 @@ function getOffsetRelativeToDock(
     cur = cur.offsetParent as HTMLElement | null;
   }
   return { left, top };
+}
+
+function resolveModuleGroup(group: unknown): 1 | 2 | 3 {
+  return group === 1 || group === 3 ? group : 2;
 }
 
 export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
@@ -165,11 +170,21 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
     const justFinishedModDragRef = useRef(false);
     const modSlotRefs = useRef<Map<string, HTMLDivElement>>(new Map());
     const modInnerRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+    const fwScaleRootRef = useRef<HTMLDivElement | null>(null);
+    const [coreAppsEmpty, setCoreAppsEmpty] = useState(false);
+    const handleCoreAppsEmptyChange = useCallback((isEmpty: boolean) => {
+      setCoreAppsEmpty((prev) => (prev === isEmpty ? prev : isEmpty));
+    }, []);
     const latestConfigRef = useRef<{ config: NavbarConfig; isVertical: boolean }>({
       config,
       isVertical,
     });
     latestConfigRef.current = { config, isVertical };
+
+    const resolveDragScaleRoot = (dockEl: HTMLElement): HTMLElement =>
+      latestConfigRef.current.config.shape === "fullWidth" && fwScaleRootRef.current
+        ? fwScaleRootRef.current
+        : dockEl;
 
     const applyDraggedModuleTransform = () => {
       const drag = modDragRef.current;
@@ -179,16 +194,19 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
       const innerEl = modInnerRefs.current.get(drag.id);
       if (!dockEl || !slotEl || !innerEl) return;
 
-      const dockRect = dockEl.getBoundingClientRect();
-      const rel = getOffsetRelativeToDock(slotEl, dockEl);
-      const naturalLeft = dockRect.left + rel.left;
-      const naturalTop = dockRect.top + rel.top;
+      const rootEl = resolveDragScaleRoot(dockEl);
+      const rootRect = rootEl.getBoundingClientRect();
+      const scaleX = rootEl.offsetWidth > 0 ? rootRect.width / rootEl.offsetWidth : 1;
+      const scaleY = rootEl.offsetHeight > 0 ? rootRect.height / rootEl.offsetHeight : 1;
+      const rel = getOffsetRelativeToDock(slotEl, rootEl);
+      const naturalLeft = rootRect.left + rel.left * scaleX;
+      const naturalTop = rootRect.top + rel.top * scaleY;
 
       const dx = latestConfigRef.current.isVertical
         ? 0
-        : drag.pointerX - drag.grabOffsetX - naturalLeft;
+        : (drag.pointerX - drag.grabOffsetX - naturalLeft) / (scaleX || 1);
       const dy = latestConfigRef.current.isVertical
-        ? drag.pointerY - drag.grabOffsetY - naturalTop
+        ? (drag.pointerY - drag.grabOffsetY - naturalTop) / (scaleY || 1)
         : 0;
 
       innerEl.style.transition = "none";
@@ -227,7 +245,10 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
 
           const dockEl = localDockRef.current;
           if (!dockEl) return;
-          const dockRect = dockEl.getBoundingClientRect();
+          const rootEl = resolveDragScaleRoot(dockEl);
+          const rootRect = rootEl.getBoundingClientRect();
+          const scaleX = rootEl.offsetWidth > 0 ? rootRect.width / rootEl.offsetWidth : 1;
+          const scaleY = rootEl.offsetHeight > 0 ? rootRect.height / rootEl.offsetHeight : 1;
 
           const { config: curCfg, isVertical: vert } = latestConfigRef.current;
 
@@ -240,13 +261,13 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
           }[] = [];
 
           modSlotRefs.current.forEach((el, id) => {
-            const rel = getOffsetRelativeToDock(el, dockEl);
+            const rel = getOffsetRelativeToDock(el, rootEl);
             slotEntries.push({
               id,
-              left: dockRect.left + rel.left,
-              top: dockRect.top + rel.top,
-              width: el.offsetWidth,
-              height: el.offsetHeight,
+              left: rootRect.left + rel.left * scaleX,
+              top: rootRect.top + rel.top * scaleY,
+              width: el.offsetWidth * scaleX,
+              height: el.offsetHeight * scaleY,
             });
           });
 
@@ -434,11 +455,21 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
     });
 
     const moduleStyle: NavbarModuleStyle =
-      config.moduleStyle === "followTaskbar" ? "followTaskbar" : "colorful";
+      config.moduleStyle === "followTaskbar" || config.moduleStyle === "custom"
+        ? config.moduleStyle
+        : "colorful";
+    const moduleCustomColor =
+      typeof config.moduleCustomColor === "string"
+        ? config.moduleCustomColor.trim() || "#1d4ed8"
+        : "#1d4ed8";
+    const moduleIsLightSurface =
+      moduleStyle === "custom"
+        ? isModuleCustomColorLight(moduleCustomColor)
+        : isLightSurface;
     const moduleAppearance = React.useMemo(
       () => ({
         moduleStyle,
-        isLightSurface,
+        isLightSurface: moduleIsLightSurface,
         isTranslucent,
         frameSurface: computeTaskbarModuleFrameSurface({
           moduleStyle,
@@ -446,9 +477,18 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
           isLightSurface,
           blur: glassPalette.effectiveBlur,
           customColor,
+          moduleCustomColor,
         }),
       }),
-      [moduleStyle, isLightSurface, isTranslucent, glassPalette.effectiveBlur, customColor]
+      [
+        moduleStyle,
+        moduleIsLightSurface,
+        isLightSurface,
+        isTranslucent,
+        glassPalette.effectiveBlur,
+        customColor,
+        moduleCustomColor,
+      ]
     );
 
     useEffect(() => {
@@ -615,11 +655,16 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
           return;
         }
 
-        const rect = localDockRef.current.getBoundingClientRect();
+        const dockNode = localDockRef.current;
+        const rect = dockNode.getBoundingClientRect();
         if (rect.width < 4 || rect.height < 4) return;
-        const scaleX = currentW > 0 ? rect.width / currentW : 1;
-        const scaledR = effectiveRadiusPx * scaleX;
-        const earScaled = useConcaveEars ? Math.round(earRadius * scaleX) : 0;
+        const layoutSpan = isVertical
+          ? dockNode.offsetHeight || currentH
+          : dockNode.offsetWidth || currentW;
+        const visualSpan = isVertical ? rect.height : rect.width;
+        const scaleRatio = layoutSpan > 0 ? visualSpan / layoutSpan : 1;
+        const scaledR = effectiveRadiusPx * scaleRatio;
+        const earScaled = useConcaveEars ? Math.round(earRadius * scaleRatio) : 0;
         acrylicSyncedOnceRef.current = true;
         invoke("sync_notch_acrylic", {
           enabled: true,
@@ -681,6 +726,11 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
       config.distanceFromEdge,
       config.shape,
       config.position,
+      config.modules,
+      config.moduleGap,
+      config.moduleAppsGap,
+      config.iconSpacing,
+      isVertical,
     ]);
 
     useEffect(() => {
@@ -983,6 +1033,7 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
           <StartSearchGroup
             key="startSearch"
             iconSize={slotSize}
+            baseGapPx={baseGapPx}
             accentColor={accentColor}
             isVertical={isVertical}
             position={pos}
@@ -996,8 +1047,7 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
       if (m.id === "pinnedApps" || m.id === "runningApps") {
         if (renderedCoreApps.done) return null;
         renderedCoreApps.done = true;
-        return wrapDraggableModule(
-          m.id,
+        const groupEl = (
           <PinnedAppsGroup
             key="pinnedAppsGroup"
             isPreview={isPreview}
@@ -1005,6 +1055,7 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
             slotSize={slotSize}
             maxSlotSize={moduleSize}
             iconSize={iconSize}
+            baseGapPx={baseGapPx}
             iconTheme={config.iconTheme || "fluent"}
             position={pos}
             magnifyOnHover={config.magnify}
@@ -1014,11 +1065,12 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
             isLightSurface={isLightSurface}
             showPinnedApps={hasModule("pinnedApps")}
             showRunningApps={hasModule("runningApps")}
+            onEmptyChange={handleCoreAppsEmptyChange}
             onPreviewStateChange={onPreviewStateChange}
             onAppClick={handleAppClick}
-          />,
-          spacingStyle
+          />
         );
+        return coreAppsEmpty ? groupEl : wrapDraggableModule(m.id, groupEl, spacingStyle);
       }
 
       if (
@@ -1032,6 +1084,7 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
           <SystemTrayGroup
             key={m.id}
             accentColor={config.accent}
+            baseGapPx={baseGapPx}
             use24HourClock={config.clock24h}
             singleItem={m.id}
             isVertical={isVertical}
@@ -1063,6 +1116,7 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
               <NavbarModuleUnifiedPreview
                 moduleId={m.id}
                 variant={!isVertical && m.view === "full" ? "pill" : "compact"}
+                isVertical={isVertical}
                 className="gili-mod-unified pointer-events-none"
               />
             </React.Suspense>
@@ -1092,6 +1146,7 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
           <NavbarModuleUnifiedPreview
             moduleId={m.id}
             variant={!isVertical && m.view === "full" ? "pill" : "compact"}
+            isVertical={isVertical}
             className="gili-mod-unified cursor-pointer hover:opacity-90 transition-opacity"
           />
         </React.Suspense>,
@@ -1116,8 +1171,10 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
           if ((m.id === "pinnedApps" || m.id === "runningApps") && renderedCoreApps.done) {
             continue;
           }
+          const isEmptyCoreApps =
+            (m.id === "pinnedApps" || m.id === "runningApps") && coreAppsEmpty;
           const gapPx =
-            prevKind === null
+            prevKind === null || isEmptyCoreApps
               ? 0
               : resolveAdjacentDockGapPx(prevKind, entry.kind, gapOptions);
           const spacingStyle: React.CSSProperties | undefined =
@@ -1129,7 +1186,9 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
           const node = renderModuleNode(m, spacingStyle);
           if (!node) continue;
           nodes.push(node);
-          prevKind = entry.kind;
+          if (!isEmptyCoreApps) {
+            prevKind = entry.kind;
+          }
         } else if (extraModules) {
           const gapPx =
             prevKind === null
@@ -1228,13 +1287,7 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
           (m) => resolveModuleFullWidthZone(m, fullWidthAlign) === "right"
         )
       : [];
-    const fwRightMods =
-      isFullWidth && fullWidthAlign === "right"
-        ? [
-            ...rawFwRightMods.filter((m) => m.group !== 3),
-            ...rawFwRightMods.filter((m) => m.group === 3),
-          ]
-        : rawFwRightMods;
+    const fwRightMods = rawFwRightMods;
 
     const fwLeftNodes = isFullWidth
       ? renderZoneRuns(
@@ -1258,14 +1311,14 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
     const dockOrderedEntries: SpacedSlotEntry[] = !isFullWidth
       ? [
           ...enabledModules
-            .filter((m) => (m.group || 1) === 1)
+            .filter((m) => resolveModuleGroup(m.group) === 1)
             .map((m): SpacedSlotEntry => ({
               type: "mod",
               module: m,
               kind: resolveDockSlotKind(m.id),
             })),
           ...enabledModules
-            .filter((m) => (m.group || 2) === 2)
+            .filter((m) => resolveModuleGroup(m.group) === 2)
             .map((m): SpacedSlotEntry => ({
               type: "mod",
               module: m,
@@ -1275,7 +1328,7 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
             ? [{ type: "extra" as const, kind: "module" as const }]
             : []),
           ...enabledModules
-            .filter((m) => (m.group || 3) === 3)
+            .filter((m) => resolveModuleGroup(m.group) === 3)
             .map((m): SpacedSlotEntry => ({
               type: "mod",
               module: m,
@@ -1316,7 +1369,11 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
         } ${
           isVertical ? "flex-col" : "flex-row"
         } items-center ${
-          isLightSurface ? "navbar-surface-light text-zinc-900" : "text-white"
+          isLightSurface
+            ? "navbar-surface-light text-zinc-900"
+            : isPreview
+            ? "navbar-preview-dark text-white"
+            : "text-white"
         } select-none whitespace-nowrap box-border overflow-visible`}
       >
         {/* Unified Anchored Surface for all styles (ears + flat bezel join) */}
@@ -1425,6 +1482,7 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
           {isFullWidth ? (
           fwCenterNodes.length > 0 ? (
             <div
+              ref={fwScaleRootRef}
               style={fwOverflowStyle}
               className={`relative z-[2] flex ${
                 isVertical ? "flex-col w-full h-full" : "flex-row w-full"
@@ -1474,6 +1532,7 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
             </div>
           ) : (
             <div
+              ref={fwScaleRootRef}
               style={fwOverflowStyle}
               className={`relative z-[2] flex ${
                 isVertical

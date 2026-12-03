@@ -482,6 +482,7 @@ html.flyout-window #root {
 .gili-ios-card.gili-ios-card-follow-light .text-white\/80:not(.gili-preserve-white):not(.gili-preserve-white *),
 .gili-ios-card.gili-ios-card-follow-light .text-white\/75:not(.gili-preserve-white):not(.gili-preserve-white *),
 .gili-ios-card.gili-ios-card-follow-light .text-white\/70:not(.gili-preserve-white):not(.gili-preserve-white *),
+.gili-ios-card.gili-ios-card-follow-light .text-white\/55:not(.gili-preserve-white):not(.gili-preserve-white *),
 .gili-ios-card.gili-ios-card-follow-light .text-zinc-300:not(.gili-preserve-white):not(.gili-preserve-white *),
 .gili-ios-card.gili-ios-card-follow-light .text-zinc-400:not(.gili-preserve-white):not(.gili-preserve-white *) {
   color: #3f3f46 !important;
@@ -515,6 +516,7 @@ html.flyout-window #root {
   color: #047857 !important;
 }
 
+.gili-ios-card.gili-ios-card-follow-light .text-amber-50:not(.gili-preserve-white):not(.gili-preserve-white *),
 .gili-ios-card.gili-ios-card-follow-light .text-amber-100\/80:not(.gili-preserve-white):not(.gili-preserve-white *),
 .gili-ios-card.gili-ios-card-follow-light .text-amber-100\/85:not(.gili-preserve-white):not(.gili-preserve-white *),
 .gili-ios-card.gili-ios-card-follow-light .text-amber-100\/90:not(.gili-preserve-white):not(.gili-preserve-white *),
@@ -528,6 +530,7 @@ html.flyout-window #root {
   color: #b45309 !important;
 }
 
+.gili-ios-card.gili-ios-card-follow-light .text-rose-100:not(.gili-preserve-white):not(.gili-preserve-white *),
 .gili-ios-card.gili-ios-card-follow-light .text-rose-200:not(.gili-preserve-white):not(.gili-preserve-white *),
 .gili-ios-card.gili-ios-card-follow-light .text-rose-200\/75:not(.gili-preserve-white):not(.gili-preserve-white *),
 .gili-ios-card.gili-ios-card-follow-light .text-rose-300:not(.gili-preserve-white):not(.gili-preserve-white *) {
@@ -541,9 +544,23 @@ html.flyout-window #root {
 
 .gili-ios-card.gili-ios-card-follow-light .bg-white\/10:not(.gili-preserve-white):not(.gili-preserve-white *),
 .gili-ios-card.gili-ios-card-follow-light .bg-white\/15:not(.gili-preserve-white):not(.gili-preserve-white *),
+.gili-ios-card.gili-ios-card-follow-light .bg-white\/20:not(.gili-preserve-white):not(.gili-preserve-white *),
+.gili-ios-card.gili-ios-card-follow-light .bg-white\/25:not(.gili-preserve-white):not(.gili-preserve-white *),
+.gili-ios-card.gili-ios-card-follow-light .bg-white\/30:not(.gili-preserve-white):not(.gili-preserve-white *),
 .gili-ios-card.gili-ios-card-follow-light .bg-white\/\[0\.14\]:not(.gili-preserve-white):not(.gili-preserve-white *),
+.gili-ios-card.gili-ios-card-follow-light .bg-white\/\[0\.16\]:not(.gili-preserve-white):not(.gili-preserve-white *),
+.gili-ios-card.gili-ios-card-follow-light .bg-white\/\[0\.18\]:not(.gili-preserve-white):not(.gili-preserve-white *),
 .gili-ios-card.gili-ios-card-follow-light .bg-white\/\[0\.22\]:not(.gili-preserve-white):not(.gili-preserve-white *) {
-  background-color: rgba(15, 23, 42, 0.09) !important;
+  background-color: rgba(15, 23, 42, 0.1) !important;
+}
+
+.gili-ios-card.gili-ios-card-follow-light .border-white\/15:not(.gili-preserve-white):not(.gili-preserve-white *),
+.gili-ios-card.gili-ios-card-follow-light .border-white\/35:not(.gili-preserve-white):not(.gili-preserve-white *),
+.gili-ios-card.gili-ios-card-follow-light .border-white\/50:not(.gili-preserve-white):not(.gili-preserve-white *),
+.gili-ios-card.gili-ios-card-follow-light .border-white\/80:not(.gili-preserve-white):not(.gili-preserve-white *),
+.gili-ios-card.gili-ios-card-follow-light .border-rose-200\/80:not(.gili-preserve-white):not(.gili-preserve-white *),
+.gili-ios-card.gili-ios-card-follow-light .border-sky-200\/55:not(.gili-preserve-white):not(.gili-preserve-white *) {
+  border-color: rgba(15, 23, 42, 0.22) !important;
 }
 
 .gili-ios-card.gili-ios-card-follow-light .bg-white:not(.gili-preserve-white):not(.gili-preserve-white *) {

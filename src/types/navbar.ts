@@ -2,7 +2,7 @@ export type NavbarShape = "anchored" | "floating" | "fullWidth";
 export type NavbarFullWidthAlign = "left" | "center" | "right";
 export type NavbarPosition = "bottom" | "top" | "left" | "right";
 export type NavbarStyle = "solid" | "liquid" | "followNotch";
-export type NavbarModuleStyle = "colorful" | "followTaskbar";
+export type NavbarModuleStyle = "colorful" | "followTaskbar" | "custom";
 export type NavbarBackground = "followNotch" | "black" | "custom";
 export type NavbarIconSpacing = "tight" | "normal" | "roomy";
 export type NavbarIconTheme =
@@ -59,6 +59,7 @@ export interface NavbarConfig {
   iconTheme: NavbarIconTheme;
   style: NavbarStyle;
   moduleStyle: NavbarModuleStyle;
+  moduleCustomColor?: string | null;
   background: NavbarBackground;
   customColor: string | null;
   accent: string;
@@ -119,6 +120,7 @@ export const DEFAULT_NAVBAR_CONFIG: NavbarConfig = {
   iconTheme: "fluent",
   style: "solid",
   moduleStyle: "colorful",
+  moduleCustomColor: null,
   background: "black",
   customColor: null,
   accent: "#3882F6",

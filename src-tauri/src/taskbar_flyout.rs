@@ -27,6 +27,7 @@ static APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
 static LAST_DISMISSED: Mutex<Option<(String, Instant, POINT)>> = Mutex::new(None);
 static LAST_OPEN_CONTEXT: Mutex<Option<(Option<FlyoutTriggerRect>, String, Option<String>)>> =
     Mutex::new(None);
+static LAST_SOURCE_NAV_LABEL: Mutex<Option<String>> = Mutex::new(None);
 
 fn now_epoch_ms() -> u64 {
     SystemTime::now()
@@ -483,6 +484,9 @@ pub fn resolve_navbar_tray_anchor(
 
 pub fn open_taskbar_flyout_by_target(target: &str) {
     if let Some(app) = APP_HANDLE.get() {
+        let active_label = crate::navbar_window::get_active_navbar_window(app)
+            .map(|w| w.label().to_string());
+        *LAST_SOURCE_NAV_LABEL.lock().unwrap_or_else(|e| e.into_inner()) = active_label;
         let (trigger_rect, dock_pos) = resolve_navbar_anchor_for_target(app, target);
         open_taskbar_flyout_internal(app, target, trigger_rect, dock_pos, None);
     }
@@ -901,7 +905,14 @@ fn compute_flyout_placement_in_phys_work(
 fn resolve_target_monitor_context(win: &WebviewWindow) -> (f64, f64, f64, RECT) {
     let raw_fallback = win.scale_factor().unwrap_or(1.0).max(1.0);
     let fallback_scale = crate::effective_webview_scale(raw_fallback);
-    let active_nav = crate::navbar_window::get_active_navbar_window(win.app_handle());
+    let source_label = LAST_SOURCE_NAV_LABEL
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    let active_nav = source_label
+        .as_deref()
+        .and_then(|label| win.app_handle().get_webview_window(label))
+        .or_else(|| crate::navbar_window::get_active_navbar_window(win.app_handle()));
 
     let (nav_x_px, nav_y_px, nav_scale, target_hwnd) = if let Some(ref navbar_win) = active_nav {
         let n_scale = crate::effective_webview_scale(
@@ -1184,7 +1195,18 @@ pub fn dismiss_flyout_for_native_handoff() {
 }
 
 #[tauri::command]
-pub fn toggle_taskbar_flyout(app: AppHandle, payload: FlyoutOpenPayload) {
+pub fn toggle_taskbar_flyout(
+    app: AppHandle,
+    window: WebviewWindow,
+    payload: FlyoutOpenPayload,
+) {
+    let caller_nav_label = if crate::navbar_window::is_navbar_window_label(window.label()) {
+        Some(window.label().to_string())
+    } else {
+        None
+    };
+    *LAST_SOURCE_NAV_LABEL.lock().unwrap_or_else(|e| e.into_inner()) = caller_nav_label;
+
     if FLYOUT_OPEN.load(Ordering::SeqCst) {
         let current = ACTIVE_TARGET.lock().unwrap_or_else(|e| e.into_inner()).clone();
         if current == payload.target {

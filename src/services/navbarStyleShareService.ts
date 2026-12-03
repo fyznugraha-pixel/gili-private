@@ -43,6 +43,7 @@ export const NAVBAR_STYLE_KEYS = [
   "moduleAppsGap",
   "style",
   "moduleStyle",
+  "moduleCustomColor",
   "background",
   "customColor",
   "accent",
@@ -169,9 +170,13 @@ export function sanitizeNavbarStylePatch(
       : fbStyle;
 
   const fbModuleStyle: NavbarModuleStyle =
-    fallbackConfig.moduleStyle === "followTaskbar" ? "followTaskbar" : "colorful";
+    fallbackConfig.moduleStyle === "followTaskbar" || fallbackConfig.moduleStyle === "custom"
+      ? fallbackConfig.moduleStyle
+      : "colorful";
   const moduleStyle: NavbarModuleStyle =
-    raw.moduleStyle === "colorful" || raw.moduleStyle === "followTaskbar"
+    raw.moduleStyle === "colorful" ||
+    raw.moduleStyle === "followTaskbar" ||
+    raw.moduleStyle === "custom"
       ? raw.moduleStyle
       : fbModuleStyle;
 
@@ -227,6 +232,20 @@ export function sanitizeNavbarStylePatch(
     customColor = "#0f172a";
   }
 
+  const fbModuleCustomColor =
+    typeof fallbackConfig.moduleCustomColor === "string"
+      ? sanitizeHexOption(fallbackConfig.moduleCustomColor, "#1d4ed8")
+      : null;
+  let moduleCustomColor =
+    raw.moduleCustomColor === null
+      ? null
+      : typeof raw.moduleCustomColor === "string"
+      ? sanitizeHexOption(raw.moduleCustomColor, "#1d4ed8") ?? fbModuleCustomColor
+      : fbModuleCustomColor;
+  if (moduleStyle === "custom" && !moduleCustomColor) {
+    moduleCustomColor = "#1d4ed8";
+  }
+
   const taskbarHeight = clampInt(
     raw.taskbarHeight,
     36,
@@ -274,6 +293,7 @@ export function sanitizeNavbarStylePatch(
       ),
       style,
       moduleStyle,
+      moduleCustomColor,
       background,
       customColor,
       accent,

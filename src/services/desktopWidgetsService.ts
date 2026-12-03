@@ -410,6 +410,8 @@ export async function addWidgetWorldClock(
   await invoke("add_widget_world_clock", { city, code, utcOffsetHours });
 }
 
+let lastSyncedMirrorJson = "";
+
 /**
  * Mirrors existing Gili localStorage module state into the Rust WidgetDataHub
  * so desktop widgets reuse the exact same user data without duplicating business logic.
@@ -546,7 +548,13 @@ export async function syncFrontendWidgetMirror(): Promise<void> {
       system_temperature_unit: getSystemTemperatureUnit(),
     };
 
+    const mirrorJson = JSON.stringify(mirror);
+    if (mirrorJson === lastSyncedMirrorJson) {
+      return;
+    }
+
     await invoke("sync_frontend_widget_mirror", { mirror });
+    lastSyncedMirrorJson = mirrorJson;
   } catch {
     // Non-fatal if running outside Tauri webview
   }

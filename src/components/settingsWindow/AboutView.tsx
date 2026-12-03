@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { ExternalLink, ChevronDown, ChevronUp, Repeat, ScanText, Maximize2, Bug, Zap, MessageSquare, CheckSquare, SlidersHorizontal, Music, Eye, Cpu, LayoutGrid, Monitor, Smartphone, Palette, Layers, Minimize2, Smile, Bell, FolderDown, Gamepad2, MousePointerClick, Moon, MapPin, BellOff, AppWindow, Bot, BarChart2, Volume2, ShieldCheck, History, Thermometer, PanelBottom } from "lucide-react";
+import { ExternalLink, ChevronDown, ChevronUp, Repeat, ScanText, Maximize2, Bug, Zap, MessageSquare, CheckSquare, SlidersHorizontal, Music, Eye, Cpu, LayoutGrid, Monitor, Smartphone, Palette, Layers, Minimize2, Smile, Bell, FolderDown, Gamepad2, MousePointerClick, Moon, MapPin, BellOff, AppWindow, Bot, BarChart2, Volume2, VolumeX, ShieldCheck, History, Thermometer, PanelBottom } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { Language } from "../../services/i18n";
 
@@ -17,6 +17,44 @@ interface ChangelogEntry {
 }
 
 const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: "5.3.2",
+    date: "3 Dec 2026",
+    highlights: [
+      {
+        icon: <Palette size={14} />,
+        titleId: "Opsi Warna Kustom untuk Latar Bingkai Modul Taskbar",
+        titleEn: "Custom Background Color Mode for Taskbar Module Frames",
+        descId: "Menambahkan mode Warna Kustom pada Gaya Bingkai Modul (berdampingan dengan Kartu Warna dan Ikut Gaya Taskbar) lengkap dengan pemilih warna, pratinjau langsung, penyesuaian kontras teks gelap/terang otomatis berdasarkan kecerahan latar, serta dukungan berbagi style GILI-STYLE1.",
+        descEn: "Adds Custom Color as a third Module Frame Style alongside Colorful Cards and Follow Taskbar Style, complete with color picker, live preview, automatic light/dark text contrast based on background luminance, and GILI-STYLE1 style sharing.",
+        badge: "new",
+      },
+      {
+        icon: <VolumeX size={14} />,
+        titleId: "Sinkronisasi Ikon Mute & Level Volume di System Tray Taskbar",
+        titleEn: "Live Mute & Volume Level Icon Sync in Taskbar System Tray",
+        descId: "Ikon speaker di System Tray Gili Taskbar kini otomatis berubah menjadi ikon mute saat audio dibisukan maupun saat volume 0%, serta menyesuaikan indikator level volume secara real-time mengikuti status perangkat audio Windows.",
+        descEn: "The Gili Taskbar System Tray speaker icon now automatically switches to muted state when system audio is muted or at 0%, and reflects live volume levels in real time as Windows audio endpoints change.",
+        badge: "fix",
+      },
+      {
+        icon: <Zap size={14} />,
+        titleId: "Optimasi Termal, DWM Acrylic & Konsumsi CPU Saat Idle",
+        titleEn: "Thermal, DWM Acrylic & Idle CPU Efficiency Improvements",
+        descId: "Mengurangi beban CPU/GPU dan panas laptop dengan menghilangkan rebuild shader berulang di compositor DWM, memakai cache noise grain tanpa SVG feTurbulence real-time, menurunkan frekuensi loop polling saat idle dan mode Deep Eco, mendebounce penyimpanan slider opacity/blur, serta menghindari capture thumbnail ganda pada pratinjau jendela.",
+        descEn: "Reduces laptop heat and background CPU/GPU load by avoiding repeated DWM shader rebuilds, switching overlay grain to a cached texture instead of live SVG feTurbulence filters, backing off polling threads during idle and Deep Eco, debouncing slider persistence, and skipping redundant window preview captures.",
+        badge: "improve",
+      },
+      {
+        icon: <Monitor size={14} />,
+        titleId: "Perbaikan Layout Taskbar, Kontras Ikut Taskbar & Multi-Monitor Notch",
+        titleEn: "Taskbar Layout, Adaptive Contrast & Multi-Monitor Notch Fixes",
+        descId: "Memperbaiki kompensasi skala drag aplikasi, penghitungan grup/jarak modul kosong, kontras tema terang mode Ikut Taskbar di Live Preview & modul iOS, penempatan flyout per monitor pemanggil, skala preview jendela, serta sinkronisasi pengaturan dan toggle visibilitas pada Notch layar sekunder.",
+        descEn: "Fixes scaled taskbar drag coordinates, empty app-group spacing and group resolution, Follow Taskbar light-surface contrast across Live Preview and iOS modules, caller-monitor flyout anchoring, window preview DPI scaling, and full settings hydration plus visibility toggling on secondary Notch displays.",
+        badge: "fix",
+      },
+    ],
+  },
   {
     version: "5.3.1",
     date: "2 Dec 2026",

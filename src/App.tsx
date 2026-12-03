@@ -4,6 +4,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { persistStoreKeyDebounced } from "./utils/debouncedStoreSave";
 import { load } from "@tauri-apps/plugin-store";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { DEFAULT_SHORTCUTS, SHORTCUT_ACTIONS, ShortcutActionId, ShortcutStatus, shortcutManager, formatShortcutForBadge, areShortcutMapsEqual } from "./services/shortcuts";
@@ -7373,29 +7374,19 @@ export default function App({ isSecondaryWindow = false }: { isSecondaryWindow?:
                                   broadcastSetting("opt_position", pos);
                                 }}
                                 optOpacity={optOpacity}
-                                onChangeOpacity={async (val) => {
+                                onChangeOpacity={(val) => {
                                   setOptOpacity(val);
                                   try { localStorage.setItem("island_opacity", String(val)); } catch { }
-                                  if (store) {
-                                    try {
-                                      await store.set("opt_opacity", val);
-                                      await store.save();
-                                    } catch { }
-                                  }
+                                  persistStoreKeyDebounced(store, "opt_opacity", val);
                                   invoke("broadcast_settings_sync", {
                                     payload: { type: "setting_key", key: "opt_opacity", value: val },
                                   }).catch(() => { });
                                 }}
                                 optBlur={optBlur}
-                                onChangeBlur={async (val) => {
+                                onChangeBlur={(val) => {
                                   setOptBlur(val);
                                   try { localStorage.setItem("island_blur", String(val)); } catch { }
-                                  if (store) {
-                                    try {
-                                      await store.set("opt_blur", val);
-                                      await store.save();
-                                    } catch { }
-                                  }
+                                  persistStoreKeyDebounced(store, "opt_blur", val);
                                   invoke("broadcast_settings_sync", {
                                     payload: { type: "setting_key", key: "opt_blur", value: val },
                                   }).catch(() => { });

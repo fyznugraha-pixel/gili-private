@@ -1,4 +1,10 @@
 import React, { useId } from "react";
+import { isUniformModuleSurface, useNavbarModuleAppearance } from "./navbarModuleThemeContext";
+
+function useIsFollowLight(): boolean {
+  const appearance = useNavbarModuleAppearance();
+  return isUniformModuleSurface(appearance) && appearance.isLightSurface;
+}
 
 function sanitizeSvgId(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9_-]/g, "");
@@ -115,9 +121,12 @@ export const IosProgressRing: React.FC<{
   size = 24,
   strokeWidth = 2.6,
   color,
-  trackColor = "rgba(255,255,255,0.18)",
+  trackColor,
   children,
 }) => {
+  const isFollowLight = useIsFollowLight();
+  const resolvedTrackColor =
+    trackColor ?? (isFollowLight ? "rgba(15,23,42,0.16)" : "rgba(255,255,255,0.18)");
   const r = (size - strokeWidth) / 2;
   const circ = 2 * Math.PI * r;
   const clamped = Math.max(0, Math.min(100, pct));
@@ -139,7 +148,7 @@ export const IosProgressRing: React.FC<{
           cy={size / 2}
           r={r}
           fill="none"
-          stroke={trackColor}
+          stroke={resolvedTrackColor}
           strokeWidth={strokeWidth}
         />
         <circle
@@ -170,6 +179,7 @@ export const IosMultiBarChart: React.FC<{
   barWidth?: number;
   gap?: number;
 }> = ({ bars, height = 20, barWidth = 4, gap = 2.5 }) => {
+  const isFollowLight = useIsFollowLight();
   const safeBars = bars.length > 0 ? bars : [{ pct: 25, color: "#818cf8" }];
   const w = safeBars.length * barWidth + (safeBars.length - 1) * gap;
   return (
@@ -192,7 +202,7 @@ export const IosMultiBarChart: React.FC<{
               width={barWidth}
               height={height}
               rx={barWidth / 2}
-              fill="rgba(255,255,255,0.1)"
+              fill={isFollowLight ? "rgba(15,23,42,0.1)" : "rgba(255,255,255,0.1)"}
             />
             <rect
               x={x}
@@ -310,6 +320,7 @@ export const IosSegmentedStorageRing: React.FC<{
   usedPct: number;
   size?: number;
 }> = ({ usedPct, size = 28 }) => {
+  const isFollowLight = useIsFollowLight();
   const strokeWidth = 3.5;
   const r = (size - strokeWidth) / 2;
   const circ = 2 * Math.PI * r;
@@ -330,7 +341,7 @@ export const IosSegmentedStorageRing: React.FC<{
         cy={size / 2}
         r={r}
         fill="none"
-        stroke="rgba(255,255,255,0.16)"
+        stroke={isFollowLight ? "rgba(15,23,42,0.16)" : "rgba(255,255,255,0.16)"}
         strokeWidth={strokeWidth}
       />
       <circle
@@ -381,7 +392,7 @@ export const IosAqiSpectrumBar: React.FC<{
       }}
     >
       <span
-        className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-[7px] h-[7px] rounded-full bg-white shadow"
+        className="gili-preserve-white absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-[7px] h-[7px] rounded-full bg-white ring-1 ring-black/20 shadow"
         style={{
           left: `${pct}%`,
           boxShadow: "0 0 6px rgba(255,255,255,0.95)",
@@ -458,49 +469,65 @@ export const IosAnalogMiniClock: React.FC<{
 };
 
 export const IosViewfinderCorners: React.FC<{ color?: string }> = ({
-  color = "#e2e8f0",
-}) => (
-  <svg
-    viewBox="0 0 120 40"
-    preserveAspectRatio="none"
-    className="gili-ios-visual-svg w-full h-full opacity-80"
-  >
-    <g stroke={color} strokeWidth="2.2" fill="none" strokeLinecap="round">
-      <path d="M5 12 V5 H14" />
-      <path d="M106 5 H115 V12" />
-      <path d="M5 28 V35 H14" />
-      <path d="M106 35 H115 V28" />
-    </g>
-  </svg>
-);
+  color,
+}) => {
+  const isFollowLight = useIsFollowLight();
+  const resolvedColor = color ?? (isFollowLight ? "#1e293b" : "#e2e8f0");
+  return (
+    <svg
+      viewBox="0 0 120 40"
+      preserveAspectRatio="none"
+      className="gili-ios-visual-svg w-full h-full opacity-80"
+    >
+      <g stroke={resolvedColor} strokeWidth="2.2" fill="none" strokeLinecap="round">
+        <path d="M5 12 V5 H14" />
+        <path d="M106 5 H115 V12" />
+        <path d="M5 28 V35 H14" />
+        <path d="M106 35 H115 V28" />
+      </g>
+    </svg>
+  );
+};
 
 export const IosCalendarDotMatrix: React.FC<{ activeIndex?: number }> = ({
   activeIndex = 5,
-}) => (
-  <svg
-    width="26"
-    height="20"
-    viewBox="0 0 26 20"
-    className="gili-ios-visual-svg shrink-0 opacity-85"
-  >
-    {Array.from({ length: 12 }, (_, idx) => {
-      const col = idx % 4;
-      const row = Math.floor(idx / 4);
-      const isHot = idx === activeIndex;
-      return (
-        <circle
-          key={idx}
-          cx={3 + col * 6.5}
-          cy={3 + row * 6.5}
-          r={isHot ? 2.4 : 1.7}
-          fill={isHot ? "#38bdf8" : "rgba(255,255,255,0.28)"}
-        />
-      );
-    })}
-  </svg>
-);
+}) => {
+  const isFollowLight = useIsFollowLight();
+  return (
+    <svg
+      width="26"
+      height="20"
+      viewBox="0 0 26 20"
+      className="gili-ios-visual-svg shrink-0 opacity-85"
+    >
+      {Array.from({ length: 12 }, (_, idx) => {
+        const col = idx % 4;
+        const row = Math.floor(idx / 4);
+        const isHot = idx === activeIndex;
+        return (
+          <circle
+            key={idx}
+            cx={3 + col * 6.5}
+            cy={3 + row * 6.5}
+            r={isHot ? 2.4 : 1.7}
+            fill={
+              isHot
+                ? isFollowLight
+                  ? "#0284c7"
+                  : "#38bdf8"
+                : isFollowLight
+                ? "rgba(15,23,42,0.28)"
+                : "rgba(255,255,255,0.28)"
+            }
+          />
+        );
+      })}
+    </svg>
+  );
+};
 
 export const IosThermalArcGauge: React.FC<{ pct: number }> = ({ pct }) => {
+  const isFollowLight = useIsFollowLight();
   const uid = sanitizeSvgId(useId());
   const clamped = Math.max(0, Math.min(100, pct));
   const rad = Math.PI * (1 - clamped / 100);
@@ -518,7 +545,7 @@ export const IosThermalArcGauge: React.FC<{ pct: number }> = ({ pct }) => {
       <path
         d="M5 13 A11 11 0 0 1 27 13"
         fill="none"
-        stroke="rgba(255,255,255,0.16)"
+        stroke={isFollowLight ? "rgba(15,23,42,0.16)" : "rgba(255,255,255,0.16)"}
         strokeWidth="2.8"
         strokeLinecap="round"
       />
@@ -529,7 +556,7 @@ export const IosThermalArcGauge: React.FC<{ pct: number }> = ({ pct }) => {
         strokeWidth="2.8"
         strokeLinecap="round"
       />
-      <circle cx={cx.toFixed(1)} cy={cy.toFixed(1)} r="2.2" fill="#ffffff" />
+      <circle cx={cx.toFixed(1)} cy={cy.toFixed(1)} r="2.2" fill={isFollowLight ? "#0f172a" : "#ffffff"} />
     </svg>
   );
 };
@@ -538,6 +565,7 @@ export const IosSymmetricWaveform: React.FC<{ active?: boolean; compact?: boolea
   active = true,
   compact = false,
 }) => {
+  const isFollowLight = useIsFollowLight();
   const heights = compact
     ? [3, 6, 9, 10, 8, 5, 3]
     : [4, 7, 12, 8, 15, 11, 16, 9, 13, 7, 10, 6, 4];
@@ -557,7 +585,15 @@ export const IosSymmetricWaveform: React.FC<{ active?: boolean; compact?: boolea
             width={barW}
             height={barH}
             rx={barW / 2}
-            fill={active ? "rgba(186, 230, 253, 0.9)" : "rgba(255,255,255,0.38)"}
+            fill={
+              isFollowLight
+                ? active
+                  ? "rgba(3, 105, 161, 0.85)"
+                  : "rgba(15, 23, 42, 0.34)"
+                : active
+                ? "rgba(186, 230, 253, 0.9)"
+                : "rgba(255,255,255,0.38)"
+            }
           />
         );
       })}
@@ -602,6 +638,7 @@ export const IosSoundwaveArcs: React.FC<{
 export const IosPrivacyShieldSvg: React.FC<{ size?: number }> = ({
   size = 16,
 }) => {
+  const isFollowLight = useIsFollowLight();
   const uid = sanitizeSvgId(useId());
   return (
     <svg
@@ -612,14 +649,14 @@ export const IosPrivacyShieldSvg: React.FC<{ size?: number }> = ({
     >
       <defs>
         <linearGradient id={`ios-shd-${uid}`} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stopColor="#e2e8f0" stopOpacity="0.88" />
-          <stop offset="100%" stopColor="#64748b" stopOpacity="0.65" />
+          <stop offset="0%" stopColor={isFollowLight ? "#475569" : "#e2e8f0"} stopOpacity="0.88" />
+          <stop offset="100%" stopColor={isFollowLight ? "#1e293b" : "#64748b"} stopOpacity="0.72" />
         </linearGradient>
       </defs>
       <path
         d="M12 2.5 L4.5 5.6 V11.4 C4.5 16.3 7.7 20.6 12 22 C16.3 20.6 19.5 16.3 19.5 11.4 V5.6 L12 2.5 Z"
         fill={`url(#ios-shd-${uid})`}
-        stroke="rgba(255,255,255,0.28)"
+        stroke={isFollowLight ? "rgba(15,23,42,0.28)" : "rgba(255,255,255,0.28)"}
         strokeWidth="1"
       />
       <path

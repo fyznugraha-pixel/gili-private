@@ -896,7 +896,7 @@ fn ensure_watchdog_started() {
 
     std::thread::spawn(|| {
         loop {
-            let sleep_ms = if TASKBAR_HIDDEN.load(Ordering::SeqCst) { 100 } else { 400 };
+            let sleep_ms = if TASKBAR_HIDDEN.load(Ordering::SeqCst) { 400 } else { 1000 };
             std::thread::sleep(std::time::Duration::from_millis(sleep_ms));
             if APP_EXITING.load(Ordering::Acquire) {
                 break;

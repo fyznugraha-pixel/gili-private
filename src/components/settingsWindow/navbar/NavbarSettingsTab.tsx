@@ -14,6 +14,12 @@ import { NavbarLookCard } from "./NavbarLookCard";
 import { NavbarIconThemeCard } from "./NavbarIconThemeCard";
 import { NavbarBehaviorCard } from "./NavbarBehaviorCard";
 import { NavbarModulesOrderCard } from "./NavbarModulesOrderCard";
+import {
+  NavbarClusterNav,
+  NavbarSettingsCluster,
+  getSavedNavbarSettingsCluster,
+  saveNavbarSettingsCluster,
+} from "./NavbarClusterNav";
 import { AddModuleDialog } from "./AddModuleDialog";
 import { NavbarPresetsModal } from "./NavbarPresetsModal";
 import { NavbarStyleShareModal } from "./NavbarStyleShareModal";
@@ -41,6 +47,10 @@ export const NavbarSettingsTab: React.FC<NavbarSettingsTabProps> = ({
   const isId = currentLang === "id";
   const [config, setConfig] = useState<NavbarConfig>(DEFAULT_NAVBAR_CONFIG);
   const [isLoading, setIsLoading] = useState(true);
+  const [activeCluster, setActiveCluster] = useState<NavbarSettingsCluster>(() =>
+    getSavedNavbarSettingsCluster()
+  );
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
   const [isAddModuleOpen, setIsAddModuleOpen] = useState(false);
   const [isPresetsOpen, setIsPresetsOpen] = useState(false);
   const [isStyleShareOpen, setIsStyleShareOpen] = useState(false);
@@ -233,17 +243,35 @@ export const NavbarSettingsTab: React.FC<NavbarSettingsTabProps> = ({
 
   const enabledModulesCount = config.modules.filter((m) => m.enabled).length;
 
+  const handleSelectCluster = (cluster: NavbarSettingsCluster) => {
+    setActiveCluster(cluster);
+    saveNavbarSettingsCluster(cluster);
+    scrollContainerRef.current?.scrollTo({ top: 0 });
+  };
+
   return (
     <div className="flex flex-col flex-1 min-h-0 w-full select-none overflow-hidden">
-      {/* 1. Pinned Top Live Preview (above scroll container so cards never bleed behind or above it) */}
+      {/* 1. Pinned Top Live Preview & Cluster Switcher (stays visible while scrolling active group) */}
       <NavbarLivePreview
         config={config}
         isProLocked={isProLocked}
         isLightMode={isLightMode}
       />
 
+      <NavbarClusterNav
+        activeCluster={activeCluster}
+        onSelectCluster={handleSelectCluster}
+        accentColor={config.accent}
+        enabledModulesCount={enabledModulesCount}
+        isLightMode={isLightMode}
+        isId={isId}
+      />
+
       {/* 2. Scrollable Taskbar Settings Content */}
-      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden settings-scroll px-6 pt-4 pb-12 flex flex-col gap-5">
+      <div
+        ref={scrollContainerRef}
+        className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden settings-scroll px-6 pt-4 pb-12 flex flex-col gap-5"
+      >
         {sectionHeader}
 
         {/* Top Quick Status & Presets Bar */}
@@ -392,50 +420,54 @@ export const NavbarSettingsTab: React.FC<NavbarSettingsTabProps> = ({
         </div>
       )}
 
-      {/* 3. Shape & Sizing */}
-      <NavbarShapeCard
-        config={config}
-        onChange={handlePatch}
-        isProLocked={isProLocked}
-        onRequirePro={handleRequirePro}
-        isLightMode={isLightMode}
-        optLanguage={currentLang}
-      />
+      {activeCluster === "layout" && (
+        <>
+          <NavbarShapeCard
+            config={config}
+            onChange={handlePatch}
+            isProLocked={isProLocked}
+            onRequirePro={handleRequirePro}
+            isLightMode={isLightMode}
+            optLanguage={currentLang}
+          />
+          <NavbarPositionCard
+            config={config}
+            onChange={handlePatch}
+            isLightMode={isLightMode}
+            optLanguage={currentLang}
+          />
+        </>
+      )}
 
-      {/* 4. Position & Monitor */}
-      <NavbarPositionCard
-        config={config}
-        onChange={handlePatch}
-        isLightMode={isLightMode}
-        optLanguage={currentLang}
-      />
+      {activeCluster === "modules" && (
+        <NavbarModulesOrderCard
+          config={config}
+          onChange={handlePatch}
+          onOpenAddModule={() => setIsAddModuleOpen(true)}
+          isLightMode={isLightMode}
+          optLanguage={currentLang}
+        />
+      )}
 
-      {/* 5. Modules & Ordering */}
-      <NavbarModulesOrderCard
-        config={config}
-        onChange={handlePatch}
-        onOpenAddModule={() => setIsAddModuleOpen(true)}
-        isLightMode={isLightMode}
-        optLanguage={currentLang}
-      />
+      {activeCluster === "look" && (
+        <NavbarLookCard
+          config={config}
+          onChange={handlePatch}
+          isLightMode={isLightMode}
+          optLanguage={currentLang}
+        />
+      )}
 
-      {/* 6. Colors & Look */}
-      <NavbarLookCard
-        config={config}
-        onChange={handlePatch}
-        isLightMode={isLightMode}
-        optLanguage={currentLang}
-      />
+      {activeCluster === "icons" && (
+        <NavbarIconThemeCard
+          config={config}
+          onChange={handlePatch}
+          isLightMode={isLightMode}
+          optLanguage={currentLang}
+        />
+      )}
 
-      {/* 7. App Icon Theme */}
-      <NavbarIconThemeCard
-        config={config}
-        onChange={handlePatch}
-        isLightMode={isLightMode}
-        optLanguage={currentLang}
-      />
-
-        {/* 8. Behavior & Taskbar Sync */}
+      {activeCluster === "behavior" && (
         <NavbarBehaviorCard
           config={config}
           onChange={handlePatch}
@@ -445,6 +477,7 @@ export const NavbarSettingsTab: React.FC<NavbarSettingsTabProps> = ({
           isLightMode={isLightMode}
           optLanguage={currentLang}
         />
+      )}
       </div>
 
       {/* 9. Add Module Gallery Modal */}

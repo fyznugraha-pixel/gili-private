@@ -349,33 +349,42 @@ pub fn ensure_miniplayer_tracker(app: &AppHandle) {
             in_toolbar: false,
             is_anchored_right: true,
         };
-        let mut check_counter = 0u64;
+        let mut last_text_scale_check = std::time::Instant::now();
         let mut last_emitted_scale = (crate::get_system_text_scale() * 100.0).round() as u32;
 
         loop {
-            std::thread::sleep(std::time::Duration::from_millis(20));
-            check_counter = check_counter.wrapping_add(1);
-
-            // Periksa perubahan skala teks Windows secara dinamis tanpa restart
-            if check_counter % 22 == 0 {
-                let current_raw_scale = crate::get_system_text_scale();
-                let current_percent = (current_raw_scale * 100.0).round() as u32;
-                if current_percent != last_emitted_scale {
-                    last_emitted_scale = current_percent;
-                    let _ = app_handle.emit("system:text-scale-changed", current_raw_scale);
-                    crate::reposition_notch_windows_on_text_scale_change(&app_handle);
-                    if *get_open_state().lock().unwrap() {
-                        let _ = resize_miniplayer_internal(&app_handle, 440.0, 340.0, false);
-                    }
-                }
-            }
-
             let is_open = *get_open_state().lock().unwrap();
             let win_opt = app_handle.get_webview_window("miniplayer");
             let is_visible = win_opt
                 .as_ref()
                 .and_then(|w| w.is_visible().ok())
                 .unwrap_or(false);
+
+            let sleep_ms = if !is_open || !is_visible {
+                if crate::standby_window::is_deep_eco_active() {
+                    500
+                } else {
+                    250
+                }
+            } else {
+                20
+            };
+            std::thread::sleep(std::time::Duration::from_millis(sleep_ms));
+
+            // Periksa perubahan skala teks Windows secara dinamis tanpa restart
+            if last_text_scale_check.elapsed() >= std::time::Duration::from_secs(3) {
+                last_text_scale_check = std::time::Instant::now();
+                let current_raw_scale = crate::get_system_text_scale();
+                let current_percent = (current_raw_scale * 100.0).round() as u32;
+                if current_percent != last_emitted_scale {
+                    last_emitted_scale = current_percent;
+                    let _ = app_handle.emit("system:text-scale-changed", current_raw_scale);
+                    crate::reposition_notch_windows_on_text_scale_change(&app_handle);
+                    if is_open {
+                        let _ = resize_miniplayer_internal(&app_handle, 440.0, 340.0, false);
+                    }
+                }
+            }
 
             if !is_open || !is_visible {
                 was_dragging = false;

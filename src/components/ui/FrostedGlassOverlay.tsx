@@ -1,5 +1,5 @@
 import React, { useId } from "react";
-import { CalibratedGlassPalette } from "../../utils/frostedGlass";
+import { CalibratedGlassPalette, getCachedFrostedGrainDataUrl } from "../../utils/frostedGlass";
 
 interface FrostedGlassOverlayProps {
   palette: CalibratedGlassPalette;
@@ -23,11 +23,11 @@ export const FrostedGlassOverlay: React.FC<FrostedGlassOverlayProps> = ({
   solidBorderColor,
 }) => {
   const uid = useId().replace(/:/g, "");
-  const grainId = `fg-grain-${uid}`;
   const grainPatId = `fg-grain-pat-${uid}`;
   const diffId = `fg-diff-${uid}`;
   const specId = `fg-spec-${uid}`;
   const reflId = `fg-refl-${uid}`;
+  const frostedGrainUrl = getCachedFrostedGrainDataUrl();
 
   const isBottom = position === "bottom";
   const useLightOptics = palette.isCustomLight ?? isLight;
@@ -50,28 +50,21 @@ export const FrostedGlassOverlay: React.FC<FrostedGlassOverlayProps> = ({
         <>
           <svg className="absolute inset-0 w-full h-full block">
             <defs>
-              <filter id={grainId} x="0%" y="0%" width="100%" height="100%">
-                <feTurbulence
-                  type="fractalNoise"
-                  baseFrequency="0.82"
-                  numOctaves="3"
-                  stitchTiles="stitch"
-                  result="noise"
-                />
-                <feColorMatrix
-                  type="matrix"
-                  values="1 0 0 0 0  1 0 0 0 0  1 0 0 0 0  0 0 0 0.085 0"
-                  in="noise"
-                />
-              </filter>
-              <pattern
-                id={grainPatId}
-                patternUnits="userSpaceOnUse"
-                width="64"
-                height="64"
-              >
-                <rect width="64" height="64" filter={`url(#${grainId})`} />
-              </pattern>
+              {frostedGrainUrl && (
+                <pattern
+                  id={grainPatId}
+                  patternUnits="userSpaceOnUse"
+                  width="64"
+                  height="64"
+                >
+                  <image
+                    href={frostedGrainUrl}
+                    width="64"
+                    height="64"
+                    preserveAspectRatio="none"
+                  />
+                </pattern>
+              )}
 
               <linearGradient id={diffId} x1="0%" y1="0%" x2="0%" y2="100%">
                 <stop
@@ -113,12 +106,14 @@ export const FrostedGlassOverlay: React.FC<FrostedGlassOverlayProps> = ({
             {palette.effectiveBlur > 0 && (
               <>
                 <rect width="100%" height="100%" fill={`url(#${diffId})`} />
-                <rect
-                  width="100%"
-                  height="100%"
-                  fill={`url(#${grainPatId})`}
-                  opacity={palette.grainOpacity}
-                />
+                {frostedGrainUrl && (
+                  <rect
+                    width="100%"
+                    height="100%"
+                    fill={`url(#${grainPatId})`}
+                    opacity={palette.grainOpacity}
+                  />
+                )}
               </>
             )}
 

@@ -5,6 +5,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getVersion } from "@tauri-apps/api/app";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { load, Store } from "@tauri-apps/plugin-store";
+import { persistStoreKeyDebounced } from "../../utils/debouncedStoreSave";
 import { Minus, X, Clock, Volume2, Send, PanelLeftClose, PanelLeftOpen, Maximize2, Minimize2 } from "lucide-react";
 import { Tooltip } from "../ui/Tooltip";
 
@@ -151,7 +152,7 @@ export const SettingsWindowApp: React.FC = () => {
   }, []);
 
   const [store, setStore] = useState<Store | null>(null);
-  const [currentAppVersion, setCurrentAppVersion] = useState("5.3.1");
+  const [currentAppVersion, setCurrentAppVersion] = useState("5.3.2");
 
   // Preferences State
   const [tabsPrefs, setTabsPrefs] = useState<NotchTabsPreferences>(() => loadTabsPreferences());
@@ -918,27 +919,17 @@ export const SettingsWindowApp: React.FC = () => {
     broadcastSetting("opt_ears", next);
   };
 
-  const handleChangeOpacity = async (val: number) => {
+  const handleChangeOpacity = (val: number) => {
     setOptOpacity(val);
     try { localStorage.setItem("island_opacity", String(val)); } catch {}
-    if (store) {
-      try {
-        await store.set("opt_opacity", val);
-        await store.save();
-      } catch {}
-    }
+    persistStoreKeyDebounced(store, "opt_opacity", val);
     broadcastSetting("opt_opacity", val);
   };
 
-  const handleChangeBlur = async (val: number) => {
+  const handleChangeBlur = (val: number) => {
     setOptBlur(val);
     try { localStorage.setItem("island_blur", String(val)); } catch {}
-    if (store) {
-      try {
-        await store.set("opt_blur", val);
-        await store.save();
-      } catch {}
-    }
+    persistStoreKeyDebounced(store, "opt_blur", val);
     broadcastSetting("opt_blur", val);
   };
 

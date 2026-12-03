@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { load } from "@tauri-apps/plugin-store";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { MediaPayload } from "./types";
 import { NotchSurface } from "./components/ui/NotchSurface";
 import {
@@ -23,6 +24,7 @@ import { ScrollingText } from "./components/ui/ScrollingText";
 import { IdleMascot } from "./components/ui/IdleMascot";
 import {
   computeNotchGlassCssVars,
+  getDefaultBlurForOpacity,
   resolveNotchThemeMode,
 } from "./components/ui/settings/TransparencyControlSection";
 import { getLanguage, setLanguage, Language } from "./services/i18n";
@@ -35,6 +37,7 @@ import {
 } from "./utils/standbyDeepEcoGuard";
 import {
   NotchPosition,
+  isValidNotchPosition,
   isBottomNotchPosition,
   isSideCenterNotchPosition,
   isLeftNotchPosition,
@@ -107,12 +110,15 @@ export const SecondaryNotchApp: React.FC = () => {
   });
   const [optOpacity, setOptOpacity] = useState<number>(() => {
     const v = localStorage.getItem("island_opacity");
-    return v !== null ? Number(v) : 0.92;
+    const parsed = v !== null ? Number(v) : NaN;
+    return Number.isFinite(parsed) ? parsed : 1.0;
   });
   const [optBlur, setOptBlur] = useState<number>(() => {
     const v = localStorage.getItem("island_blur");
-    return v !== null ? Number(v) : 24;
+    const parsed = v !== null ? Number(v) : NaN;
+    return Number.isFinite(parsed) ? parsed : 0;
   });
+  const [isHidden, setIsHidden] = useState(false);
   const [optIdleColorEnabled, setOptIdleColorEnabled] = useState<boolean>(() => {
     return localStorage.getItem("island_idle_color_enabled") === "true";
   });
@@ -161,8 +167,14 @@ export const SecondaryNotchApp: React.FC = () => {
 
   useEffect(() => {
     const timer = setInterval(() => {
-      if (!isStandbyDeepEcoPaused()) setTime(new Date());
-    }, 1000);
+      if (isStandbyDeepEcoPaused()) return;
+      setTime((prev) => {
+        const now = new Date();
+        return prev.getMinutes() === now.getMinutes() && prev.getHours() === now.getHours()
+          ? prev
+          : now;
+      });
+    }, 5000);
     const unsubDeepEco = subscribeStandbyDeepEcoPaused((paused) => {
       if (!paused) setTime(new Date());
     });
@@ -222,6 +234,89 @@ export const SecondaryNotchApp: React.FC = () => {
       .then(async (s) => {
         const mediaPref = await s.get("opt_media");
         if (typeof mediaPref === "boolean") setOptMedia(mediaPref);
+
+        const pos = await s.get("opt_position");
+        if (isValidNotchPosition(pos)) {
+          setOptPosition(pos);
+          try { localStorage.setItem("island_position", pos); } catch {}
+        }
+        const op = await s.get("opt_opacity");
+        if (op !== null && op !== undefined && Number.isFinite(Number(op))) {
+          setOptOpacity(Number(op));
+          try { localStorage.setItem("island_opacity", String(op)); } catch {}
+        }
+        const bl = await s.get("opt_blur");
+        if (bl !== null && bl !== undefined && Number.isFinite(Number(bl))) {
+          setOptBlur(Number(bl));
+          try { localStorage.setItem("island_blur", String(bl)); } catch {}
+        } else if (op !== null && op !== undefined && Number.isFinite(Number(op))) {
+          const defBlur = getDefaultBlurForOpacity(Number(op));
+          setOptBlur(defBlur);
+          try { localStorage.setItem("island_blur", String(defBlur)); } catch {}
+        }
+        const shape = await s.get("notch_shape");
+        if (shape === "notch" || shape === "island") {
+          setNotchShape(shape);
+          try { localStorage.setItem("island_notch_shape", shape); } catch {}
+        }
+        const topOff = await s.get("island_top_offset");
+        if (typeof topOff === "number" && topOff >= 6 && topOff <= 16) {
+          setIslandTopOffset(topOff);
+          try { localStorage.setItem("island_top_offset", String(topOff)); } catch {}
+        }
+        const ears = await s.get("opt_ears");
+        if (typeof ears === "boolean") {
+          setOptEars(ears);
+          try { localStorage.setItem("island_ears", String(ears)); } catch {}
+        }
+        const theme = await s.get("opt_theme");
+        if (theme === "dark" || theme === "light" || theme === "auto") {
+          setOptTheme(theme);
+          try { localStorage.setItem("island_theme", theme); } catch {}
+        }
+        const isz = await s.get("opt_idle_size");
+        if (isz === "compact" || isz === "default" || isz === "large") {
+          setOptIdleSize(isz);
+          try { localStorage.setItem("island_idle_size", isz); } catch {}
+        }
+        const fsz = await s.get("opt_font_size");
+        if (fsz === "small" || fsz === "default" || fsz === "large") {
+          setOptFontSize(fsz);
+          try { localStorage.setItem("island_font_size", fsz); } catch {}
+        }
+        const lang = await s.get("opt_language");
+        if (lang === "en" || lang === "id") {
+          setLanguage(lang as Language, false);
+          setOptLanguage(lang as Language);
+        }
+        const idleColEnabled = await s.get("opt_idle_color_enabled");
+        if (typeof idleColEnabled === "boolean") {
+          setOptIdleColorEnabled(idleColEnabled);
+          try { localStorage.setItem("island_idle_color_enabled", String(idleColEnabled)); } catch {}
+        }
+        const idleCol = await s.get("opt_idle_color");
+        if (typeof idleCol === "string" && /^#[0-9a-fA-F]{3,8}$/.test(idleCol.trim())) {
+          const hex = idleCol.trim();
+          setOptIdleColor(hex);
+          try { localStorage.setItem("island_idle_color", hex); } catch {}
+        }
+        const idleTextColEnabled = await s.get("opt_idle_text_color_enabled");
+        if (typeof idleTextColEnabled === "boolean") {
+          setOptIdleTextColorEnabled(idleTextColEnabled);
+          try { localStorage.setItem("island_idle_text_color_enabled", String(idleTextColEnabled)); } catch {}
+        }
+        const idleTextCol = await s.get("opt_idle_text_color");
+        if (typeof idleTextCol === "string" && /^#[0-9a-fA-F]{3,8}$/.test(idleTextCol.trim())) {
+          const hex = idleTextCol.trim();
+          setOptIdleTextColor(hex);
+          try { localStorage.setItem("island_idle_text_color", hex); } catch {}
+        }
+        const savedLayout = await s.get("opt_idle_layout");
+        if (savedLayout) {
+          const parsedLayout = parseIdleLayout(savedLayout);
+          setIdleLayout(parsedLayout);
+          try { localStorage.setItem("island_idle_layout", JSON.stringify(parsedLayout)); } catch {}
+        }
         const savedStyle = await s.get("opt_idle_style");
         if (typeof savedStyle === "string") {
           const parsed = parseIdleContentStyle(savedStyle);
@@ -230,6 +325,10 @@ export const SecondaryNotchApp: React.FC = () => {
         }
       })
       .catch(() => {});
+
+    const unlistenTrayToggle = getCurrentWebviewWindow().listen("tray-toggle-visibility", () => {
+      setIsHidden((prev) => !prev);
+    });
 
     invoke<unknown>("get_battery_status")
       .then((res) => {
@@ -313,6 +412,7 @@ export const SecondaryNotchApp: React.FC = () => {
     window.addEventListener("storage", handleStorage);
 
     return () => {
+      unlistenTrayToggle.then((f) => f());
       unlistenBattery.then((f) => f());
       unlistenMedia.then((f) => f());
       unlistenPing.then((f) => f());
@@ -462,15 +562,15 @@ export const SecondaryNotchApp: React.FC = () => {
 
   useEffect(() => {
     invoke("update_pill_size", {
-      width: currentWidth,
-      height: currentHeight,
+      width: isHidden ? 0 : currentWidth,
+      height: isHidden ? 0 : currentHeight,
       isBottom: isBottomNotchPosition(optPosition),
       position: optPosition,
       topOffset: islandTopOffset,
       isIsland: notchShape === "island",
       dpr: window.devicePixelRatio || 1.0,
     }).catch(() => {});
-  }, [currentWidth, currentHeight, optPosition, islandTopOffset, notchShape]);
+  }, [isHidden, currentWidth, currentHeight, optPosition, islandTopOffset, notchShape]);
 
   const isIsland = notchShape === "island";
   const isBot = isBottomNotchPosition(optPosition);
@@ -501,8 +601,9 @@ export const SecondaryNotchApp: React.FC = () => {
   }, []);
 
   const handleNotchClick = useCallback(() => {
+    if (isHidden) return;
     invoke("trigger_notch_action", { action: "open_tab:preferred" }).catch(() => {});
-  }, []);
+  }, [isHidden]);
 
   const activeEffectiveThemeMode = resolveNotchThemeMode(Number(optOpacity), Number(optBlur));
 
@@ -521,8 +622,9 @@ export const SecondaryNotchApp: React.FC = () => {
         transition={smoothSpring}
         style={
           {
-            width: currentWidth,
-            height: currentHeight,
+            width: isHidden ? 0 : currentWidth,
+            height: isHidden ? 0 : currentHeight,
+            opacity: isHidden ? 0 : 1,
             borderRadius: pillBorderRadius,
             "--shape-radius-top": isIsland
               ? `${Math.round(currentHeight / 2)}px`
@@ -536,13 +638,13 @@ export const SecondaryNotchApp: React.FC = () => {
         }
         className={`${
           effectiveIsLight ? "light" : "text-white"
-        } relative shrink-0 bg-transparent pointer-events-auto cursor-pointer select-none`}
+        } relative shrink-0 bg-transparent ${isHidden ? "pointer-events-none" : "pointer-events-auto cursor-pointer"} select-none`}
       >
         <NotchSurface
           containerRef={notchRef}
           position={optPosition}
           notchShape={notchShape}
-          withEars={Boolean(optEars)}
+          withEars={Boolean(optEars && !isHidden)}
           isExpanded={false}
           themeMode={activeEffectiveThemeMode}
           opacity={Number(optOpacity)}
@@ -551,7 +653,7 @@ export const SecondaryNotchApp: React.FC = () => {
           customColor={optIdleColorEnabled ? optIdleColor : null}
         />
 
-        <div className="absolute inset-0 z-10 overflow-hidden rounded-[inherit] pointer-events-auto flex items-center justify-center">
+        <div className={`absolute inset-0 z-10 overflow-hidden rounded-[inherit] ${isHidden ? "pointer-events-none" : "pointer-events-auto"} flex items-center justify-center`}>
           <AnimatePresence mode="wait">
             {isMediaActive && media ? (
               <motion.div

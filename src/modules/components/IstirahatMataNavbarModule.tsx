@@ -7,6 +7,7 @@ import {
 } from "./NavbarPopoverShell";
 import { IosFancyTrigger } from "./IosFancyCard";
 import { IosProgressRing } from "./iosFancyVisuals";
+import { isUniformModuleSurface, useNavbarModuleAppearance } from "./navbarModuleThemeContext";
 import { getLocalDateKey } from "../../utils/dateTime";
 import { makeTriggerA11yProps, TRIGGER_FOCUS_RING } from "../../utils/triggerA11y";
 import { getNavbarTooltipSide, tx, useTaskbarLang } from "../../services/taskbarI18n";
@@ -93,6 +94,10 @@ export const IstirahatMataNavbarModule: React.FC<NavbarModuleProps> = ({
 }) => {
   const lang = useTaskbarLang();
   const isLight = useNavbarIsLightSurface(config);
+  const appearance = useNavbarModuleAppearance();
+  const isFollowLight =
+    isUniformModuleSurface(appearance) && appearance.isLightSurface;
+  const ringColor = isFollowLight ? "#0f172a" : "#ffffff";
   const tooltipSide = getNavbarTooltipSide(config?.position);
   const isVertical = config?.position === "left" || config?.position === "right";
   const isCompact = view === "compact" || isVertical;
@@ -232,7 +237,7 @@ export const IstirahatMataNavbarModule: React.FC<NavbarModuleProps> = ({
                 pct={progress * 100}
                 size={28}
                 strokeWidth={2.5}
-                color="#ffffff"
+                color={ringColor}
               >
                 <Eye size={12} className="text-white" />
               </IosProgressRing>
@@ -272,7 +277,7 @@ export const IstirahatMataNavbarModule: React.FC<NavbarModuleProps> = ({
                       pct={progress * 100}
                       size={23}
                       strokeWidth={2.3}
-                      color="#ffffff"
+                      color={ringColor}
                     >
                       {state.isRunning ? (
                         <Pause size={8} className="text-white" />

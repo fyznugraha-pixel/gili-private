@@ -1,7 +1,8 @@
 import React from "react";
-import { Layers, Palette } from "lucide-react";
+import { Layers, Paintbrush, Palette } from "lucide-react";
 import { hexToRgba } from "../../../services/navbarConfigService";
 import { NavbarConfig, NavbarModuleStyle } from "../../../types/navbar";
+import { CustomColorPicker } from "./CustomColorPicker";
 
 interface NavbarModuleStyleSelectorProps {
   config: NavbarConfig;
@@ -14,7 +15,10 @@ export const NavbarModuleStyleSelector: React.FC<
   NavbarModuleStyleSelectorProps
 > = ({ config, isLightMode, isId, onChange }) => {
   const activeStyle: NavbarModuleStyle =
-    config.moduleStyle === "followTaskbar" ? "followTaskbar" : "colorful";
+    config.moduleStyle === "followTaskbar" || config.moduleStyle === "custom"
+      ? config.moduleStyle
+      : "colorful";
+  const resolvedCustomColor = config.moduleCustomColor || "#1d4ed8";
 
   const surfaceBadge =
     config.style === "followNotch" || config.background === "followNotch"
@@ -54,6 +58,14 @@ export const NavbarModuleStyleSelector: React.FC<
         : "Module frames match Liquid, Solid, or Notch style.",
       icon: <Layers size={14} />,
     },
+    {
+      id: "custom",
+      label: isId ? "Warna Kustom" : "Custom Color",
+      desc: isId
+        ? "Ubah warna latar semua bingkai modul sesuai pilihanmu."
+        : "Set a custom background color for all module frames.",
+      icon: <Paintbrush size={14} />,
+    },
   ];
 
   return (
@@ -78,9 +90,26 @@ export const NavbarModuleStyleSelector: React.FC<
             {surfaceBadge}
           </span>
         )}
+        {activeStyle === "custom" && (
+          <span
+            className={`inline-flex items-center gap-1.5 text-[10px] font-medium px-2 py-0.5 rounded-full border shrink-0 ${
+              isLightMode
+                ? "bg-black/[0.04] border-black/10 text-neutral-700"
+                : "bg-white/[0.06] border-white/10 text-zinc-200"
+            }`}
+          >
+            <span
+              style={{ backgroundColor: resolvedCustomColor }}
+              className={`w-2.5 h-2.5 rounded-full border ${
+                isLightMode ? "border-black/20" : "border-white/30"
+              }`}
+            />
+            <span className="font-mono uppercase">{resolvedCustomColor}</span>
+          </span>
+        )}
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
         {options.map((opt) => {
           const isSelected = activeStyle === opt.id;
           return (
@@ -88,7 +117,14 @@ export const NavbarModuleStyleSelector: React.FC<
               key={opt.id}
               type="button"
               aria-pressed={isSelected}
-              onClick={() => onChange({ moduleStyle: opt.id })}
+              onClick={() =>
+                onChange({
+                  moduleStyle: opt.id,
+                  ...(opt.id === "custom" && !config.moduleCustomColor
+                    ? { moduleCustomColor: resolvedCustomColor }
+                    : {}),
+                })
+              }
               style={
                 isSelected
                   ? {
@@ -126,6 +162,17 @@ export const NavbarModuleStyleSelector: React.FC<
           );
         })}
       </div>
+
+      {activeStyle === "custom" && (
+        <div className="flex flex-col gap-2 mt-1">
+          <CustomColorPicker
+            value={resolvedCustomColor}
+            onChange={(nextHex) => onChange({ moduleCustomColor: nextHex })}
+            isLightMode={isLightMode}
+            isId={isId}
+          />
+        </div>
+      )}
     </div>
   );
 };

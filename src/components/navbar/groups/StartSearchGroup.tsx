@@ -11,6 +11,7 @@ import {
 
 interface StartSearchGroupProps {
   iconSize?: number;
+  baseGapPx?: number;
   accentColor?: string;
   isVertical?: boolean;
   position?: DockPosition;
@@ -20,6 +21,7 @@ interface StartSearchGroupProps {
 
 export const StartSearchGroup: React.FC<StartSearchGroupProps> = ({
   iconSize = 40,
+  baseGapPx = 2,
   isVertical = false,
   position = "bottom",
   onStartClick,
@@ -70,9 +72,10 @@ export const StartSearchGroup: React.FC<StartSearchGroupProps> = ({
 
   return (
     <div
+      style={{ gap: `${Math.max(2, baseGapPx)}px` }}
       className={`flex ${
         isVertical ? "flex-col w-full min-w-0 max-w-full" : "flex-row"
-      } items-center gap-0.5 shrink-0`}
+      } items-center shrink-0`}
     >
       {/* Start Button */}
       <Tooltip side={tooltipSide} delay={150} content={startLabel}>

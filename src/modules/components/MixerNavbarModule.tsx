@@ -16,7 +16,7 @@ import {
 } from "../../utils/audioSessionUtils";
 import { IosFancyTrigger } from "./IosFancyCard";
 import { IosSoundwaveArcs, IosVerticalSliders } from "./iosFancyVisuals";
-import { useNavbarModuleAppearance } from "./navbarModuleThemeContext";
+import { isUniformModuleSurface, useNavbarModuleAppearance } from "./navbarModuleThemeContext";
 
 type AudioSessionItem = NormalizedAudioSession<BaseAudioSession>;
 
@@ -405,8 +405,9 @@ export const AudioOutputNavbarModule: React.FC<NavbarModuleProps> = ({
   };
 
   const appearance = useNavbarModuleAppearance();
-  const isCardLight =
-    appearance.moduleStyle === "followTaskbar" ? appearance.isLightSurface : true;
+  const isCardLight = isUniformModuleSurface(appearance)
+    ? appearance.isLightSurface
+    : true;
   const volLabel = masterVol !== null ? `${masterVol}%` : "--";
   const outputTitle = tx(lang, "Audio Output", "Output Audio");
 

@@ -1397,9 +1397,16 @@ fn start_navbar_cursor_watcher(app: tauri::AppHandle) {
                     nav_windows.iter().any(|(wlabel, _)| wlabel == label)
                 });
 
-                let sleep_ms = if any_near_edge { 8 } else { 25 };
+                let deep_eco = crate::standby_window::is_deep_eco_active();
+                let sleep_ms = if deep_eco {
+                    400
+                } else if any_near_edge {
+                    8
+                } else {
+                    40
+                };
                 std::thread::sleep(std::time::Duration::from_millis(sleep_ms));
-                let slow_tick_due = last_slow_tick.elapsed() >= std::time::Duration::from_millis(25);
+                let slow_tick_due = last_slow_tick.elapsed() >= std::time::Duration::from_millis(40);
                 if slow_tick_due {
                     last_slow_tick = std::time::Instant::now();
                     tick = tick.wrapping_add(1);
