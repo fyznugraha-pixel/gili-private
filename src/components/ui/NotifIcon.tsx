@@ -9,6 +9,10 @@ import {
   Bell,
   Zap,
   Volume2,
+  VolumeX,
+  Plane,
+  Mic,
+  MicOff,
   Clipboard,
   Link2,
   Type,
@@ -76,6 +80,10 @@ export const NotifGlyph: React.FC<{
   if (glyph === "heart") return <Heart size={size} strokeWidth={2.1} />;
   if (glyph === "battery") return <Zap size={size} strokeWidth={2.1} />;
   if (glyph === "volume") return <Volume2 size={size} strokeWidth={2.1} />;
+  if (glyph === "volume_mute") return <VolumeX size={size} strokeWidth={2.1} />;
+  if (glyph === "airplane") return <Plane size={size} strokeWidth={2.1} />;
+  if (glyph === "mic_off") return <MicOff size={size} strokeWidth={2.1} />;
+  if (glyph === "mic_on") return <Mic size={size} strokeWidth={2.1} />;
   if (glyph === "sun" || glyph === "brightness") return <Sun size={size} strokeWidth={2.1} />;
   if (glyph === "moon") return <Moon size={size} strokeWidth={2.1} />;
   if (glyph === "update") return <ArrowUpCircle size={size} strokeWidth={2.1} />;

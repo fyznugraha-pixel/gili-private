@@ -143,7 +143,7 @@ pub(crate) fn update_wnf_state_u32(state_name: u64, value: u32) -> Result<(), St
     }
 }
 
-fn read_airplane_mode() -> bool {
+pub fn read_airplane_mode() -> bool {
     use winreg::enums::HKEY_LOCAL_MACHINE;
     use winreg::RegKey;
 

@@ -13,6 +13,7 @@
 
   --taskbar-card: #16171d;
   --taskbar-card-muted: #1a1b22;
+  --taskbar-popover: #181922;
   --taskbar-card-border: 1px solid #23242e;
   --taskbar-card-radius: 16px;
 
@@ -74,43 +75,51 @@
 }
 
 [data-taskbar-theme="liquid"] {
-  --taskbar-bg: rgba(18, 20, 32, 0.78);
+  --taskbar-bg: rgba(255, 255, 255, 0.18);
   --taskbar-surface: linear-gradient(
-      180deg,
-      rgba(255, 255, 255, 0.14) 0%,
-      rgba(255, 255, 255, 0.04) 48%,
-      rgba(255, 255, 255, 0.08) 100%
+      155deg,
+      rgba(255, 255, 255, 0.28) 0%,
+      rgba(255, 255, 255, 0.13) 38%,
+      rgba(255, 255, 255, 0.05) 68%,
+      rgba(255, 255, 255, 0.19) 100%
     ),
-    rgba(18, 19, 34, 0.88);
-  --taskbar-surface-hover: rgba(255, 255, 255, 0.14);
-  --taskbar-surface-border: 1px solid rgba(255, 255, 255, 0.2);
+    linear-gradient(
+      180deg,
+      rgba(245, 248, 255, 0.10) 0%,
+      rgba(28, 32, 44, 0.27) 48%,
+      rgba(18, 22, 32, 0.31) 100%
+    );
+  --taskbar-surface-hover: rgba(255, 255, 255, 0.20);
+  --taskbar-surface-border: 1px solid rgba(255, 255, 255, 0.42);
   --taskbar-surface-radius: 24px;
-  --taskbar-surface-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.42),
-    inset 0 -1px 0 rgba(255, 255, 255, 0.12),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+  --taskbar-surface-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.24),
+    inset 0 0 28px rgba(255, 255, 255, 0.09),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.18);
   --taskbar-backdrop-filter: none;
 
-  --taskbar-card: rgba(255, 255, 255, 0.13);
-  --taskbar-card-muted: rgba(255, 255, 255, 0.1);
-  --taskbar-card-border: 1px solid rgba(255, 255, 255, 0.18);
+  --taskbar-card: rgba(255, 255, 255, 0.16);
+  --taskbar-card-muted: rgba(255, 255, 255, 0.12);
+  --taskbar-popover: rgba(24, 28, 40, 0.88);
+  --taskbar-card-border: 1px solid rgba(255, 255, 255, 0.28);
   --taskbar-card-radius: 18px;
 
-  --taskbar-chip: rgba(255, 255, 255, 0.18);
-  --taskbar-chip-hover: rgba(255, 255, 255, 0.26);
+  --taskbar-chip: rgba(255, 255, 255, 0.20);
+  --taskbar-chip-hover: rgba(255, 255, 255, 0.30);
   --taskbar-chip-active: rgba(37, 99, 235, 0.68);
-  --taskbar-chip-border: 1px solid rgba(255, 255, 255, 0.22);
+  --taskbar-chip-border: 1px solid rgba(255, 255, 255, 0.34);
 
-  --taskbar-subtle-bg: rgba(255, 255, 255, 0.09);
-  --taskbar-border: rgba(255, 255, 255, 0.2);
+  --taskbar-subtle-bg: rgba(255, 255, 255, 0.13);
+  --taskbar-border: rgba(255, 255, 255, 0.30);
 
-  --taskbar-control-bg: rgba(15, 23, 42, 0.36);
-  --taskbar-control-border: 1px solid rgba(255, 255, 255, 0.22);
-  --taskbar-separator: rgba(255, 255, 255, 0.18);
+  --taskbar-control-bg: rgba(255, 255, 255, 0.14);
+  --taskbar-control-border: 1px solid rgba(255, 255, 255, 0.32);
+  --taskbar-separator: rgba(255, 255, 255, 0.24);
 
   --taskbar-text: #ffffff;
-  --taskbar-text-2: rgba(255, 255, 255, 0.84);
-  --taskbar-text-muted: rgba(255, 255, 255, 0.7);
-  --taskbar-muted: rgba(255, 255, 255, 0.7);
+  --taskbar-text-2: rgba(255, 255, 255, 0.88);
+  --taskbar-text-muted: rgba(255, 255, 255, 0.76);
+  --taskbar-muted: rgba(255, 255, 255, 0.76);
 
   --taskbar-accent: #2563eb;
   --taskbar-accent-hover: #1d4ed8;
@@ -166,6 +175,7 @@
 
   --taskbar-card: #ffffff;
   --taskbar-card-muted: #ebedf0;
+  --taskbar-popover: #ffffff;
   --taskbar-card-border: 1px solid rgba(15, 23, 42, 0.09);
   --taskbar-card-radius: 16px;
 
@@ -228,24 +238,24 @@
 
 [data-taskbar-light="true"] [data-taskbar-theme="liquid"],
 [data-taskbar-theme="liquid"][data-taskbar-light="true"] {
-  --taskbar-bg: rgba(248, 250, 252, 0.86);
+  --taskbar-bg: rgba(248, 250, 252, 0.64);
   --taskbar-surface: linear-gradient(
-      180deg,
-      rgba(255, 255, 255, 0.9) 0%,
-      rgba(248, 250, 252, 0.84) 55%,
-      rgba(241, 245, 249, 0.88) 100%
-    ),
-    rgba(241, 245, 249, 0.88);
+      165deg,
+      rgba(255, 255, 255, 0.68) 0%,
+      rgba(248, 250, 252, 0.60) 48%,
+      rgba(241, 245, 249, 0.65) 100%
+    );
   --taskbar-surface-hover: rgba(15, 23, 42, 0.07);
-  --taskbar-surface-border: 1px solid rgba(15, 23, 42, 0.15);
+  --taskbar-surface-border: 1px solid rgba(255, 255, 255, 0.62);
   --taskbar-surface-radius: 24px;
-  --taskbar-surface-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.96),
+  --taskbar-surface-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92),
     inset 0 -1px 0 rgba(15, 23, 42, 0.08),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.55);
+    inset 0 0 0 1px rgba(255, 255, 255, 0.45);
   --taskbar-backdrop-filter: none;
 
-  --taskbar-card: rgba(255, 255, 255, 0.82);
-  --taskbar-card-muted: rgba(241, 245, 249, 0.78);
+  --taskbar-card: rgba(255, 255, 255, 0.62);
+  --taskbar-card-muted: rgba(241, 245, 249, 0.56);
+  --taskbar-popover: rgba(255, 255, 255, 0.94);
   --taskbar-card-border: 1px solid rgba(15, 23, 42, 0.1);
   --taskbar-card-radius: 18px;
 
@@ -319,6 +329,10 @@
   user-select: none;
   font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   will-change: transform, opacity;
+}
+
+[data-taskbar-theme="liquid"][data-taskbar-light="false"] .gili-flyout-container {
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
 }
 
 .gili-flyout-card {

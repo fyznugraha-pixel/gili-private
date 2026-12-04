@@ -367,8 +367,12 @@ export default function App({ isSecondaryWindow = false }: { isSecondaryWindow?:
     // Do not play sound for hardware HUDs, system toggles, greetings, or explicitly silent items
     const silentIcons = [
       "volume",
+      "volume_mute",
       "brightness",
       "capslock",
+      "airplane",
+      "mic_on",
+      "mic_off",
       "battery",
       "bluetooth",
       "usb",
@@ -414,12 +418,19 @@ export default function App({ isSecondaryWindow = false }: { isSecondaryWindow?:
 
     // Record only real app/reminder notifications to history (ignore transient hardware/system status HUDs like CapsLock, battery, volume, brightness, Wi-Fi/Hotspot, Bluetooth/USB/Audio connect, greetings, and clipboard copy toasts)
     const isGreeting = newNotif.type === "greeting" || newNotif.icon === "sun" || newNotif.icon === "moon";
-    const isHardwareHud = newNotif.icon === "volume" || newNotif.icon === "brightness";
+    const isHardwareHud =
+      newNotif.icon === "volume" ||
+      newNotif.icon === "volume_mute" ||
+      newNotif.icon === "brightness";
     const isClipboardNotif = newNotif.icon === "clipboard";
     const transientSystemIcons = [
       "volume",
+      "volume_mute",
       "brightness",
       "capslock",
+      "airplane",
+      "mic_on",
+      "mic_off",
       "battery",
       "wifi",
       "bluetooth",
@@ -3296,6 +3307,11 @@ export default function App({ isSecondaryWindow = false }: { isSecondaryWindow?:
           } catch { }
         }
         const v = await s.get('opt_volume'); if (v !== null) setOptVolume(v as boolean);
+        const hideOsd = await s.get('opt_hide_native_osd');
+        if (typeof hideOsd === 'boolean') {
+          try { localStorage.setItem("island_hide_native_osd", String(hideOsd)); } catch { }
+          invoke("set_native_osd_hidden", { hidden: hideOsd }).catch(() => { });
+        }
         const c = await s.get('opt_clipboard'); if (c !== null) setOptClipboard(c as boolean);
         const ocr = await s.get('opt_ocr'); if (ocr !== null) setOptOcr(ocr as boolean);
         const mediaPref = await s.get('opt_media');
@@ -3979,13 +3995,18 @@ export default function App({ isSecondaryWindow = false }: { isSecondaryWindow?:
       });
     });
 
-    const unlistenVolume = listen<{ level: number }>("volume-update", (event) => {
+    const unlistenVolume = listen<{ level: number; muted?: boolean }>("volume-update", (event) => {
       if (isQuickControlRef.current || isVolumeMixerRef.current || isAdjustingVolumeRef.current) return;
       const vol = Math.round(event.payload.level * 100);
+      const isMuted = Boolean(event.payload.muted) || vol <= 0;
       setSoundLevel(vol);
       if (!isSecondaryWindow) {
-        playVolumeTick(vol);
-        showNotif({ title: t("cc_volume"), body: `${vol}%`, icon: "volume" });
+        if (isMuted) {
+          showNotif({ title: t("cc_volume"), body: t("notif_volume_muted"), icon: "volume_mute" });
+        } else {
+          playVolumeTick(vol);
+          showNotif({ title: t("cc_volume"), body: `${vol}%`, icon: "volume" });
+        }
       }
     });
 
@@ -4094,6 +4115,31 @@ export default function App({ isSecondaryWindow = false }: { isSecondaryWindow?:
 
     const unlistenCaps = listen<{ is_on: boolean }>("caps-update", (event) => {
       showNotif({ title: event.payload.is_on ? t("notif_caps_on") : t("notif_caps_off"), body: "", icon: "capslock" });
+    });
+
+    const unlistenAirplane = listen<{ enabled: boolean }>("airplane-update", (event) => {
+      if (isSecondaryWindow) return;
+      showNotif({
+        title: event.payload.enabled ? t("notif_airplane_on") : t("notif_airplane_off"),
+        body: "",
+        icon: "airplane",
+      });
+    });
+
+    const unlistenMicMute = listen<{ muted: boolean }>("mic-mute-update", (event) => {
+      if (isSecondaryWindow) return;
+      showNotif({
+        title: event.payload.muted ? t("notif_mic_muted") : t("notif_mic_unmuted"),
+        body: "",
+        icon: event.payload.muted ? "mic_off" : "mic_on",
+      });
+    });
+
+    const unlistenBrightnessHud = listen<{ level: number }>("brightness-hud-update", (event) => {
+      if (isQuickControlRef.current || isSecondaryWindow) return;
+      const level = Math.max(0, Math.min(100, Math.round(event.payload.level)));
+      setDisplayLevel(level);
+      showNotif({ title: t("cc_brightness"), body: `${level}%`, icon: "brightness" });
     });
 
     const unlistenBt = listen<{ name: string, battery: string }>("bt-connected", (event) => {
@@ -4761,6 +4807,9 @@ export default function App({ isSecondaryWindow = false }: { isSecondaryWindow?:
       unlistenVolume.then((f) => f());
       unlistenClipboard?.then((f) => f());
       unlistenCaps.then((f) => f());
+      unlistenAirplane.then((f) => f());
+      unlistenMicMute.then((f) => f());
+      unlistenBrightnessHud.then((f) => f());
       unlistenBt.then((f) => f());
       unlistenRealNotif.then((f) => f());
       unlistenNetwork.then((f) => f());

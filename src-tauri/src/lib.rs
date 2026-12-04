@@ -11,6 +11,7 @@ mod migration;
 mod install_repair;
 mod windows_dnd;
 mod toast_banners;
+pub mod native_osd;
 mod notification_watcher;
 pub mod shelf_server;
 pub mod media_lyrics_store;
@@ -3402,8 +3403,22 @@ fn get_brightness(app_handle: tauri::AppHandle) -> u8 {
     cached.unwrap_or(50)
 }
 
+static LAST_INTERNAL_BRIGHTNESS_SET_MS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+fn brightness_now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
 #[tauri::command]
 fn set_brightness(level: u8) {
+    LAST_INTERNAL_BRIGHTNESS_SET_MS.store(
+        brightness_now_ms(),
+        std::sync::atomic::Ordering::Release,
+    );
     if let Ok(mut guard) = LAST_BRIGHTNESS.lock() {
         *guard = Some((std::time::Instant::now(), level));
     }
@@ -3436,6 +3451,62 @@ fn set_brightness(level: u8) {
             }
         }
     });
+}
+
+fn spawn_brightness_event_watcher(app_handle: tauri::AppHandle) {
+    std::thread::Builder::new()
+        .name("gili_brightness_wmi_events".into())
+        .spawn(move || {
+            use serde::Deserialize;
+            use tauri::Emitter;
+            use wmi::WMIConnection;
+
+            #[derive(Deserialize)]
+            #[allow(non_snake_case)]
+            struct WmiMonitorBrightnessEvent {
+                Brightness: u8,
+            }
+
+            #[derive(serde::Serialize, Clone)]
+            struct BrightnessHudPayload {
+                level: u8,
+            }
+
+            let Ok(wmi_con) = WMIConnection::with_namespace_path("ROOT\\WMI") else {
+                return;
+            };
+            let Ok(iter) = wmi_con.raw_notification::<WmiMonitorBrightnessEvent>(
+                "SELECT Brightness FROM WmiMonitorBrightnessEvent",
+            ) else {
+                return;
+            };
+
+            let mut last_level: Option<u8> = None;
+            for item in iter {
+                let Ok(ev) = item else {
+                    continue;
+                };
+                let level = ev.Brightness.min(100);
+                if let Ok(mut guard) = LAST_BRIGHTNESS.lock() {
+                    *guard = Some((std::time::Instant::now(), level));
+                }
+                let _ = app_handle.emit("brightness-update", level);
+
+                let recently_set_internally = brightness_now_ms()
+                    .saturating_sub(
+                        LAST_INTERNAL_BRIGHTNESS_SET_MS
+                            .load(std::sync::atomic::Ordering::Acquire),
+                    )
+                    < 450;
+
+                if !recently_set_internally && last_level != Some(level) {
+                    native_osd::notify_osd_activity();
+                    let _ = app_handle.emit("brightness-hud-update", BrightnessHudPayload { level });
+                }
+                last_level = Some(level);
+            }
+        })
+        .ok();
 }
 
 #[tauri::command]
@@ -4864,6 +4935,7 @@ fn cleanup_shell_state_on_exit() {
     taskbar_manager::restore_taskbar_on_exit();
     windows_dnd::restore_windows_dnd_on_exit();
     toast_banners::restore_banners_on_exit();
+    native_osd::restore_native_osd_on_exit();
     window_preview::cleanup_window_previews();
 }
 
@@ -5072,6 +5144,8 @@ pub fn run() {
             windows_dnd::get_windows_dnd,
             toast_banners::set_windows_banners_hidden,
             toast_banners::get_windows_banners_hidden,
+            native_osd::set_native_osd_hidden,
+            native_osd::get_native_osd_hidden,
             open_settings_window,
             take_pending_settings_section,
             broadcast_settings_sync,
@@ -5931,13 +6005,18 @@ pub fn run() {
                 let mut counter = 0;
                 let mut last_drives_mask = unsafe { windows::Win32::Storage::FileSystem::GetLogicalDrives() };
                 let mut last_audio_id = String::new();
+                let mut last_mic_id = String::new();
+                let mut last_mic_muted: Option<bool> = None;
+
+                spawn_brightness_event_watcher(app_handle.clone());
                 
                 // Audio Device Initialization
-                use windows::Win32::Media::Audio::{eRender, eMultimedia, IMMDeviceEnumerator, MMDeviceEnumerator};
+                use windows::Win32::Media::Audio::{eCapture, eRender, eMultimedia, IMMDeviceEnumerator, MMDeviceEnumerator};
                 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
                 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
                 let audio_enumerator = unsafe { CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL).ok() };
                 let mut cached_volume_ctrl: Option<IAudioEndpointVolume> = None;
+                let mut cached_mic_ctrl: Option<IAudioEndpointVolume> = None;
                 if let Some(enumerator) = &audio_enumerator {
                     if let Ok(device) = unsafe { enumerator.GetDefaultAudioEndpoint(eRender, eMultimedia) } {
                         if let Ok(id) = unsafe { device.GetId() } {
@@ -5951,7 +6030,23 @@ pub fn run() {
                         }
                         cached_volume_ctrl = unsafe { device.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None).ok() };
                     }
+                    if let Ok(mic_dev) = unsafe { enumerator.GetDefaultAudioEndpoint(eCapture, eMultimedia) } {
+                        if let Ok(id) = unsafe { mic_dev.GetId() } {
+                            let ptr = id.0;
+                            if !ptr.is_null() {
+                                let mut len = 0;
+                                while unsafe { *ptr.add(len) } != 0 { len += 1; }
+                                last_mic_id = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(ptr, len) });
+                            }
+                            unsafe { windows::Win32::System::Com::CoTaskMemFree(Some(id.0 as *const std::ffi::c_void)); }
+                        }
+                        cached_mic_ctrl = unsafe { mic_dev.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None).ok() };
+                        if let Some(ref mic_ctrl) = cached_mic_ctrl {
+                            last_mic_muted = unsafe { mic_ctrl.GetMute().ok().map(|m| m.as_bool()) };
+                        }
+                    }
                 }
+                let mut last_airplane_mode: Option<bool> = Some(system_quick_state::read_airplane_mode());
                 let mut last_clipboard_seq = unsafe { windows::Win32::System::DataExchange::GetClipboardSequenceNumber() };
                 let mut last_caps_state = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(windows::Win32::UI::Input::KeyboardAndMouse::VK_CAPITAL.0 as i32) } & 1;
                 
@@ -5985,10 +6080,11 @@ pub fn run() {
                     if let Some(volume_ctrl) = &cached_volume_ctrl {
                         if let Ok(level) = unsafe { volume_ctrl.GetMasterVolumeLevelScalar() } {
                             let cur_mute = unsafe { volume_ctrl.GetMute().map(|m| m.as_bool()).unwrap_or(false) };
-                            if (level - last_volume).abs() > 0.01 && last_volume != -1.0 {
+                            if ((level - last_volume).abs() > 0.01 || cur_mute != last_muted) && last_volume != -1.0 {
+                                native_osd::notify_osd_activity();
                                 #[derive(serde::Serialize, Clone)]
-                                struct VolumePayload { level: f32 }
-                                let _ = app_handle.emit("volume-update", VolumePayload { level });
+                                struct VolumePayload { level: f32, muted: bool }
+                                let _ = app_handle.emit("volume-update", VolumePayload { level, muted: cur_mute });
                             }
                             if (level - last_volume).abs() > 0.005 || cur_mute != last_muted || last_volume == -1.0 {
                                 #[derive(serde::Serialize, Clone)]
@@ -6005,9 +6101,41 @@ pub fn run() {
                             last_muted = cur_mute;
                         }
                     }
+
+                    // Microphone Hardware/OS Mute Check (every 200ms, cached COM interface)
+                    if counter % 2 == 0 && !standby_window::is_deep_eco_active() {
+                        if let Some(mic_ctrl) = &cached_mic_ctrl {
+                            if let Ok(cur_mic_mute_b) = unsafe { mic_ctrl.GetMute() } {
+                                let cur_mic_mute = cur_mic_mute_b.as_bool();
+                                if let Some(prev_mic_mute) = last_mic_muted {
+                                    if cur_mic_mute != prev_mic_mute {
+                                        native_osd::notify_osd_activity();
+                                        #[derive(serde::Serialize, Clone)]
+                                        struct MicMutePayload { muted: bool }
+                                        let _ = app_handle.emit("mic-mute-update", MicMutePayload { muted: cur_mic_mute });
+                                    }
+                                }
+                                last_mic_muted = Some(cur_mic_mute);
+                            }
+                        }
+                    }
                     
                     if counter % 5 != 0 {
                         continue;
+                    }
+
+                    // Airplane Mode Check (every 500ms, single registry u32 read)
+                    if !standby_window::is_deep_eco_active() {
+                        let cur_airplane = system_quick_state::read_airplane_mode();
+                        if let Some(prev_airplane) = last_airplane_mode {
+                            if cur_airplane != prev_airplane {
+                                native_osd::notify_osd_activity();
+                                #[derive(serde::Serialize, Clone)]
+                                struct AirplanePayload { enabled: bool }
+                                let _ = app_handle.emit("airplane-update", AirplanePayload { enabled: cur_airplane });
+                            }
+                        }
+                        last_airplane_mode = Some(cur_airplane);
                     }
                     
                     // Battery Check (every 1 second to save CPU)
@@ -6135,6 +6263,25 @@ pub fn run() {
                                         });
                                     }
                                     last_audio_id = id_str;
+                                }
+                            }
+                            if let Ok(mic_dev) = unsafe { enumerator.GetDefaultAudioEndpoint(eCapture, eMultimedia) } {
+                                if let Ok(id) = unsafe { mic_dev.GetId() } {
+                                    let ptr = id.0;
+                                    let mut mic_id_str = String::new();
+                                    if !ptr.is_null() {
+                                        let mut len = 0;
+                                        while unsafe { *ptr.add(len) } != 0 { len += 1; }
+                                        mic_id_str = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(ptr, len) });
+                                    }
+                                    unsafe { windows::Win32::System::Com::CoTaskMemFree(Some(id.0 as *const std::ffi::c_void)); }
+                                    if cached_mic_ctrl.is_none() || mic_id_str != last_mic_id {
+                                        cached_mic_ctrl = unsafe { mic_dev.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None).ok() };
+                                        if let Some(ref mic_ctrl) = cached_mic_ctrl {
+                                            last_mic_muted = unsafe { mic_ctrl.GetMute().ok().map(|m| m.as_bool()) };
+                                        }
+                                    }
+                                    last_mic_id = mic_id_str;
                                 }
                             }
                         }

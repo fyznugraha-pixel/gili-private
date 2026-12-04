@@ -1,9 +1,15 @@
-use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU8, Ordering};
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, AtomicU8, Ordering};
+use std::sync::mpsc::{self, SyncSender};
+use std::sync::{Condvar, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::Threading::{
+    GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_HIGHEST,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    keybd_event, GetAsyncKeyState, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, VK_BACK, VK_CONTROL,
-    VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+    GetAsyncKeyState, MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT,
+    KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, VIRTUAL_KEY,
+    VK_BACK, VK_CAPITAL, VK_CONTROL, VK_LWIN, VK_MENU, VK_NUMLOCK, VK_RWIN, VK_SCROLL, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DispatchMessageW, GetMessageW, SetWindowsHookExW, TranslateMessage,
@@ -19,25 +25,341 @@ use crate::taskbar_safety::{
 
 static HOOK_HANDLE: AtomicIsize = AtomicIsize::new(0);
 static WIN_KEY_MASK: AtomicU8 = AtomicU8::new(0);
+static WIN_DEFERRED_MASK: AtomicU8 = AtomicU8::new(0);
+static WIN_DEFERRED_LAST_MS: AtomicU64 = AtomicU64::new(0);
 static WIN_KEY_INTERRUPTED: AtomicBool = AtomicBool::new(false);
 static HOTKEY_THREAD_STARTED: AtomicBool = AtomicBool::new(false);
 static KILL_SWITCH_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 static HOTKEY_APP_HANDLE: OnceLock<tauri::AppHandle> = OnceLock::new();
+static HOTKEY_EPOCH: OnceLock<Instant> = OnceLock::new();
+static HOTKEY_DISPATCH_TX: OnceLock<SyncSender<HotkeyDispatchJob>> = OnceLock::new();
+static FLYOUT_WIN_GUARD_SIGNAL: OnceLock<(Mutex<bool>, Condvar)> = OnceLock::new();
+static FLYOUT_WIN_GUARD_STARTED: AtomicBool = AtomicBool::new(false);
+
+#[derive(Clone, Copy, Debug)]
+enum HotkeyDispatchJob {
+    WinStart {
+        delay_ms: u64,
+    },
+    OpenFlyout {
+        target: &'static str,
+        log_window: &'static str,
+        delay_ms: u64,
+    },
+    ToggleGiliTray {
+        delay_ms: u64,
+    },
+    ToggleNativeTrayOverflow {
+        delay_ms: u64,
+    },
+    EmergencyKillSwitch,
+}
+
+fn flyout_win_guard_signal() -> &'static (Mutex<bool>, Condvar) {
+    FLYOUT_WIN_GUARD_SIGNAL.get_or_init(|| (Mutex::new(false), Condvar::new()))
+}
+
+/// Wakes or parks the lightweight Win-key guard while `taskbar_flyout` is visible.
+/// WebView2 child HWNDs can cause Windows 11 to bypass `WH_KEYBOARD_LL` for `VK_LWIN`;
+/// polling `GetAsyncKeyState` only while the flyout is open masks native Start within 4ms
+/// and toggles Gili Start cleanly on release, with zero idle CPU when closed.
+pub fn notify_flyout_visibility(open: bool) {
+    let (lock, cvar) = flyout_win_guard_signal();
+    let mut active = lock.lock().unwrap_or_else(|e| e.into_inner());
+    if *active != open {
+        *active = open;
+        if open {
+            cvar.notify_all();
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct FlyoutWinGuardState {
+    prev_win_down: bool,
+    tracking_solo_win: bool,
+    interrupted: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FlyoutWinGuardAction {
+    None,
+    MaskWinDown,
+    ToggleStartOnRelease,
+}
+
+fn step_flyout_win_guard(
+    state: &mut FlyoutWinGuardState,
+    win_phys_down: bool,
+    hook_tracking_win: bool,
+    other_key_down: bool,
+    use_gili_start: bool,
+) -> FlyoutWinGuardAction {
+    if !use_gili_start || hook_tracking_win {
+        state.prev_win_down = win_phys_down;
+        state.tracking_solo_win = false;
+        state.interrupted = false;
+        return FlyoutWinGuardAction::None;
+    }
+
+    let action = if win_phys_down && !state.prev_win_down {
+        state.tracking_solo_win = !other_key_down;
+        state.interrupted = other_key_down;
+        if other_key_down {
+            FlyoutWinGuardAction::None
+        } else {
+            FlyoutWinGuardAction::MaskWinDown
+        }
+    } else if win_phys_down && state.tracking_solo_win {
+        if other_key_down {
+            state.interrupted = true;
+        }
+        FlyoutWinGuardAction::None
+    } else if !win_phys_down && state.prev_win_down {
+        let should_toggle = state.tracking_solo_win && !state.interrupted && !other_key_down;
+        state.tracking_solo_win = false;
+        state.interrupted = false;
+        if should_toggle {
+            FlyoutWinGuardAction::ToggleStartOnRelease
+        } else {
+            FlyoutWinGuardAction::None
+        }
+    } else {
+        FlyoutWinGuardAction::None
+    };
+
+    state.prev_win_down = win_phys_down;
+    action
+}
+
+#[inline]
+unsafe fn is_any_other_combo_key_down() -> bool {
+    for vk in 0x08u16..=0xFEu16 {
+        if vk == VK_LWIN.0
+            || vk == VK_RWIN.0
+            || vk == VK_MASK_UNASSIGNED
+            || vk == VK_PACKET_CODE as u16
+            || vk == VK_CAPITAL.0
+            || vk == VK_NUMLOCK.0
+            || vk == VK_SCROLL.0
+        {
+            continue;
+        }
+        if is_vk_physically_down(vk) {
+            return true;
+        }
+    }
+    false
+}
+
+fn ensure_flyout_win_guard() {
+    if FLYOUT_WIN_GUARD_STARTED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let _ = std::thread::Builder::new()
+        .name("gili_flyout_win_guard".into())
+        .spawn(|| {
+            let (lock, cvar) = flyout_win_guard_signal();
+            loop {
+                {
+                    let mut active = lock.lock().unwrap_or_else(|e| e.into_inner());
+                    while !*active {
+                        active = cvar.wait(active).unwrap_or_else(|e| e.into_inner());
+                    }
+                }
+
+                let mut guard_state = FlyoutWinGuardState {
+                    prev_win_down: unsafe { is_win_physically_down() },
+                    tracking_solo_win: false,
+                    interrupted: false,
+                };
+
+                while crate::taskbar_flyout::is_flyout_open() {
+                    let win_phys = unsafe { is_win_physically_down() };
+                    let hook_tracking = WIN_KEY_MASK.load(Ordering::SeqCst) != 0
+                        || WIN_DEFERRED_MASK.load(Ordering::SeqCst) != 0;
+                    let other_down = if win_phys || guard_state.tracking_solo_win {
+                        unsafe { is_any_other_combo_key_down() }
+                    } else {
+                        false
+                    };
+                    let use_gili_start = USE_GILI_START.load(Ordering::SeqCst);
+
+                    match step_flyout_win_guard(
+                        &mut guard_state,
+                        win_phys,
+                        hook_tracking,
+                        other_down,
+                        use_gili_start,
+                    ) {
+                        FlyoutWinGuardAction::MaskWinDown => {
+                            send_mask_key_tap();
+                        }
+                        FlyoutWinGuardAction::ToggleStartOnRelease => {
+                            if crate::taskbar_flyout::is_flyout_open() {
+                                dispatch_win_start_hotkey(0);
+                            }
+                        }
+                        FlyoutWinGuardAction::None => {}
+                    }
+
+                    std::thread::sleep(Duration::from_millis(4));
+                }
+
+                let mut active = lock.lock().unwrap_or_else(|e| e.into_inner());
+                if !crate::taskbar_flyout::is_flyout_open() {
+                    *active = false;
+                }
+            }
+        });
+}
+
+fn ensure_hotkey_dispatcher() -> &'static SyncSender<HotkeyDispatchJob> {
+    HOTKEY_DISPATCH_TX.get_or_init(|| {
+        let (tx, rx) = mpsc::sync_channel::<HotkeyDispatchJob>(64);
+        let _ = std::thread::Builder::new()
+            .name("gili_taskbar_hotkey_dispatch".into())
+            .spawn(move || {
+                while let Ok(job) = rx.recv() {
+                    match job {
+                        HotkeyDispatchJob::WinStart { delay_ms } => {
+                            if delay_ms > 0 {
+                                std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+                            }
+                            crate::taskbar_flyout::open_taskbar_flyout_by_target("start");
+                            log_taskbar_event("mulai", "hotkey_trigger", "ok", None);
+                        }
+                        HotkeyDispatchJob::OpenFlyout {
+                            target,
+                            log_window,
+                            delay_ms,
+                        } => {
+                            if delay_ms > 0 {
+                                std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+                            }
+                            crate::taskbar_flyout::open_taskbar_flyout_by_target(target);
+                            log_taskbar_event(log_window, "hotkey_trigger", "ok", None);
+                        }
+                        HotkeyDispatchJob::ToggleGiliTray { delay_ms } => {
+                            if delay_ms > 0 {
+                                std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+                            }
+                            crate::taskbar_flyout::toggle_taskbar_flyout_by_target("tray");
+                            log_taskbar_event("tray_tersembunyi", "hotkey_trigger", "ok", None);
+                        }
+                        HotkeyDispatchJob::ToggleNativeTrayOverflow { delay_ms } => {
+                            if delay_ms > 0 {
+                                std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+                            }
+                            crate::windows_tray_overflow::toggle_native_system_tray_overflow(
+                                None,
+                                1.0,
+                                Some("bottom".to_string()),
+                            );
+                            log_taskbar_event("tray_tersembunyi", "hotkey_trigger", "ok", None);
+                        }
+                        HotkeyDispatchJob::EmergencyKillSwitch => {
+                            trigger_emergency_kill_switch(HOTKEY_APP_HANDLE.get());
+                            KILL_SWITCH_IN_FLIGHT.store(false, Ordering::SeqCst);
+                        }
+                    }
+                }
+            });
+        tx
+    })
+}
+
+#[inline]
+fn enqueue_hotkey_job(job: HotkeyDispatchJob) {
+    if let Some(tx) = HOTKEY_DISPATCH_TX.get() {
+        let _ = tx.try_send(job);
+    }
+}
 
 const BIT_LWIN: u8 = 1;
 const BIT_RWIN: u8 = 2;
+const DEFERRED_WIN_STALE_MS: u64 = 4000;
+
+fn hotkey_now_ms() -> u64 {
+    HOTKEY_EPOCH.get_or_init(Instant::now).elapsed().as_millis() as u64 + 1
+}
+
+const GILI_HOTKEY_EXTRA_INFO: usize = 0x4749_4C49; // "GILI"
+const VK_MASK_UNASSIGNED: u16 = 0xE8;
+const VK_PACKET_CODE: u32 = 0xE7;
+const VK_OEM_NONE_CODE: u32 = 0xFF;
+
+#[inline]
+fn is_ignorable_non_combo_vk(vk: u32) -> bool {
+    vk == 0 || vk == VK_MASK_UNASSIGNED as u32 || vk == VK_PACKET_CODE || vk == VK_OEM_NONE_CODE
+}
 
 const VK_S_CODE: u32 = 0x53;
 const VK_A_CODE: u32 = 0x41;
 const VK_B_CODE: u32 = 0x42;
 const VK_N_CODE: u32 = 0x4E;
 const VK_V_CODE: u32 = 0x56;
-const VK_NEUTRAL_UNASSIGNED: u8 = 0xE8;
+const VK_VOLUME_MUTE_CODE: u32 = 0xAD;
+const VK_VOLUME_DOWN_CODE: u32 = 0xAE;
+const VK_VOLUME_UP_CODE: u32 = 0xAF;
 
-fn inject_neutral_key() {
+#[inline]
+fn make_key_input(vk: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
+    let scan = unsafe { MapVirtualKeyW(vk as u32, MAPVK_VK_TO_VSC) as u16 };
+    INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: VIRTUAL_KEY(vk),
+                wScan: scan,
+                dwFlags: flags,
+                time: 0,
+                dwExtraInfo: GILI_HOTKEY_EXTRA_INFO,
+            },
+        },
+    }
+}
+
+/// Replays deferred Win key-down(s) into Windows right before a non-Gili combo key (e.g. Win+D/E/Tab/L)
+/// passes through so all native Windows shortcuts work seamlessly.
+fn send_win_key_down_replay(deferred_mask: u8) {
+    let mut inputs = [INPUT::default(); 2];
+    let mut count = 0usize;
+    if (deferred_mask & BIT_LWIN) != 0 {
+        inputs[count] = make_key_input(VK_LWIN.0, KEYEVENTF_EXTENDEDKEY);
+        count += 1;
+    }
+    if (deferred_mask & BIT_RWIN) != 0 {
+        inputs[count] = make_key_input(VK_RWIN.0, KEYEVENTF_EXTENDEDKEY);
+        count += 1;
+    }
+    if count > 0 {
+        unsafe {
+            SendInput(&inputs[..count], std::mem::size_of::<INPUT>() as i32);
+        }
+    }
+}
+
+/// Masks an already-passed Win press with an unassigned VK (0xE8) tap so releasing Win later never opens native Start.
+fn send_mask_key_tap() {
+    let inputs = [
+        make_key_input(VK_MASK_UNASSIGNED, KEYBD_EVENT_FLAGS(0)),
+        make_key_input(VK_MASK_UNASSIGNED, KEYEVENTF_KEYUP),
+    ];
     unsafe {
-        keybd_event(VK_NEUTRAL_UNASSIGNED, 0, KEYBD_EVENT_FLAGS(0), 0);
-        keybd_event(VK_NEUTRAL_UNASSIGNED, 0, KEYEVENTF_KEYUP, 0);
+        SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+    }
+}
+
+/// Fallback release when Win key-down had already reached Windows before solo release.
+fn send_masked_win_release(win_vk: u16) {
+    let inputs = [
+        make_key_input(VK_MASK_UNASSIGNED, KEYBD_EVENT_FLAGS(0)),
+        make_key_input(VK_MASK_UNASSIGNED, KEYEVENTF_KEYUP),
+        make_key_input(win_vk, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP),
+    ];
+    unsafe {
+        SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
     }
 }
 
@@ -51,25 +373,22 @@ unsafe fn is_win_physically_down() -> bool {
     is_vk_physically_down(VK_LWIN.0) || is_vk_physically_down(VK_RWIN.0)
 }
 
-fn dispatch_win_start_hotkey() {
-    std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(8));
-        crate::taskbar_flyout::open_taskbar_flyout_by_target("start");
-        log_taskbar_event("mulai", "hotkey_trigger", "ok", None);
-    });
+fn dispatch_win_start_hotkey(delay_ms: u64) {
+    enqueue_hotkey_job(HotkeyDispatchJob::WinStart { delay_ms });
 }
 
-fn dispatch_hotkey_flyout(target: &'static str, log_window: &'static str) {
-    std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(10));
-        crate::taskbar_flyout::open_taskbar_flyout_by_target(target);
-        log_taskbar_event(log_window, "hotkey_trigger", "ok", None);
+fn dispatch_hotkey_flyout(target: &'static str, log_window: &'static str, delay_ms: u64) {
+    enqueue_hotkey_job(HotkeyDispatchJob::OpenFlyout {
+        target,
+        log_window,
+        delay_ms,
     });
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct HotkeyState {
     win_key_mask: u8,
+    win_deferred_mask: u8,
     win_key_interrupted: bool,
 }
 
@@ -82,6 +401,7 @@ impl HotkeyState {
     fn lwin_down(interrupted: bool) -> Self {
         Self {
             win_key_mask: BIT_LWIN,
+            win_deferred_mask: 0,
             win_key_interrupted: interrupted,
         }
     }
@@ -123,15 +443,26 @@ impl HotkeyFlags {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum HotkeyAction {
     PassThrough,
+    SwallowOnly,
+    FlushDeferredWinAndPassThrough {
+        deferred_mask: u8,
+    },
     TriggerEmergencyKillSwitch,
-    WinKeyDownInjectNeutralDelayed,
-    WinSoloStart,
+    WinSoloStart {
+        vk: u16,
+        was_deferred: bool,
+    },
     OpenFlyout {
         target: &'static str,
         log_window: &'static str,
+        needs_mask_tap: bool,
     },
-    ToggleGiliTray,
-    ToggleNativeTrayOverflow,
+    ToggleGiliTray {
+        needs_mask_tap: bool,
+    },
+    ToggleNativeTrayOverflow {
+        needs_mask_tap: bool,
+    },
 }
 
 impl HotkeyAction {
@@ -139,10 +470,12 @@ impl HotkeyAction {
     fn suppresses_event(self) -> bool {
         matches!(
             self,
-            Self::TriggerEmergencyKillSwitch
+            Self::SwallowOnly
+                | Self::TriggerEmergencyKillSwitch
+                | Self::WinSoloStart { .. }
                 | Self::OpenFlyout { .. }
-                | Self::ToggleGiliTray
-                | Self::ToggleNativeTrayOverflow
+                | Self::ToggleGiliTray { .. }
+                | Self::ToggleNativeTrayOverflow { .. }
         )
     }
 }
@@ -172,8 +505,8 @@ fn evaluate_hotkey_event(
         };
         let extra_mod = mods.ctrl || mods.alt || mods.shift;
         if is_down {
-            // Reconcile stuck mask when Win release happened on secure desktop (Lock Screen / UAC).
-            if state.is_win_down() && !mods.win_physically_down {
+            // Reconcile stuck mask only when Win was NOT deferred (deferred Win is hidden from GetAsyncKeyState).
+            if state.is_win_down() && state.win_deferred_mask == 0 && !mods.win_physically_down {
                 state.win_key_mask = 0;
                 state.win_key_interrupted = false;
             }
@@ -181,35 +514,59 @@ fn evaluate_hotkey_event(
             state.win_key_mask |= win_bit;
             if !was_down {
                 state.win_key_interrupted = extra_mod;
-                if !extra_mod && flags.use_gili_start {
-                    return HotkeyAction::WinKeyDownInjectNeutralDelayed;
+                // Defer Win key-down while Gili Start is active so solo Win presses never reach Windows Shell.
+                if flags.use_gili_start && !extra_mod {
+                    state.win_deferred_mask |= win_bit;
+                    return HotkeyAction::SwallowOnly;
                 }
-            } else if extra_mod {
-                state.win_key_interrupted = true;
+            } else {
+                if extra_mod {
+                    state.win_key_interrupted = true;
+                }
+                if (state.win_deferred_mask & win_bit) != 0 {
+                    return HotkeyAction::SwallowOnly;
+                }
+                if state.win_deferred_mask != 0 && !state.win_key_interrupted && flags.use_gili_start {
+                    state.win_deferred_mask |= win_bit;
+                    return HotkeyAction::SwallowOnly;
+                }
             }
         } else if is_up {
             let was_down = state.is_win_down();
+            let bit_was_deferred = (state.win_deferred_mask & win_bit) != 0;
             state.win_key_mask &= !win_bit;
+            state.win_deferred_mask &= !win_bit;
             if !state.is_win_down() {
                 let interrupted = state.win_key_interrupted || extra_mod;
                 state.win_key_interrupted = false;
 
                 // Solo Win key released without any modifier or other key pressed in between
                 if was_down && !interrupted && flags.use_gili_start {
-                    return HotkeyAction::WinSoloStart;
+                    return HotkeyAction::WinSoloStart {
+                        vk: vk as u16,
+                        was_deferred: bit_was_deferred,
+                    };
                 }
+            }
+            if bit_was_deferred {
+                return HotkeyAction::SwallowOnly;
             }
         }
     } else if state.is_win_down() {
-        if !mods.win_physically_down {
+        if state.win_deferred_mask == 0 && !mods.win_physically_down {
             state.win_key_mask = 0;
             state.win_key_interrupted = false;
+            return HotkeyAction::PassThrough;
+        }
+
+        if is_ignorable_non_combo_vk(vk) {
             return HotkeyAction::PassThrough;
         }
 
         if is_down {
             state.win_key_interrupted = true;
             let no_extra_mods = !mods.ctrl && !mods.alt && !mods.shift;
+            let needs_mask_tap = state.win_deferred_mask == 0;
 
             // Win + S (Cari)
             if vk == VK_S_CODE && no_extra_mods {
@@ -217,6 +574,7 @@ fn evaluate_hotkey_event(
                     return HotkeyAction::OpenFlyout {
                         target: "search",
                         log_window: "cari",
+                        needs_mask_tap,
                     };
                 }
             }
@@ -226,16 +584,17 @@ fn evaluate_hotkey_event(
                     return HotkeyAction::OpenFlyout {
                         target: "quickSettings",
                         log_window: "pengaturan_cepat",
+                        needs_mask_tap,
                     };
                 }
             }
             // Win + B (Hidden System Tray)
             else if vk == VK_B_CODE && no_extra_mods {
                 if flags.use_gili_tray {
-                    return HotkeyAction::ToggleGiliTray;
+                    return HotkeyAction::ToggleGiliTray { needs_mask_tap };
                 }
                 if flags.taskbar_hidden {
-                    return HotkeyAction::ToggleNativeTrayOverflow;
+                    return HotkeyAction::ToggleNativeTrayOverflow { needs_mask_tap };
                 }
             }
             // Win + N (Notifikasi + Kalender)
@@ -244,6 +603,7 @@ fn evaluate_hotkey_event(
                     return HotkeyAction::OpenFlyout {
                         target: "notificationsCalendar",
                         log_window: "notifikasi_kalender",
+                        needs_mask_tap,
                     };
                 }
             }
@@ -253,8 +613,16 @@ fn evaluate_hotkey_event(
                     return HotkeyAction::OpenFlyout {
                         target: "volume",
                         log_window: "output_suara",
+                        needs_mask_tap,
                     };
                 }
+            }
+
+            // Native Windows combo (Win+D/E/Tab/L/Shift+S/Ctrl+D/etc.): replay deferred Win DOWN first.
+            if state.win_deferred_mask != 0 {
+                let deferred_mask = state.win_deferred_mask;
+                state.win_deferred_mask = 0;
+                return HotkeyAction::FlushDeferredWinAndPassThrough { deferred_mask };
             }
         }
     }
@@ -273,14 +641,22 @@ unsafe extern "system" fn low_level_keyboard_proc(
 
     let kbd = *(lparam.0 as *const KBDLLHOOKSTRUCT);
     const LLKHF_INJECTED_FLAG: u32 = 0x10;
-    if (kbd.flags.0 & LLKHF_INJECTED_FLAG) != 0 {
+    if (kbd.flags.0 & LLKHF_INJECTED_FLAG) != 0 || kbd.dwExtraInfo == GILI_HOTKEY_EXTRA_INFO {
         return CallNextHookEx(None, n_code, wparam, lparam);
     }
 
     let vk = kbd.vkCode;
     let msg = wparam.0 as u32;
-    let is_down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
     let is_win_key = vk == VK_LWIN.0 as u32 || vk == VK_RWIN.0 as u32;
+    let is_down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
+    if is_down
+        && matches!(
+            vk,
+            VK_VOLUME_MUTE_CODE | VK_VOLUME_DOWN_CODE | VK_VOLUME_UP_CODE
+        )
+    {
+        crate::native_osd::notify_osd_activity();
+    }
     let win_mask_now = WIN_KEY_MASK.load(Ordering::SeqCst);
     let win_down_now = win_mask_now != 0;
 
@@ -296,64 +672,81 @@ unsafe extern "system" fn low_level_keyboard_proc(
     };
 
     let flags = HotkeyFlags::from_atomics();
+    let mut win_deferred_now = WIN_DEFERRED_MASK.load(Ordering::SeqCst);
+    let mut win_mask_effective = win_mask_now;
+    let mut win_interrupted_effective = WIN_KEY_INTERRUPTED.load(Ordering::SeqCst);
+    if win_deferred_now != 0 && (!is_win_key || is_down) {
+        let last_ms = WIN_DEFERRED_LAST_MS.load(Ordering::SeqCst);
+        if last_ms != 0 && hotkey_now_ms().saturating_sub(last_ms) > DEFERRED_WIN_STALE_MS {
+            win_deferred_now = 0;
+            win_mask_effective = 0;
+            win_interrupted_effective = false;
+        }
+    }
     let mut state = HotkeyState {
-        win_key_mask: win_mask_now,
-        win_key_interrupted: WIN_KEY_INTERRUPTED.load(Ordering::SeqCst),
+        win_key_mask: win_mask_effective,
+        win_deferred_mask: win_deferred_now,
+        win_key_interrupted: win_interrupted_effective,
     };
     let action = evaluate_hotkey_event(&mut state, vk, msg, mods, flags);
     WIN_KEY_MASK.store(state.win_key_mask, Ordering::SeqCst);
+    WIN_DEFERRED_MASK.store(state.win_deferred_mask, Ordering::SeqCst);
+    if state.win_deferred_mask != 0 && is_win_key && is_down {
+        WIN_DEFERRED_LAST_MS.store(hotkey_now_ms(), Ordering::SeqCst);
+    } else if state.win_deferred_mask == 0 {
+        WIN_DEFERRED_LAST_MS.store(0, Ordering::SeqCst);
+    }
     WIN_KEY_INTERRUPTED.store(state.win_key_interrupted, Ordering::SeqCst);
 
     match action {
+        HotkeyAction::SwallowOnly => {
+            return LRESULT(1);
+        }
+        HotkeyAction::FlushDeferredWinAndPassThrough { deferred_mask } => {
+            send_win_key_down_replay(deferred_mask);
+        }
         HotkeyAction::TriggerEmergencyKillSwitch => {
             if !KILL_SWITCH_IN_FLIGHT.swap(true, Ordering::SeqCst) {
-                std::thread::spawn(|| {
-                    trigger_emergency_kill_switch(HOTKEY_APP_HANDLE.get());
-                    KILL_SWITCH_IN_FLIGHT.store(false, Ordering::SeqCst);
-                });
+                enqueue_hotkey_job(HotkeyDispatchJob::EmergencyKillSwitch);
             }
             return LRESULT(1); // Suppress event without blocking WH_KEYBOARD_LL
         }
-        HotkeyAction::WinKeyDownInjectNeutralDelayed => {
-            std::thread::spawn(|| {
-                std::thread::sleep(std::time::Duration::from_millis(2));
-                if WIN_KEY_MASK.load(Ordering::SeqCst) != 0
-                    && !WIN_KEY_INTERRUPTED.load(Ordering::SeqCst)
-                {
-                    inject_neutral_key();
-                }
-            });
-        }
-        HotkeyAction::WinSoloStart => {
-            // Inject neutral key before forwarding physical Win key-up so Windows suppresses native Start
-            // without ever losing the hardware Win release event.
-            inject_neutral_key();
-            dispatch_win_start_hotkey();
-        }
-        HotkeyAction::OpenFlyout { target, log_window } => {
-            inject_neutral_key();
-            dispatch_hotkey_flyout(target, log_window);
+        HotkeyAction::WinSoloStart {
+            vk: win_vk,
+            was_deferred,
+        } => {
+            if !was_deferred {
+                send_masked_win_release(win_vk);
+            }
+            dispatch_win_start_hotkey(if was_deferred { 0 } else { 10 });
             return LRESULT(1);
         }
-        HotkeyAction::ToggleGiliTray => {
-            inject_neutral_key();
-            std::thread::spawn(move || {
-                std::thread::sleep(std::time::Duration::from_millis(10));
-                crate::taskbar_flyout::toggle_taskbar_flyout_by_target("tray");
-                log_taskbar_event("tray_tersembunyi", "hotkey_trigger", "ok", None);
+        HotkeyAction::OpenFlyout {
+            target,
+            log_window,
+            needs_mask_tap,
+        } => {
+            if needs_mask_tap {
+                send_mask_key_tap();
+            }
+            dispatch_hotkey_flyout(target, log_window, if needs_mask_tap { 10 } else { 0 });
+            return LRESULT(1);
+        }
+        HotkeyAction::ToggleGiliTray { needs_mask_tap } => {
+            if needs_mask_tap {
+                send_mask_key_tap();
+            }
+            enqueue_hotkey_job(HotkeyDispatchJob::ToggleGiliTray {
+                delay_ms: if needs_mask_tap { 10 } else { 0 },
             });
             return LRESULT(1);
         }
-        HotkeyAction::ToggleNativeTrayOverflow => {
-            inject_neutral_key();
-            std::thread::spawn(move || {
-                std::thread::sleep(std::time::Duration::from_millis(10));
-                crate::windows_tray_overflow::toggle_native_system_tray_overflow(
-                    None,
-                    1.0,
-                    Some("bottom".to_string()),
-                );
-                log_taskbar_event("tray_tersembunyi", "hotkey_trigger", "ok", None);
+        HotkeyAction::ToggleNativeTrayOverflow { needs_mask_tap } => {
+            if needs_mask_tap {
+                send_mask_key_tap();
+            }
+            enqueue_hotkey_job(HotkeyDispatchJob::ToggleNativeTrayOverflow {
+                delay_ms: if needs_mask_tap { 10 } else { 0 },
             });
             return LRESULT(1);
         }
@@ -370,10 +763,15 @@ pub fn init_taskbar_hotkey_layer(app_handle: tauri::AppHandle) {
         return;
     }
 
+    // Pre-spawn persistent dispatcher & flyout Win-key guard.
+    let _ = ensure_hotkey_dispatcher();
+    ensure_flyout_win_guard();
+
     std::thread::Builder::new()
         .name("gili_taskbar_hotkey_hook".into())
         .spawn(|| {
             unsafe {
+                let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
                 let hook = match SetWindowsHookExW(
                     WH_KEYBOARD_LL,
                     Some(low_level_keyboard_proc),
@@ -541,52 +939,72 @@ mod tests {
     #[test]
     fn test_hotkey_wm_keyup_while_win_down_does_not_interrupt_solo_start() {
         let flags = all_gili_flags(true);
+        let win_deferred_mods = ModifierState::default();
         let win_held = ModifierState {
             win_physically_down: true,
             ..Default::default()
         };
         let mut state = HotkeyState::default();
 
-        let down = evaluate_hotkey_event(&mut state, VK_LWIN.0 as u32, WM_KEYDOWN, ModifierState::default(), flags);
-        assert_eq!(down, HotkeyAction::WinKeyDownInjectNeutralDelayed);
+        // With use_gili_start enabled, Win DOWN is deferred (swallowed) so Windows never arms Start.
+        let down = evaluate_hotkey_event(&mut state, VK_LWIN.0 as u32, WM_KEYDOWN, win_deferred_mods, flags);
+        assert_eq!(down, HotkeyAction::SwallowOnly);
+        assert!(down.suppresses_event());
         assert!(state.is_win_down());
+        assert_eq!(state.win_deferred_mask, BIT_LWIN);
         assert!(!state.win_key_interrupted);
 
-        // Prior key's WM_KEYUP / WM_SYSKEYUP arriving while Win is held must not mark interrupted.
+        // Key-repeat Win DOWN while deferred must stay swallowed even though GetAsyncKeyState is false.
+        let repeat = evaluate_hotkey_event(&mut state, VK_LWIN.0 as u32, WM_KEYDOWN, win_deferred_mods, flags);
+        assert_eq!(repeat, HotkeyAction::SwallowOnly);
+        assert_eq!(state.win_deferred_mask, BIT_LWIN);
+
+        // Prior key's WM_KEYUP / WM_SYSKEYUP arriving while Win is held must not mark interrupted or flush Win.
         assert_eq!(
-            evaluate_hotkey_event(&mut state, VK_N_CODE, WM_KEYUP, win_held, flags),
+            evaluate_hotkey_event(&mut state, VK_N_CODE, WM_KEYUP, win_deferred_mods, flags),
             HotkeyAction::PassThrough
         );
         assert!(!state.win_key_interrupted);
+        assert_eq!(state.win_deferred_mask, BIT_LWIN);
         assert_eq!(
-            evaluate_hotkey_event(&mut state, 0x43, WM_SYSKEYUP, win_held, flags),
+            evaluate_hotkey_event(&mut state, 0x43, WM_SYSKEYUP, win_deferred_mods, flags),
             HotkeyAction::PassThrough
         );
         assert!(!state.win_key_interrupted);
 
-        let up = evaluate_hotkey_event(&mut state, VK_LWIN.0 as u32, WM_KEYUP, ModifierState::default(), flags);
-        assert_eq!(up, HotkeyAction::WinSoloStart);
-        assert!(!up.suppresses_event());
+        let up = evaluate_hotkey_event(&mut state, VK_LWIN.0 as u32, WM_KEYUP, win_deferred_mods, flags);
+        assert_eq!(
+            up,
+            HotkeyAction::WinSoloStart {
+                vk: VK_LWIN.0,
+                was_deferred: true,
+            }
+        );
+        assert!(up.suppresses_event());
         assert!(!state.is_win_down());
+        assert_eq!(state.win_deferred_mask, 0);
         assert!(!state.win_key_interrupted);
 
-        // Pressing another key down interrupts solo Win start; repeated Win down keeps interrupted=true.
+        // Pressing a non-Gili key down flushes deferred Win DOWN so native Win+* combos work.
         assert_eq!(
-            evaluate_hotkey_event(&mut state, VK_RWIN.0 as u32, WM_KEYDOWN, ModifierState::default(), flags),
-            HotkeyAction::WinKeyDownInjectNeutralDelayed
+            evaluate_hotkey_event(&mut state, VK_RWIN.0 as u32, WM_KEYDOWN, win_deferred_mods, flags),
+            HotkeyAction::SwallowOnly
         );
         assert_eq!(
-            evaluate_hotkey_event(&mut state, 0x43, WM_KEYDOWN, win_held, flags),
-            HotkeyAction::PassThrough
+            evaluate_hotkey_event(&mut state, 0x43, WM_KEYDOWN, win_deferred_mods, flags),
+            HotkeyAction::FlushDeferredWinAndPassThrough {
+                deferred_mask: BIT_RWIN,
+            }
         );
         assert!(state.win_key_interrupted);
+        assert_eq!(state.win_deferred_mask, 0);
         assert_eq!(
             evaluate_hotkey_event(&mut state, VK_RWIN.0 as u32, WM_KEYDOWN, win_held, flags),
             HotkeyAction::PassThrough
         );
         assert!(state.win_key_interrupted);
         assert_eq!(
-            evaluate_hotkey_event(&mut state, VK_RWIN.0 as u32, WM_KEYUP, ModifierState::default(), flags),
+            evaluate_hotkey_event(&mut state, VK_RWIN.0 as u32, WM_KEYUP, win_deferred_mods, flags),
             HotkeyAction::PassThrough
         );
         assert!(!state.is_win_down());
@@ -606,6 +1024,7 @@ mod tests {
                 HotkeyAction::OpenFlyout {
                     target: "notificationsCalendar",
                     log_window: "notifikasi_kalender",
+                    needs_mask_tap: true,
                 },
             ),
             (
@@ -613,14 +1032,16 @@ mod tests {
                 HotkeyAction::OpenFlyout {
                     target: "quickSettings",
                     log_window: "pengaturan_cepat",
+                    needs_mask_tap: true,
                 },
             ),
-            (VK_B_CODE, HotkeyAction::ToggleGiliTray),
+            (VK_B_CODE, HotkeyAction::ToggleGiliTray { needs_mask_tap: true }),
             (
                 VK_S_CODE,
                 HotkeyAction::OpenFlyout {
                     target: "search",
                     log_window: "cari",
+                    needs_mask_tap: true,
                 },
             ),
         ];
@@ -658,13 +1079,36 @@ mod tests {
             }
         }
 
+        // When Win DOWN was deferred, Win+S needs no mask tap and releasing Win is also swallowed cleanly.
+        let mut deferred_state = HotkeyState::default();
+        assert_eq!(
+            evaluate_hotkey_event(&mut deferred_state, VK_LWIN.0 as u32, WM_KEYDOWN, ModifierState::default(), all_gili_flags(true)),
+            HotkeyAction::SwallowOnly
+        );
+        assert_eq!(
+            evaluate_hotkey_event(&mut deferred_state, VK_S_CODE, WM_KEYDOWN, ModifierState::default(), all_gili_flags(true)),
+            HotkeyAction::OpenFlyout {
+                target: "search",
+                log_window: "cari",
+                needs_mask_tap: false,
+            }
+        );
+        assert_eq!(
+            evaluate_hotkey_event(&mut deferred_state, VK_LWIN.0 as u32, WM_KEYUP, ModifierState::default(), all_gili_flags(true)),
+            HotkeyAction::SwallowOnly
+        );
+        assert!(!deferred_state.is_win_down());
+
         // Win+B falls back to native tray overflow only when taskbar is hidden and USE_GILI_TRAY is false
         let mut state_hidden = HotkeyState::lwin_down(false);
         let mut flags_hidden = all_gili_flags(false);
         flags_hidden.taskbar_hidden = true;
         let hidden_action =
             evaluate_hotkey_event(&mut state_hidden, VK_B_CODE, WM_KEYDOWN, win_held, flags_hidden);
-        assert_eq!(hidden_action, HotkeyAction::ToggleNativeTrayOverflow);
+        assert_eq!(
+            hidden_action,
+            HotkeyAction::ToggleNativeTrayOverflow { needs_mask_tap: true }
+        );
         assert!(hidden_action.suppresses_event());
 
         // Verify HotkeyFlags::from_atomics mirrors USE_GILI_* atomics
@@ -709,6 +1153,7 @@ mod tests {
             HotkeyAction::OpenFlyout {
                 target: "volume",
                 log_window: "output_suara",
+                needs_mask_tap: true,
             }
         );
         assert!(action.suppresses_event());
@@ -785,6 +1230,7 @@ mod tests {
             HotkeyAction::PassThrough
         );
         assert!(state.is_win_down());
+        assert_eq!(state.win_deferred_mask, 0);
         assert_eq!(
             evaluate_hotkey_event(&mut state, VK_LWIN.0 as u32, WM_KEYUP, ModifierState::default(), flags_off),
             HotkeyAction::PassThrough
@@ -795,55 +1241,139 @@ mod tests {
     #[test]
     fn test_hotkey_lwin_and_rwin_held_simultaneously() {
         let flags = all_gili_flags(true);
-        let win_held = ModifierState {
-            win_physically_down: true,
-            ..Default::default()
-        };
+        let no_mods = ModifierState::default();
         let mut state = HotkeyState::default();
 
         assert_eq!(
-            evaluate_hotkey_event(&mut state, VK_LWIN.0 as u32, WM_KEYDOWN, ModifierState::default(), flags),
-            HotkeyAction::WinKeyDownInjectNeutralDelayed
+            evaluate_hotkey_event(&mut state, VK_LWIN.0 as u32, WM_KEYDOWN, no_mods, flags),
+            HotkeyAction::SwallowOnly
         );
         assert_eq!(
-            evaluate_hotkey_event(&mut state, VK_RWIN.0 as u32, WM_KEYDOWN, win_held, flags),
-            HotkeyAction::PassThrough
-        );
-        assert!(state.is_win_down());
-
-        // Releasing LWin while RWin remains held must keep Win active and not fire solo Start yet
-        assert_eq!(
-            evaluate_hotkey_event(&mut state, VK_LWIN.0 as u32, WM_KEYUP, win_held, flags),
-            HotkeyAction::PassThrough
+            evaluate_hotkey_event(&mut state, VK_RWIN.0 as u32, WM_KEYDOWN, no_mods, flags),
+            HotkeyAction::SwallowOnly
         );
         assert!(state.is_win_down());
+        assert_eq!(state.win_deferred_mask, BIT_LWIN | BIT_RWIN);
+
+        // Releasing LWin while RWin remains held must swallow deferred LWin UP and not fire solo Start yet
+        assert_eq!(
+            evaluate_hotkey_event(&mut state, VK_LWIN.0 as u32, WM_KEYUP, no_mods, flags),
+            HotkeyAction::SwallowOnly
+        );
+        assert!(state.is_win_down());
+        assert_eq!(state.win_deferred_mask, BIT_RWIN);
 
         assert_eq!(
-            evaluate_hotkey_event(&mut state, VK_N_CODE, WM_KEYDOWN, win_held, flags),
+            evaluate_hotkey_event(&mut state, VK_N_CODE, WM_KEYDOWN, no_mods, flags),
             HotkeyAction::OpenFlyout {
                 target: "notificationsCalendar",
                 log_window: "notifikasi_kalender",
+                needs_mask_tap: false,
             }
         );
         assert_eq!(
-            evaluate_hotkey_event(&mut state, VK_RWIN.0 as u32, WM_KEYUP, ModifierState::default(), flags),
-            HotkeyAction::PassThrough
+            evaluate_hotkey_event(&mut state, VK_RWIN.0 as u32, WM_KEYUP, no_mods, flags),
+            HotkeyAction::SwallowOnly
         );
         assert!(!state.is_win_down());
 
         // Without interrupting key, solo Start fires only after both Win keys release
         let mut solo_state = HotkeyState::default();
-        evaluate_hotkey_event(&mut solo_state, VK_LWIN.0 as u32, WM_KEYDOWN, ModifierState::default(), flags);
-        evaluate_hotkey_event(&mut solo_state, VK_RWIN.0 as u32, WM_KEYDOWN, win_held, flags);
+        evaluate_hotkey_event(&mut solo_state, VK_LWIN.0 as u32, WM_KEYDOWN, no_mods, flags);
+        evaluate_hotkey_event(&mut solo_state, VK_RWIN.0 as u32, WM_KEYDOWN, no_mods, flags);
         assert_eq!(
-            evaluate_hotkey_event(&mut solo_state, VK_LWIN.0 as u32, WM_KEYUP, win_held, flags),
-            HotkeyAction::PassThrough
+            evaluate_hotkey_event(&mut solo_state, VK_LWIN.0 as u32, WM_KEYUP, no_mods, flags),
+            HotkeyAction::SwallowOnly
         );
         assert!(solo_state.is_win_down());
         assert_eq!(
-            evaluate_hotkey_event(&mut solo_state, VK_RWIN.0 as u32, WM_KEYUP, ModifierState::default(), flags),
-            HotkeyAction::WinSoloStart
+            evaluate_hotkey_event(&mut solo_state, VK_RWIN.0 as u32, WM_KEYUP, no_mods, flags),
+            HotkeyAction::WinSoloStart {
+                vk: VK_RWIN.0,
+                was_deferred: true,
+            }
         );
         assert!(!solo_state.is_win_down());
+    }
+
+    #[test]
+    fn test_hotkey_ignores_spurious_non_combo_vks_while_win_deferred() {
+        let flags = all_gili_flags(true);
+        let no_mods = ModifierState::default();
+        let mut state = HotkeyState::default();
+
+        assert_eq!(
+            evaluate_hotkey_event(&mut state, VK_LWIN.0 as u32, WM_KEYDOWN, no_mods, flags),
+            HotkeyAction::SwallowOnly
+        );
+        for noise_vk in [0, VK_MASK_UNASSIGNED as u32, VK_PACKET_CODE, VK_OEM_NONE_CODE] {
+            assert_eq!(
+                evaluate_hotkey_event(&mut state, noise_vk, WM_KEYDOWN, no_mods, flags),
+                HotkeyAction::PassThrough
+            );
+            assert_eq!(state.win_deferred_mask, BIT_LWIN);
+            assert!(!state.win_key_interrupted);
+        }
+        assert_eq!(
+            evaluate_hotkey_event(&mut state, VK_LWIN.0 as u32, WM_KEYUP, no_mods, flags),
+            HotkeyAction::WinSoloStart {
+                vk: VK_LWIN.0,
+                was_deferred: true,
+            }
+        );
+        assert!(!state.is_win_down());
+    }
+
+    #[test]
+    fn test_flyout_win_guard_masks_and_toggles_solo_win_but_allows_combos() {
+        let mut st = FlyoutWinGuardState::default();
+
+        // Solo Win press when WH_KEYBOARD_LL was bypassed by WebView2 focus
+        assert_eq!(
+            step_flyout_win_guard(&mut st, true, false, false, true),
+            FlyoutWinGuardAction::MaskWinDown
+        );
+        assert_eq!(
+            step_flyout_win_guard(&mut st, true, false, false, true),
+            FlyoutWinGuardAction::None
+        );
+        assert_eq!(
+            step_flyout_win_guard(&mut st, false, false, false, true),
+            FlyoutWinGuardAction::ToggleStartOnRelease
+        );
+
+        // Combo (e.g. Win+E / Win+Shift+S): masks solo Start on Win DOWN, does not toggle on UP
+        assert_eq!(
+            step_flyout_win_guard(&mut st, true, false, false, true),
+            FlyoutWinGuardAction::MaskWinDown
+        );
+        assert_eq!(
+            step_flyout_win_guard(&mut st, true, false, true, true),
+            FlyoutWinGuardAction::None
+        );
+        assert_eq!(
+            step_flyout_win_guard(&mut st, false, false, false, true),
+            FlyoutWinGuardAction::None
+        );
+
+        // When WH_KEYBOARD_LL is actively tracking Win, guard stays completely out of the way
+        assert_eq!(
+            step_flyout_win_guard(&mut st, true, true, false, true),
+            FlyoutWinGuardAction::None
+        );
+        assert_eq!(
+            step_flyout_win_guard(&mut st, false, false, false, true),
+            FlyoutWinGuardAction::None
+        );
+
+        // Disabled use_gili_start never interferes
+        assert_eq!(
+            step_flyout_win_guard(&mut st, true, false, false, false),
+            FlyoutWinGuardAction::None
+        );
+        assert_eq!(
+            step_flyout_win_guard(&mut st, false, false, false, false),
+            FlyoutWinGuardAction::None
+        );
     }
 }

@@ -296,7 +296,7 @@ export const StartMenuView: React.FC<StartMenuViewProps> = ({
           </Tooltip>
 
           {showPowerMenu && (
-            <div className="absolute right-0 bottom-10 w-44 rounded-xl bg-[var(--taskbar-card)] border border-[var(--taskbar-separator)] shadow-xl p-1 z-50">
+            <div className="absolute right-0 bottom-10 w-44 rounded-xl bg-[var(--taskbar-popover)] backdrop-blur-xl border border-[var(--taskbar-separator)] shadow-xl p-1 z-50">
               <button
                 type="button"
                 onClick={() => handlePowerAction("lock")}

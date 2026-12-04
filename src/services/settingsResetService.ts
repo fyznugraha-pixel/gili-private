@@ -64,6 +64,7 @@ const LOCAL_SETTING_KEYS: readonly string[] = [
   "gili_miniplayer_fade_opacity",
   "notch_lyrics_provider",
   "notch_lyrics_offset",
+  "island_hide_native_osd",
 ];
 
 // Preference keys persisted inside settings.json (keeps ai_provider_keys intact).
@@ -76,6 +77,7 @@ const SETTINGS_STORE_KEYS: readonly string[] = [
   "greeting_name_mode",
   "custom_greeting_name",
   "opt_volume",
+  "opt_hide_native_osd",
   "opt_clipboard",
   "opt_ocr",
   "opt_media",
@@ -140,6 +142,10 @@ export async function resetAllAppSettings(): Promise<void> {
 
   try {
     await invoke("set_windows_banners_hidden", { hidden: false });
+  } catch {}
+
+  try {
+    await invoke("set_native_osd_hidden", { hidden: false });
   } catch {}
 
   try {

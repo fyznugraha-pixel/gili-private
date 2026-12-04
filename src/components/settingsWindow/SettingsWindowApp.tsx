@@ -109,6 +109,7 @@ import { SettingRow } from "../ui/settings/SettingRow";
 import { IosSegmentedControl } from "../ios/IosSegmentedControl";
 import { NotifSoundPicker } from "../ui/settings/NotifSoundPicker";
 import { WindowsBannerRow } from "../ui/settings/WindowsBannerRow";
+import { WindowsNativeOsdRow } from "../ui/settings/WindowsNativeOsdRow";
 
 const sectionVariants = {
   initial: { opacity: 0 },
@@ -1727,6 +1728,8 @@ export const SettingsWindowApp: React.FC = () => {
                           />
 
                           <WindowsBannerRow isLightMode={isLightMode} />
+
+                          <WindowsNativeOsdRow isLightMode={isLightMode} />
 
                           <SettingRow
                             isLightMode={isLightMode}

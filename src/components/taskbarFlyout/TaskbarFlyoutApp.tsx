@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { load } from "@tauri-apps/plugin-store";
 import {
   getCachedNavbarConfigSync,
+  hexToRgba,
   loadNavbarConfig,
   subscribeToNavbarConfig,
 } from "../../services/navbarConfigService";
@@ -25,7 +26,8 @@ const TrayFlyoutView = React.lazy(() =>
 );
 import { switchFlyoutTarget } from "../../services/taskbarLaunchService";
 import { FrostedGlassOverlay } from "../ui/FrostedGlassOverlay";
-import { computeCalibratedGlassPalette } from "../../utils/frostedGlass";
+import { computeCalibratedGlassPalette, PRESET_LIQUID_GLASS } from "../../utils/frostedGlass";
+import { useFlyoutBackdropSync } from "./useFlyoutBackdropSync";
 
 interface FlyoutAnchorInfo {
   originX: number;
@@ -130,6 +132,7 @@ export const TaskbarFlyoutApp: React.FC = () => {
   const lang = useTaskbarLang();
   const [target, setTarget] = useState<string | null>(null);
   const [isOpen, setIsOpen] = useState<boolean>(false);
+  const [isClosing, setIsClosing] = useState<boolean>(false);
   const [searchInitialTab, setSearchInitialTab] = useState<"all" | "apps">("all");
   const [searchInitialQuery, setSearchInitialQuery] = useState<string>("");
   const targetRef = useRef<string | null>(target);
@@ -320,6 +323,7 @@ export const TaskbarFlyoutApp: React.FC = () => {
       }
       setPayloadLightOverride(typeof nextIsLight === "boolean" ? nextIsLight : null);
       isOpenRef.current = true;
+      setIsClosing(false);
       setIsOpen(true);
     };
 
@@ -337,6 +341,7 @@ export const TaskbarFlyoutApp: React.FC = () => {
       hasLiveStateUpdate = true;
       isOpenRef.current = false;
       targetRef.current = null;
+      setIsClosing(false);
       setIsOpen(false);
       setTarget(null);
       setSearchInitialTab("all");
@@ -346,6 +351,7 @@ export const TaskbarFlyoutApp: React.FC = () => {
     };
 
     (window as any).__playTaskbarFlyoutClose = () => {
+      setIsClosing(true);
       const el = flyoutContainerRef.current;
       if (!el || typeof el.animate !== "function") return;
       const curPos = posRef.current || "bottom";
@@ -443,9 +449,12 @@ export const TaskbarFlyoutApp: React.FC = () => {
               event.payload.isLight,
               event.payload.anchor
             );
-          } else if (!event.payload.closing) {
+          } else if (event.payload.closing) {
+            setIsClosing(true);
+          } else {
             isOpenRef.current = false;
             targetRef.current = null;
+            setIsClosing(false);
             setIsOpen(false);
             setTarget(null);
             setSearchInitialQuery("");
@@ -530,6 +539,88 @@ export const TaskbarFlyoutApp: React.FC = () => {
     });
   }, [isOpen, target, anchorInfo, theme, navbarConfig.position, navbarConfig.windowAnimation]);
 
+  const useConfigLiquidMetrics = navbarConfig.style === "liquid";
+
+  const effectiveLiquidOpacity = useMemo(() => {
+    if (!useConfigLiquidMetrics) return PRESET_LIQUID_GLASS.opacity;
+    const raw =
+      typeof navbarConfig.opacity === "number" && Number.isFinite(navbarConfig.opacity)
+        ? navbarConfig.opacity / 100
+        : PRESET_LIQUID_GLASS.opacity;
+    return Math.max(0.2, Math.min(1, raw));
+  }, [useConfigLiquidMetrics, navbarConfig.opacity]);
+
+  const effectiveLiquidBlur = useMemo(() => {
+    if (!useConfigLiquidMetrics) return PRESET_LIQUID_GLASS.blur;
+    const raw =
+      typeof navbarConfig.blur === "number" && Number.isFinite(navbarConfig.blur)
+        ? navbarConfig.blur
+        : PRESET_LIQUID_GLASS.blur;
+    return Math.max(0, Math.min(100, raw));
+  }, [useConfigLiquidMetrics, navbarConfig.blur]);
+
+  const liquidCustomColor =
+    navbarConfig.background === "custom" && navbarConfig.customColor
+      ? navbarConfig.customColor
+      : undefined;
+
+  const liquidPalette = useMemo(
+    () =>
+      computeCalibratedGlassPalette({
+        opacity: effectiveLiquidOpacity,
+        blur: effectiveLiquidBlur,
+        isLight,
+        customColor: liquidCustomColor,
+      }),
+    [effectiveLiquidOpacity, effectiveLiquidBlur, isLight, liquidCustomColor]
+  );
+
+  const liquidSurfaceStyle = useMemo<React.CSSProperties | undefined>(() => {
+    if (theme !== "liquid") return undefined;
+
+    if (liquidCustomColor) {
+      const topAlpha = Math.max(0.28, Math.min(0.84, effectiveLiquidOpacity * 0.66));
+      const botAlpha = Math.max(0.34, Math.min(0.88, effectiveLiquidOpacity * 0.78));
+      return {
+        background: `linear-gradient(165deg, rgba(255, 255, 255, ${isLight ? 0.24 : 0.13}) 0%, rgba(255, 255, 255, 0.02) 42%, rgba(255, 255, 255, ${isLight ? 0.10 : 0.05}) 100%), linear-gradient(180deg, ${hexToRgba(liquidCustomColor, topAlpha)} 0%, ${hexToRgba(liquidCustomColor, botAlpha)} 100%)`,
+      };
+    }
+
+    if (isLight) {
+      const topA = Math.max(0.36, Math.min(0.86, effectiveLiquidOpacity * 0.86)).toFixed(2);
+      const midA = Math.max(0.30, Math.min(0.80, effectiveLiquidOpacity * 0.76)).toFixed(2);
+      const botA = Math.max(0.34, Math.min(0.84, effectiveLiquidOpacity * 0.82)).toFixed(2);
+      return {
+        background: `linear-gradient(165deg, rgba(255, 255, 255, ${topA}) 0%, rgba(248, 250, 252, ${midA}) 46%, rgba(241, 245, 249, ${botA}) 100%)`,
+      };
+    }
+
+    // Luminous white-accented Liquid Glass: crisp white specular veil over airy translucent depth
+    const baseDark = Math.max(0.14, Math.min(0.42, effectiveLiquidOpacity * 0.34)).toFixed(2);
+    const botDark = Math.max(0.18, Math.min(0.48, effectiveLiquidOpacity * 0.40)).toFixed(2);
+    const whiteTop = Math.max(0.16, Math.min(0.34, 0.16 + effectiveLiquidOpacity * 0.16)).toFixed(2);
+    const whiteMid = Math.max(0.08, Math.min(0.18, 0.07 + effectiveLiquidOpacity * 0.08)).toFixed(2);
+    const whiteBot = Math.max(0.12, Math.min(0.24, 0.10 + effectiveLiquidOpacity * 0.12)).toFixed(2);
+    return {
+      background: `linear-gradient(155deg, rgba(255, 255, 255, ${whiteTop}) 0%, rgba(255, 255, 255, ${whiteMid}) 38%, rgba(255, 255, 255, 0.05) 68%, rgba(255, 255, 255, ${whiteBot}) 100%), linear-gradient(180deg, rgba(245, 248, 255, 0.10) 0%, rgba(28, 32, 44, ${baseDark}) 48%, rgba(18, 22, 32, ${botDark}) 100%)`,
+    };
+  }, [theme, liquidCustomColor, effectiveLiquidOpacity, isLight]);
+
+  const flyoutBlurStrength =
+    effectiveLiquidBlur > 1 ? Math.max(12, Math.round(effectiveLiquidBlur * 0.36)) : 0;
+
+  useFlyoutBackdropSync({
+    containerRef: flyoutContainerRef,
+    enabled: isOpen && !isClosing && Boolean(target) && theme === "liquid" && flyoutBlurStrength > 1,
+    blurStrength: flyoutBlurStrength,
+    opacity: effectiveLiquidOpacity,
+    isLight,
+    cornerRadius: 24,
+    useGenie: navbarConfig.windowAnimation !== "normal",
+    openSeq: anchorInfo?.seq ?? 0,
+    target,
+  });
+
   if (!isOpen || !target) {
     return <div className="w-screen h-screen bg-transparent pointer-events-none" />;
   }
@@ -544,23 +635,18 @@ export const TaskbarFlyoutApp: React.FC = () => {
         ref={flyoutContainerRef}
         role="dialog"
         aria-label={`Gili ${target}`}
+        style={liquidSurfaceStyle}
         className="gili-flyout-container w-full h-full flex flex-col relative p-3.5 box-border overflow-hidden"
       >
-        {/* Notch-calibrated frosted grain & specular overlay layered over native Win11 DWM Acrylic */}
+        {/* Grain-free Liquid Glass specular lustre, rim glint & refractive bevel over native WinRT blur */}
         {theme === "liquid" && (
           <FrostedGlassOverlay
-            palette={computeCalibratedGlassPalette({
-              opacity: 0.78,
-              blur: 68,
-              isLight,
-              customColor:
-                navbarConfig.background === "custom"
-                  ? navbarConfig.customColor
-                  : undefined,
-            })}
+            palette={liquidPalette}
             isLight={isLight}
             borderRadius="inherit"
-            showBevelBorder={false}
+            showBevelBorder={true}
+            showGrain={false}
+            showDiffusion={false}
           />
         )}
 

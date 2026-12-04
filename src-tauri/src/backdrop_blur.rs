@@ -448,6 +448,7 @@ struct UnderlaySlot {
 enum AcrylicCommand {
     Sync(AcrylicSyncRequest),
     SetHidden { label: String, hidden: bool },
+    Disable { label: String },
     KeepBelow { label: String, parent_hwnd: isize },
     InvalidateBackdrop,
 }
@@ -689,6 +690,20 @@ fn ensure_acrylic_worker() -> &'static Mutex<Sender<AcrylicCommand>> {
                                         latest_by_label.insert(label, last_req);
                                     }
                                 }
+                            }
+                        }
+                        AcrylicCommand::Disable { label } => {
+                            latest_by_label.remove(&label);
+                            restack_requests.remove(&label);
+                            if let Some(slot) = slots.get_mut(&label) {
+                                if slot.underlay_hwnd != 0 && slot.visible {
+                                    let _ = ShowWindow(
+                                        HWND(slot.underlay_hwnd as *mut c_void),
+                                        SW_HIDE,
+                                    );
+                                    slot.visible = false;
+                                }
+                                slot.last_req = None;
                             }
                         }
                         AcrylicCommand::KeepBelow { label, parent_hwnd } => {
@@ -1564,6 +1579,16 @@ pub fn set_window_acrylic_hidden(label: &str, hidden: bool) {
     let _ = tx.send(AcrylicCommand::SetHidden {
         label: label.to_string(),
         hidden,
+    });
+}
+
+/// Immediately hides the underlay and clears cached geometry so the next open never flashes stale bounds.
+pub fn disable_window_acrylic(label: &str) {
+    let tx = ensure_acrylic_worker()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let _ = tx.send(AcrylicCommand::Disable {
+        label: label.to_string(),
     });
 }
 

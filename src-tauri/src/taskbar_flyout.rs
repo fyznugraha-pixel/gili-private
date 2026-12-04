@@ -40,6 +40,11 @@ pub fn is_flyout_open() -> bool {
     FLYOUT_OPEN.load(Ordering::SeqCst)
 }
 
+fn set_flyout_open_state(open: bool) {
+    FLYOUT_OPEN.store(open, Ordering::SeqCst);
+    crate::taskbar_hotkey::notify_flyout_visibility(open);
+}
+
 fn cancel_flyout_idle_destroy() {
     FLYOUT_IDLE_GEN.fetch_add(1, Ordering::SeqCst);
 }
@@ -230,13 +235,14 @@ fn ensure_flyout_window_with_initial(
                 tauri::WindowEvent::CloseRequested { api, .. } => {
                     api.prevent_close();
                     FLYOUT_OPEN_GEN.fetch_add(1, Ordering::SeqCst);
-                    FLYOUT_OPEN.store(false, Ordering::SeqCst);
+                    set_flyout_open_state(false);
+                    crate::backdrop_blur::disable_window_acrylic("taskbar_flyout");
                     let _ = win_for_events.hide();
                     schedule_flyout_idle_destroy();
                 }
                 tauri::WindowEvent::Destroyed => {
                     FLYOUT_READY.store(false, Ordering::SeqCst);
-                    FLYOUT_OPEN.store(false, Ordering::SeqCst);
+                    set_flyout_open_state(false);
                     FLYOUT_OPEN_GEN.fetch_add(1, Ordering::SeqCst);
                 }
                 _ => {}
@@ -528,7 +534,7 @@ fn apply_target_to_flyout_window(
     // Synchronously set webview state BEFORE show/resize so there is zero view flash
     cancel_flyout_idle_destroy();
     FLYOUT_OPENED_AT_MS.store(now_epoch_ms(), Ordering::SeqCst);
-    FLYOUT_OPEN.store(true, Ordering::SeqCst);
+    set_flyout_open_state(true);
     *ACTIVE_TARGET.lock().unwrap_or_else(|e| e.into_inner()) = target.to_string();
 
     if let Some(trig) = trigger_rect {
@@ -556,7 +562,7 @@ fn apply_target_to_flyout_window(
 
     FLYOUT_OPEN_GEN.fetch_add(1, Ordering::SeqCst);
     FLYOUT_OPENED_AT_MS.store(now_epoch_ms(), Ordering::SeqCst);
-    FLYOUT_OPEN.store(true, Ordering::SeqCst);
+    set_flyout_open_state(true);
 
     let win_main = win.clone();
     let _ = app.run_on_main_thread(move || {
@@ -574,6 +580,9 @@ fn apply_target_to_flyout_window(
         #[cfg(windows)]
         if let Ok(raw_hwnd) = win_main.hwnd() {
             crate::window_backdrop::apply_flyout_backdrop(HWND(raw_hwnd.0), is_liquid, hint_light);
+            if !is_liquid {
+                crate::backdrop_blur::disable_window_acrylic("taskbar_flyout");
+            }
         }
         set_flyout_click_through(&win_main, false);
         FLYOUT_OPENED_AT_MS.store(now_epoch_ms(), Ordering::SeqCst);
@@ -599,6 +608,12 @@ fn apply_target_to_flyout_window(
                 if attached {
                     let _ = AttachThreadInput(cur_tid, fg_tid, false);
                 }
+            }
+            if is_liquid {
+                crate::backdrop_blur::keep_acrylic_below_window(
+                    "taskbar_flyout",
+                    raw_hwnd.0 as isize,
+                );
             }
         }
         let _ = win_main.set_focus();
@@ -672,7 +687,7 @@ fn spawn_lazy_flyout_and_apply(app: &AppHandle, target: &str, theme_str: &str, a
             &app_clone,
             Some((&init_target, &init_theme)),
         ) else {
-            FLYOUT_OPEN.store(false, Ordering::SeqCst);
+            set_flyout_open_state(false);
             return;
         };
 
@@ -771,7 +786,7 @@ pub fn open_taskbar_flyout_internal(
         }
     }
     FLYOUT_OPENED_AT_MS.store(now_epoch_ms(), Ordering::SeqCst);
-    FLYOUT_OPEN.store(true, Ordering::SeqCst);
+    set_flyout_open_state(true);
     *ACTIVE_TARGET.lock().unwrap_or_else(|e| e.into_inner()) = target.to_string();
 
     let theme_str = resolve_theme_str(theme_opt.as_deref());
@@ -1085,7 +1100,9 @@ pub fn hide_taskbar_flyout() {
     if !FLYOUT_OPEN.swap(false, Ordering::SeqCst) {
         return;
     }
+    crate::taskbar_hotkey::notify_flyout_visibility(false);
     FLYOUT_OPEN_GEN.fetch_add(1, Ordering::SeqCst);
+    crate::backdrop_blur::disable_window_acrylic("taskbar_flyout");
 
     let target = {
         let mut lock = ACTIVE_TARGET.lock().unwrap_or_else(|e| e.into_inner());
@@ -1168,10 +1185,11 @@ pub fn hide_taskbar_flyout() {
 /// Immediately hides the Gili flyout without restoring previous foreground focus,
 /// preventing focus theft right before summoning a native Windows tray overflow or menu.
 pub fn dismiss_flyout_for_native_handoff() {
-    FLYOUT_OPEN.store(false, Ordering::SeqCst);
+    set_flyout_open_state(false);
     FLYOUT_OPEN_GEN.fetch_add(1, Ordering::SeqCst);
     FLYOUT_OPEN_SEQ.fetch_add(1, Ordering::SeqCst);
     LAST_FG_HWND.store(0, Ordering::SeqCst);
+    crate::backdrop_blur::disable_window_acrylic("taskbar_flyout");
     let target = {
         let mut lock = ACTIVE_TARGET.lock().unwrap_or_else(|e| e.into_inner());
         let prev = lock.clone();
@@ -1263,7 +1281,7 @@ pub fn switch_taskbar_flyout_target(app: AppHandle, target: String) {
         }
     }
 
-    FLYOUT_OPEN.store(true, Ordering::SeqCst);
+    set_flyout_open_state(true);
     *ACTIVE_TARGET.lock().unwrap_or_else(|e| e.into_inner()) = target.clone();
     let theme_str = resolve_theme_str(theme_opt.as_deref());
     spawn_lazy_flyout_and_apply(&app, &target, theme_str, "switch_flyout_target");

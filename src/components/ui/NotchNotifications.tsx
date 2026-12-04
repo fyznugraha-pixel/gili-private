@@ -18,6 +18,7 @@ import { TodoDeadlineAlert, IdleUrgentTodo } from "../../hooks/useTodoReminders"
 
 export const UNIFORM_HUD_ICONS = new Set([
   "volume",
+  "volume_mute",
   "brightness",
   "battery",
   "bluetooth",
@@ -25,6 +26,9 @@ export const UNIFORM_HUD_ICONS = new Set([
   "usb",
   "capslock",
   "wifi",
+  "airplane",
+  "mic_on",
+  "mic_off",
 ]);
 
 export function isUniformHudNotif(notif: NotifPayload | null): boolean {

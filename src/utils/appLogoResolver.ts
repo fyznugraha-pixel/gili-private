@@ -186,6 +186,18 @@ export function resolveAppLogo(appName?: string, type?: string): AppLogoInfo {
   if (normType === "volume") {
     return { name: appName || "Volume", color: "#0A84FF", bgBoxClass: "bg-[#0A84FF]/15 text-[#0A84FF]", fallbackGlyph: "volume" };
   }
+  if (normType === "volume_mute") {
+    return { name: appName || "Muted", color: "#FF453A", bgBoxClass: "bg-[#FF453A]/15 text-[#FF453A]", fallbackGlyph: "volume_mute" };
+  }
+  if (normType === "airplane") {
+    return { name: appName || "Airplane Mode", color: "#FF9F0A", bgBoxClass: "bg-[#FF9F0A]/15 text-[#FF9F0A]", fallbackGlyph: "airplane" };
+  }
+  if (normType === "mic_off") {
+    return { name: appName || "Microphone", color: "#FF453A", bgBoxClass: "bg-[#FF453A]/15 text-[#FF453A]", fallbackGlyph: "mic_off" };
+  }
+  if (normType === "mic_on") {
+    return { name: appName || "Microphone", color: "#34C759", bgBoxClass: "bg-[#34C759]/15 text-[#34C759]", fallbackGlyph: "mic_on" };
+  }
   if (normType === "sun" || normType === "brightness") {
     return { name: appName || "Brightness", color: "#FF9500", bgBoxClass: "bg-[#FF9500]/15 text-[#FF9500]", fallbackGlyph: "sun" };
   }

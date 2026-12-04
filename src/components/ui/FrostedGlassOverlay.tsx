@@ -8,6 +8,8 @@ interface FrostedGlassOverlayProps {
   position?: "top" | "bottom" | "left" | "right";
   showBevelBorder?: boolean;
   solidBorderColor?: string;
+  showGrain?: boolean;
+  showDiffusion?: boolean;
 }
 
 /**
@@ -21,13 +23,15 @@ export const FrostedGlassOverlay: React.FC<FrostedGlassOverlayProps> = ({
   position = "bottom",
   showBevelBorder = true,
   solidBorderColor,
+  showGrain = true,
+  showDiffusion = true,
 }) => {
   const uid = useId().replace(/:/g, "");
   const grainPatId = `fg-grain-pat-${uid}`;
   const diffId = `fg-diff-${uid}`;
   const specId = `fg-spec-${uid}`;
   const reflId = `fg-refl-${uid}`;
-  const frostedGrainUrl = getCachedFrostedGrainDataUrl();
+  const frostedGrainUrl = showGrain ? getCachedFrostedGrainDataUrl() : null;
 
   const isBottom = position === "bottom";
   const useLightOptics = palette.isCustomLight ?? isLight;
@@ -105,7 +109,9 @@ export const FrostedGlassOverlay: React.FC<FrostedGlassOverlayProps> = ({
 
             {palette.effectiveBlur > 0 && (
               <>
-                <rect width="100%" height="100%" fill={`url(#${diffId})`} />
+                {showDiffusion && (
+                  <rect width="100%" height="100%" fill={`url(#${diffId})`} />
+                )}
                 {frostedGrainUrl && (
                   <rect
                     width="100%"
