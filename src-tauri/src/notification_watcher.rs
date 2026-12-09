@@ -382,9 +382,30 @@ mod win_impl {
     }
 
     fn emit_real_notif(app: &tauri::AppHandle, payload: RealNotifPayload) {
+        let low_app = payload.app_name.trim().to_ascii_lowercase();
+        let low_aumid = payload.aumid.trim().to_ascii_lowercase();
+        if low_app == "gili"
+            || low_aumid.contains("com.faiz.notch")
+            || low_app.contains("snipping tool")
+            || low_app.contains("snip & sketch")
+            || low_aumid.contains("screensketch")
+            || crate::taskbar_sidecar_flyouts::is_notif_app_muted(&payload.app_name)
+        {
+            return;
+        }
         if !payload.aumid.is_empty() {
             crate::toast_banners::suppress_app_if_active(&payload.aumid);
         }
+        crate::taskbar_sidecar_flyouts::record_live_notification(
+            &payload.app_name,
+            &payload.title,
+            &payload.body,
+        );
+        crate::taskbar_sidecar_notch::push_live_notification_to_notch(
+            &payload.app_name,
+            &payload.title,
+            &payload.body,
+        );
         let _ = app.emit("real-notif", payload);
     }
 

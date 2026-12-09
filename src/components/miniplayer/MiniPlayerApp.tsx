@@ -187,7 +187,9 @@ export const MiniPlayerApp: React.FC = () => {
       setMedia(m);
     });
     const unlistenLyrics = subscribeLyrics((l) => setLyrics(l));
-    initMediaLyricsStore(false);
+    invoke<string>("get_notch_renderer_mode")
+      .then((mode) => initMediaLyricsStore(mode === "cpp"))
+      .catch(() => initMediaLyricsStore(false));
 
     let isMounted = true;
     let unlistenSettings: (() => void) | null = null;

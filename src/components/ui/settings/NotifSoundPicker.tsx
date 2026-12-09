@@ -12,6 +12,7 @@ import {
   saveCustomSound,
   saveCustomSoundFromBuffer,
   deleteCustomSound,
+  syncCustomSoundsToNative,
   CustomSoundRecord,
 } from "../../../services/customSoundStorage";
 import { Tooltip } from "../Tooltip";
@@ -40,6 +41,7 @@ export const NotifSoundPicker: React.FC<NotifSoundPickerProps> = ({
     let isMounted = true;
     getAllCustomSounds().then((sounds) => {
       if (isMounted) setCustomSounds(sounds);
+      syncCustomSoundsToNative(sounds).catch(() => {});
     });
     return () => {
       isMounted = false;

@@ -57,6 +57,13 @@ import type { MonitorInfo } from "./components/ui/settings/MonitorSelector";
 import { getTextWidth } from "./utils/text";
 import { LyricsData, LyricsProviderId } from "./services/lyricsService";
 import { initMediaLyricsStore, subscribeLyrics, requestLyricsRefresh } from "./services/mediaLyricsStore";
+import { startTaskbarSidecarBridge } from "./services/taskbarSidecarBridge";
+import {
+  pushNotchSidecarConfig,
+  pushNotchSidecarData,
+  startNotchSidecarBridge,
+  type NotchRendererMode,
+} from "./services/notchSidecarBridge";
 import { getInitialShelfFiles, loadPersistedShelfFiles, persistShelfFiles, queueFilePreviews, clearShelfPreviewCache } from "./services/shelfService";
 import { onShelfFileReceived } from "./services/shelfTransferService";
 import { startWeatherAutoSync, getCachedWeather } from "./services/weatherService";
@@ -721,8 +728,20 @@ export default function App({ isSecondaryWindow = false }: { isSecondaryWindow?:
     window.addEventListener("notch_lyrics_provider_changed", handleProviderSync);
 
     initMediaLyricsStore(!isSecondaryWindow);
+    const stopSidecarBridge = !isSecondaryWindow ? startTaskbarSidecarBridge() : () => {};
+    const stopNotchBridge = !isSecondaryWindow
+      ? startNotchSidecarBridge({
+          onModeChange: (mode) => setNotchRendererMode(mode),
+          onOpenAiChatHybrid: () => {
+            setHybridAiChatOpen(true);
+            setIsAiChat(true);
+          },
+        })
+      : () => {};
 
     return () => {
+      stopNotchBridge();
+      stopSidecarBridge();
       unsubscribeLyrics();
       window.removeEventListener("notch_lyrics_provider_changed", handleProviderSync);
     };
@@ -2498,6 +2517,9 @@ export default function App({ isSecondaryWindow = false }: { isSecondaryWindow?:
   const [optOcr, setOptOcr] = useState(false);
   const [optMedia, setOptMedia] = useState(true);
   const [optSoundFx, setOptSoundFx] = useState<boolean>(() => isSoundEffectsEnabled());
+  const [notchRendererMode, setNotchRendererMode] = useState<NotchRendererMode>("webview");
+  const [hybridAiChatOpen, setHybridAiChatOpen] = useState(false);
+
   const [optPosition, setOptPosition] = useState<NotchPosition>(() => {
     try {
       const p = localStorage.getItem("island_position");
@@ -2643,6 +2665,89 @@ export default function App({ isSecondaryWindow = false }: { isSecondaryWindow?:
       return "";
     }
   }, [time, optLanguage]);
+
+  useEffect(() => {
+    if (isSecondaryWindow || notchRendererMode !== "cpp") return;
+    const surfaceMode =
+      optOpacity >= 0.98 && optBlur <= 1
+        ? "solid"
+        : optOpacity <= 0.62
+        ? "clear"
+        : "glass";
+    const animSpeed =
+      optAnimSpeed === "snappy"
+        ? "smooth"
+        : optAnimSpeed === "bouncy"
+        ? "bouncy"
+        : "normal";
+    void pushNotchSidecarConfig({
+      position: optPosition,
+      shape: notchShape,
+      idleStyle: optIdleStyle,
+      themeMode: optTheme,
+      surfaceMode,
+      animSpeed,
+      idleSize: optIdleSize,
+      tabSize: optTabSize,
+      fontSize: optFontSize,
+      earsEnabled: optEars,
+      islandTopOffset,
+      opacity: optOpacity,
+      blur: optBlur,
+      customColorEnabled: optIdleColorEnabled,
+      customColor: optIdleColor,
+      customTextColorEnabled: optIdleTextColorEnabled,
+      customTextColor: optIdleTextColor,
+      leftSlot: idleLayout.left,
+      centerSlot: idleLayout.center,
+      rightSlot: idleLayout.right,
+      autoCompact: optAutoCompact,
+      autoCompactMaximized: optAutoCompactMode === "maximized",
+      soundFx: optSoundFx,
+      language: optLanguage,
+    });
+  }, [
+    isSecondaryWindow,
+    notchRendererMode,
+    optPosition,
+    notchShape,
+    optIdleStyle,
+    optTheme,
+    optOpacity,
+    optBlur,
+    optAnimSpeed,
+    optIdleSize,
+    optTabSize,
+    optFontSize,
+    optEars,
+    islandTopOffset,
+    optIdleColorEnabled,
+    optIdleColor,
+    optIdleTextColorEnabled,
+    optIdleTextColor,
+    idleLayout,
+    optAutoCompact,
+    optAutoCompactMode,
+    optSoundFx,
+    optLanguage,
+  ]);
+
+  useEffect(() => {
+    if (isSecondaryWindow || notchRendererMode !== "cpp" || !weather) return;
+    void pushNotchSidecarData({
+      weather: {
+        temp: weather.temp,
+        code: weather.code,
+        locationName: weather.locationName,
+      },
+    });
+  }, [isSecondaryWindow, notchRendererMode, weather]);
+
+  useEffect(() => {
+    if (hybridAiChatOpen && !isAiChat) {
+      setHybridAiChatOpen(false);
+    }
+  }, [hybridAiChatOpen, isAiChat]);
 
   useEffect(() => {
     if (isLightMode) {
@@ -4600,8 +4705,8 @@ export default function App({ isSecondaryWindow = false }: { isSecondaryWindow?:
         showNotif({
           title: isId ? "Dukung Pengembang · Gili" : "Support Developer · Gili",
           body: isId
-            ? "Notifikasi percobaan dari Jendela Pengaturan Gili berjalan lancar! ✨"
-            : "Test notification from Gili Settings Window is working smoothly! ✨",
+            ? "Notifikasi percobaan dari Jendela Pengaturan Gili berjalan lancar!"
+            : "Test notification from Gili Settings Window is working smoothly!",
           subtitle: "Gili Island",
           headline: isId ? "Uji Notifikasi Berhasil" : "Notification Test Passed",
           icon: "coffee",
@@ -4797,10 +4902,18 @@ export default function App({ isSecondaryWindow = false }: { isSecondaryWindow?:
       }
     };
     window.addEventListener("storage", handleCrossWindowStorage);
+    const unsubClipboardCross = listenCrossWindowEvent<ClipboardItem[]>("gili_clipboard_updated", (next) => {
+      if (Array.isArray(next)) setClipboardHistory(next);
+    });
+    const unsubShelfCross = listenCrossWindowEvent<StashedFile[]>("gili_shelf_updated", () => {
+      setStashedFiles(getInitialShelfFiles());
+    });
 
     return () => {
       if (clipboardDebounceTimer) clearTimeout(clipboardDebounceTimer);
       window.removeEventListener("storage", handleCrossWindowStorage);
+      unsubClipboardCross();
+      unsubShelfCross();
       unlistenMedia.then((f) => f());
       unlistenProgress.then((f) => f());
       unlistenBattery.then((f) => f());
@@ -6043,6 +6156,10 @@ export default function App({ isSecondaryWindow = false }: { isSecondaryWindow?:
       </Tooltip>
     );
   };
+
+  if (!isSecondaryWindow && notchRendererMode === "cpp" && !hybridAiChatOpen) {
+    return null;
+  }
 
   return (
     <div
@@ -7297,7 +7414,7 @@ export default function App({ isSecondaryWindow = false }: { isSecondaryWindow?:
                                         },
                                         {
                                           title: "Traktir Kopi Dev ☕",
-                                          body: "Hai! Kalau kamu suka Gili, jangan lupa traktir dev kopi ya. Bikin hari dev makin cerah ✨",
+                                          body: "Hai! Kalau kamu suka Gili, jangan lupa traktir dev kopi ya. Bikin hari dev makin cerah!",
                                           subtitle: "Support Dev · Gili Island",
                                           headline: "Yuk Traktir Dev Kopi!",
                                           secondaryText: "Setiap cangkir kopi bikin dev makin rajin nambahin fitur dan perbaiki bug!",
@@ -7323,7 +7440,7 @@ export default function App({ isSecondaryWindow = false }: { isSecondaryWindow?:
                                         },
                                         {
                                           title: "Treat Dev to Coffee ☕",
-                                          body: "Hey! If you enjoy Gili, consider treating the dev to coffee. It truly brightens my day ✨",
+                                          body: "Hey! If you enjoy Gili, consider treating the dev to coffee. It truly brightens my day!",
                                           subtitle: "Support Dev · Gili Island",
                                           headline: "Buy Dev a Coffee!",
                                           secondaryText: "Every cup of coffee helps fuel new features and swift bug fixes!",

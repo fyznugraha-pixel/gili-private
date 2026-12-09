@@ -25,6 +25,9 @@ export const MODULE_ID_ALIASES: Record<string, string> = {
   countdown: "hitung_mundur",
   day_progress: "progres_hari",
   eye_rest: "istirahat_mata",
+  ai_quota: "kuota_ai",
+  ai_token: "kuota_ai",
+  token_ai: "kuota_ai",
 };
 
 // Built-in core taskbar slots are handled separately from catalog add-ons

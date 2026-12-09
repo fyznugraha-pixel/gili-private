@@ -70,6 +70,7 @@ pub struct WindowPreviewSlotInput {
 struct DesiredOverlayState {
     generation: u64,
     nav_hwnd: isize,
+    screen_absolute: bool,
     scale_factor: f64,
     slots: Vec<WindowPreviewSlotInput>,
 }
@@ -957,25 +958,35 @@ unsafe fn sync_slots_from_desired(slots: &mut [OverlaySlot]) {
         .clone();
 
     let nav = HWND(state.nav_hwnd as *mut c_void);
-    if state.nav_hwnd == 0
-        || state.slots.is_empty()
-        || !IsWindow(nav).as_bool()
-        || !IsWindowVisible(nav).as_bool()
-    {
-        for slot in slots.iter_mut() {
-            slot.clear();
-        }
-        OVERLAY_ACTIVE.store(false, Ordering::Release);
-        return;
-    }
-
     let mut origin = POINT { x: 0, y: 0 };
-    if !ClientToScreen(nav, &mut origin).as_bool() {
-        for slot in slots.iter_mut() {
-            slot.clear();
+    if state.screen_absolute {
+        if state.slots.is_empty() {
+            for slot in slots.iter_mut() {
+                slot.clear();
+            }
+            OVERLAY_ACTIVE.store(false, Ordering::Release);
+            return;
         }
-        OVERLAY_ACTIVE.store(false, Ordering::Release);
-        return;
+    } else {
+        if state.nav_hwnd == 0
+            || state.slots.is_empty()
+            || !IsWindow(nav).as_bool()
+            || !IsWindowVisible(nav).as_bool()
+        {
+            for slot in slots.iter_mut() {
+                slot.clear();
+            }
+            OVERLAY_ACTIVE.store(false, Ordering::Release);
+            return;
+        }
+
+        if !ClientToScreen(nav, &mut origin).as_bool() {
+            for slot in slots.iter_mut() {
+                slot.clear();
+            }
+            OVERLAY_ACTIVE.store(false, Ordering::Release);
+            return;
+        }
     }
 
     let scale = if state.scale_factor > 0.1 {
@@ -1049,7 +1060,10 @@ unsafe fn sync_slots_from_desired(slots: &mut [OverlaySlot]) {
             continue;
         }
 
-        if !slot.visible || rebound || slot.last_phys != Some(phys) || is_hwnd_above(nav, slot.hwnd)
+        if !slot.visible
+            || rebound
+            || slot.last_phys != Some(phys)
+            || (!state.screen_absolute && is_hwnd_above(nav, slot.hwnd))
         {
             let flags = if !slot.visible {
                 SWP_NOACTIVATE | SWP_SHOWWINDOW
@@ -1201,12 +1215,16 @@ fn ensure_overlay_thread() {
                                 let (stale, nav_hwnd_raw) = {
                                     let s =
                                         desired_state().lock().unwrap_or_else(|e| e.into_inner());
-                                    let nav = HWND(s.nav_hwnd as *mut c_void);
-                                    let is_stale = s.nav_hwnd == 0
-                                        || s.slots.is_empty()
-                                        || !IsWindow(nav).as_bool()
-                                        || !IsWindowVisible(nav).as_bool();
-                                    (is_stale, s.nav_hwnd)
+                                    let is_stale = if s.screen_absolute {
+                                        s.slots.is_empty()
+                                    } else {
+                                        let nav = HWND(s.nav_hwnd as *mut c_void);
+                                        s.nav_hwnd == 0
+                                            || s.slots.is_empty()
+                                            || !IsWindow(nav).as_bool()
+                                            || !IsWindowVisible(nav).as_bool()
+                                    };
+                                    (is_stale, if s.screen_absolute { 0 } else { s.nav_hwnd })
                                 };
                                 if stale {
                                     for slot in slots.iter_mut() {
@@ -1285,7 +1303,37 @@ pub fn sync_window_previews(
         let mut guard = desired_state().lock().unwrap_or_else(|e| e.into_inner());
         guard.generation = guard.generation.wrapping_add(1);
         guard.nav_hwnd = raw_nav_hwnd.0 as isize;
+        guard.screen_absolute = false;
         guard.scale_factor = scale_factor;
+        guard.slots = slots.into_iter().take(MAX_PREVIEW_SLOTS).collect();
+    }
+
+    ensure_overlay_thread();
+    post_overlay_msg(WM_APP_SYNC_PREVIEWS);
+    live_hwnds
+}
+
+/// Syncs live DWM thumbnails directly to screen-absolute physical pixel rectangles (used by native C++ taskbar sidecar).
+pub fn sync_window_previews_screen_rects(slots: Vec<WindowPreviewSlotInput>) -> Vec<isize> {
+    if slots.is_empty() {
+        clear_window_previews();
+        return Vec::new();
+    }
+
+    let live_hwnds: Vec<isize> = slots
+        .iter()
+        .take(MAX_PREVIEW_SLOTS)
+        .filter(|s| s.width >= 20.0 && s.height >= 20.0 && can_use_dwm_live_thumbnail(s.hwnd))
+        .map(|s| s.hwnd)
+        .collect();
+    queue_live_prewarm(&live_hwnds);
+
+    {
+        let mut guard = desired_state().lock().unwrap_or_else(|e| e.into_inner());
+        guard.generation = guard.generation.wrapping_add(1);
+        guard.nav_hwnd = 0;
+        guard.screen_absolute = true;
+        guard.scale_factor = 1.0;
         guard.slots = slots.into_iter().take(MAX_PREVIEW_SLOTS).collect();
     }
 

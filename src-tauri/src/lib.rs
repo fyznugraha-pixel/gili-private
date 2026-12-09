@@ -29,8 +29,21 @@ pub mod windows_pinned_apps;
 pub mod shell_surface_toggle;
 pub mod taskbar_logger;
 pub mod taskbar_safety;
+pub mod crash_guard;
 pub mod taskbar_hotkey;
 pub mod taskbar_flyout;
+pub mod taskbar_sidecar;
+pub mod taskbar_sidecar_flyouts;
+pub mod taskbar_sidecar_modules;
+pub mod taskbar_sidecar_notch;
+pub mod taskbar_sidecar_store;
+pub mod inproc_ui_host;
+pub mod native_stores;
+pub mod native_settings_sync;
+pub mod native_audio;
+pub mod ai_quota_monitor;
+pub mod taskbar_native_feeder;
+pub mod native_background_services;
 pub mod composition_backdrop;
 pub mod window_backdrop;
 pub mod windows_app_indexer;
@@ -44,6 +57,7 @@ pub mod gpu_telemetry;
 pub mod memory_optimizer;
 pub mod store_license;
 pub mod lyrics_share;
+pub mod qr_matrix;
 pub mod display_topology;
 mod http_guard;
 mod style_file_dialog;
@@ -308,6 +322,9 @@ fn set_app_volume(pid: u32, volume: f32, name: Option<String>) {
     let clamped_vol = volume.clamp(0.0, 1.0);
     apply_to_matching_audio_sessions(pid, name, move |ctrl| unsafe {
         let _ = ctrl.SetMasterVolume(clamped_vol, std::ptr::null());
+        if clamped_vol > 0.005 {
+            let _ = ctrl.SetMute(false, std::ptr::null());
+        }
     });
 }
 
@@ -980,6 +997,10 @@ fn resolve_smtc_session(
     None
 }
 
+pub(crate) async fn run_smtc_action(action: String) -> Result<(), String> {
+    smtc_action(action).await
+}
+
 #[tauri::command]
 async fn smtc_action(action: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -988,19 +1009,36 @@ async fn smtc_action(action: String) -> Result<(), String> {
 
         let _com = ComGuard::init(COINIT_MULTITHREADED);
 
-        let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
-            .map_err(|e| e.to_string())?
-            .get()
-            .map_err(|e| e.to_string())?;
+        let send_media_vk = |vk: u8| {
+            use windows::Win32::UI::Input::KeyboardAndMouse::{keybd_event, KEYEVENTF_KEYUP};
+            unsafe {
+                keybd_event(vk, 0, Default::default(), 0);
+                keybd_event(vk, 0, KEYEVENTF_KEYUP, 0);
+            }
+        };
 
-        let session = resolve_smtc_session(&manager).ok_or_else(|| "No media session found".to_string())?;
+        let session_opt = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
+            .ok()
+            .and_then(|op| op.get().ok())
+            .and_then(|manager| resolve_smtc_session(&manager));
 
+        if let Some(session) = session_opt {
+            match action.as_str() {
+                "toggle" | "playpause" | "play_pause" => { let _ = session.TryTogglePlayPauseAsync().and_then(|op| op.get()); },
+                "play" => { let _ = session.TryPlayAsync().and_then(|op| op.get()); },
+                "pause" => { let _ = session.TryPauseAsync().and_then(|op| op.get()); },
+                "next" => { let _ = session.TrySkipNextAsync().and_then(|op| op.get()); },
+                "prev" => { let _ = session.TrySkipPreviousAsync().and_then(|op| op.get()); },
+                _ => return Err("Unknown action".to_string()),
+            }
+            return Ok(());
+        }
+
+        // Universal fallback via Windows media keys if no active SMTC session was found
         match action.as_str() {
-            "toggle" | "playpause" => { let _ = session.TryTogglePlayPauseAsync().map_err(|e| e.to_string())?.get(); },
-            "play" => { let _ = session.TryPlayAsync().map_err(|e| e.to_string())?.get(); },
-            "pause" => { let _ = session.TryPauseAsync().map_err(|e| e.to_string())?.get(); },
-            "next" => { let _ = session.TrySkipNextAsync().map_err(|e| e.to_string())?.get(); },
-            "prev" => { let _ = session.TrySkipPreviousAsync().map_err(|e| e.to_string())?.get(); },
+            "toggle" | "playpause" | "play_pause" | "play" | "pause" => send_media_vk(0xB3),
+            "next" => send_media_vk(0xB0),
+            "prev" => send_media_vk(0xB1),
             _ => return Err("Unknown action".to_string()),
         }
 
@@ -1790,6 +1828,92 @@ async fn capture_window_context(
     .map_err(|e| format!("Window capture encode task panicked: {}", e))?
 }
 
+pub(crate) async fn run_smtc_seek(position_sec: f64) -> Result<(), String> {
+    smtc_seek(position_sec).await
+}
+
+pub(crate) fn get_default_mic_mute() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
+        use windows::Win32::Media::Audio::{eCapture, eMultimedia, IMMDeviceEnumerator, MMDeviceEnumerator};
+        use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL, COINIT_MULTITHREADED};
+        let _com = ComGuard::init(COINIT_MULTITHREADED);
+        unsafe {
+            if let Ok(en) = CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL) {
+                if let Ok(dev) = en.GetDefaultAudioEndpoint(eCapture, eMultimedia) {
+                    if let Ok(vol) = dev.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) {
+                        if let Ok(m) = vol.GetMute() {
+                            return m.as_bool();
+                        }
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+pub(crate) fn set_default_mic_mute(muted: bool) {
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
+        use windows::Win32::Media::Audio::{eCapture, eMultimedia, IMMDeviceEnumerator, MMDeviceEnumerator};
+        use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL, COINIT_MULTITHREADED};
+        let _com = ComGuard::init(COINIT_MULTITHREADED);
+        unsafe {
+            if let Ok(en) = CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL) {
+                if let Ok(dev) = en.GetDefaultAudioEndpoint(eCapture, eMultimedia) {
+                    if let Ok(vol) = dev.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) {
+                        let _ = vol.SetMute(muted, std::ptr::null());
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub(crate) fn get_default_mic_volume() -> f32 {
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
+        use windows::Win32::Media::Audio::{eCapture, eMultimedia, IMMDeviceEnumerator, MMDeviceEnumerator};
+        use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL, COINIT_MULTITHREADED};
+        let _com = ComGuard::init(COINIT_MULTITHREADED);
+        unsafe {
+            if let Ok(en) = CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL) {
+                if let Ok(dev) = en.GetDefaultAudioEndpoint(eCapture, eMultimedia) {
+                    if let Ok(vol) = dev.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) {
+                        if let Ok(lvl) = vol.GetMasterVolumeLevelScalar() {
+                            return lvl.clamp(0.0, 1.0);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    0.8
+}
+
+pub(crate) fn set_default_mic_volume(level: f32) {
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
+        use windows::Win32::Media::Audio::{eCapture, eMultimedia, IMMDeviceEnumerator, MMDeviceEnumerator};
+        use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL, COINIT_MULTITHREADED};
+        let _com = ComGuard::init(COINIT_MULTITHREADED);
+        unsafe {
+            if let Ok(en) = CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL) {
+                if let Ok(dev) = en.GetDefaultAudioEndpoint(eCapture, eMultimedia) {
+                    if let Ok(vol) = dev.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) {
+                        let _ = vol.SetMasterVolumeLevelScalar(level.clamp(0.0, 1.0), std::ptr::null());
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[tauri::command]
 async fn smtc_seek(position_sec: f64) -> Result<(), String> {
     if let Ok(mut guard) = LAST_SMTC_SEEK.lock() {
@@ -2221,6 +2345,11 @@ fn sync_all_displays_windows(
 
 fn reconcile_displays_on_change(app: &tauri::AppHandle) {
     let Some(main_win) = app.get_webview_window("main") else {
+        navbar_window::on_display_topology_changed(app);
+        standby_window::on_display_topology_changed(app);
+        backdrop_blur::invalidate_all_backdrops();
+        use tauri::Emitter;
+        let _ = app.emit("monitors-changed", ());
         return;
     };
     let monitors = match main_win.available_monitors() {
@@ -2290,27 +2419,26 @@ fn reconcile_displays_on_change(app: &tauri::AppHandle) {
 }
 
 pub(crate) fn reposition_notch_windows_on_text_scale_change(app: &tauri::AppHandle) {
-    let Some(main_win) = app.get_webview_window("main") else {
-        return;
-    };
-    let (pos, top_offset, is_island, target_mon) = app
-        .state::<PillSize>()
-        .0
-        .lock()
-        .map(|s| (s.pos, s.top_offset, s.is_island, s.target_monitor.clone()))
-        .unwrap_or((NotchPos::Top, 0.0, false, None));
-    let effective_sf = effective_webview_scale(main_win.scale_factor().unwrap_or(1.0));
-    let phys_offset = if is_island {
-        (top_offset as f64 * effective_sf).round() as i32
-    } else {
-        0
-    };
-    position_notch_window(&main_win, pos, phys_offset, target_mon.as_deref());
-    let is_all = target_mon
-        .as_deref()
-        .is_some_and(|t| t.trim().eq_ignore_ascii_case("all"));
-    if is_all {
-        sync_all_displays_windows(app, true);
+    if let Some(main_win) = app.get_webview_window("main") {
+        let (pos, top_offset, is_island, target_mon) = app
+            .state::<PillSize>()
+            .0
+            .lock()
+            .map(|s| (s.pos, s.top_offset, s.is_island, s.target_monitor.clone()))
+            .unwrap_or((NotchPos::Top, 0.0, false, None));
+        let effective_sf = effective_webview_scale(main_win.scale_factor().unwrap_or(1.0));
+        let phys_offset = if is_island {
+            (top_offset as f64 * effective_sf).round() as i32
+        } else {
+            0
+        };
+        position_notch_window(&main_win, pos, phys_offset, target_mon.as_deref());
+        let is_all = target_mon
+            .as_deref()
+            .is_some_and(|t| t.trim().eq_ignore_ascii_case("all"));
+        if is_all {
+            sync_all_displays_windows(app, true);
+        }
     }
     use tauri::Emitter;
     for (label, _) in app.webview_windows() {
@@ -2516,11 +2644,29 @@ fn set_target_monitor(
     window: tauri::WebviewWindow,
     state: tauri::State<'_, PillSize>,
 ) {
+    if taskbar_sidecar_notch::is_cpp_notch_mode() {
+        let normalized = target_monitor
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("primary")
+            .to_string();
+        native_settings_sync::set_setting_in_cache(
+            "opt_target_monitor",
+            serde_json::Value::String(normalized),
+            true,
+        );
+        native_settings_sync::push_current_notch_config_to_sidecar();
+    }
+
     let main_win = if window.label() == "main" {
         window
     } else if let Some(w) = app.get_webview_window("main") {
         w
     } else {
+        if let Ok(mut size) = state.0.lock() {
+            size.target_monitor = target_monitor;
+        }
         return;
     };
 
@@ -2856,6 +3002,12 @@ pub fn ensure_window_topmost(window: &tauri::WebviewWindow) {
     if IS_SHELF_DRAGGING.load(std::sync::atomic::Ordering::Relaxed) {
         return;
     }
+    if window.label() == "main"
+        && taskbar_sidecar_notch::is_cpp_notch_mode()
+        && !is_window_interactive("main")
+    {
+        return;
+    }
     #[cfg(windows)]
     {
         use windows::Win32::UI::WindowsAndMessaging::{
@@ -2881,6 +3033,10 @@ pub fn ensure_window_topmost(window: &tauri::WebviewWindow) {
 #[tauri::command]
 fn enforce_always_on_top(window: tauri::WebviewWindow) {
     ensure_window_topmost(&window);
+}
+
+pub(crate) fn sidecar_activate_notification_app(app_name: String, aumid: Option<String>) -> bool {
+    activate_notification_app(app_name, aumid)
 }
 
 #[tauri::command]
@@ -3501,6 +3657,7 @@ fn spawn_brightness_event_watcher(app_handle: tauri::AppHandle) {
 
                 if !recently_set_internally && last_level != Some(level) {
                     native_osd::notify_osd_activity();
+                    native_background_services::push_brightness_hud_to_notch(level as u32);
                     let _ = app_handle.emit("brightness-hud-update", BrightnessHudPayload { level });
                 }
                 last_level = Some(level);
@@ -3537,6 +3694,46 @@ fn system_power_action(action: &str) {
 #[tauri::command]
 fn get_username() -> String {
     std::env::var("USERNAME").unwrap_or_else(|_| "User".to_string())
+}
+
+pub(crate) async fn sidecar_get_audio_sessions() -> Vec<AudioSessionInfo> {
+    get_audio_sessions().await
+}
+
+pub(crate) fn sidecar_set_app_volume(pid: u32, volume: f32, name: Option<String>) {
+    set_app_volume(pid, volume, name);
+}
+
+pub(crate) fn sidecar_set_app_mute(pid: u32, mute: bool, name: Option<String>) {
+    set_app_mute(pid, mute, name);
+}
+
+pub(crate) async fn sidecar_get_master_volume() -> f32 {
+    get_master_volume().await
+}
+
+pub(crate) async fn sidecar_get_master_mute() -> bool {
+    get_master_mute().await
+}
+
+pub(crate) fn sidecar_set_master_volume(level: f32) {
+    set_master_volume(level);
+}
+
+pub(crate) fn sidecar_set_master_mute(mute: bool) {
+    set_master_mute(mute);
+}
+
+pub(crate) fn sidecar_get_brightness(app: tauri::AppHandle) -> u8 {
+    get_brightness(app)
+}
+
+pub(crate) fn sidecar_set_brightness(level: u8) {
+    set_brightness(level);
+}
+
+pub(crate) fn sidecar_system_power_action(action: &str) {
+    system_power_action(action);
 }
 
 static LAST_SYS_INFO: std::sync::Mutex<Option<(std::time::Instant, (String, String, bool))>> = std::sync::Mutex::new(None);
@@ -4786,7 +4983,7 @@ fn take_pending_settings_section() -> Option<String> {
     }
 }
 
-fn show_or_create_settings_window(app: &tauri::AppHandle, section: Option<String>) {
+pub(crate) fn show_or_create_settings_window(app: &tauri::AppHandle, section: Option<String>) {
     if let Ok(mut guard) = PENDING_SETTINGS_SECTION.lock() {
         *guard = section.clone();
     }
@@ -4891,6 +5088,139 @@ fn show_or_create_settings_window(app: &tauri::AppHandle, section: Option<String
     });
 }
 
+pub(crate) fn ensure_main_webview_window(app: &tauri::AppHandle) -> Option<tauri::WebviewWindow> {
+    if let Some(existing) = app.get_webview_window("main") {
+        return Some(existing);
+    }
+    tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("index.html".into()))
+        .title("Gili")
+        .inner_size(820.0, 460.0)
+        .transparent(true)
+        .decorations(false)
+        .shadow(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .visible(true)
+        .resizable(false)
+        .minimizable(false)
+        .maximizable(false)
+        .additional_browser_args(WEBVIEW_BROWSER_ARGS)
+        .build()
+        .ok()
+}
+
+pub(crate) fn show_or_create_ai_chat_window(app: &tauri::AppHandle, initial_prompt: Option<String>) {
+    if let Some(main_win) = app.get_webview_window("main") {
+        use tauri::Emitter;
+        let _ = main_win.unminimize();
+        let _ = main_win.show();
+        let _ = app.emit(
+            "notch-sidecar-action",
+            serde_json::json!({
+                "action": "open_ai_chat_hybrid",
+                "prompt": initial_prompt.unwrap_or_default(),
+            }),
+        );
+        return;
+    }
+
+    let app_handle = app.clone();
+    std::thread::spawn(move || {
+        use tauri::Emitter;
+        if let Some(w) = app_handle.get_webview_window("ai_chat") {
+            let _ = w.unminimize();
+            let _ = w.show();
+            let _ = w.set_focus();
+            if let Some(p) = initial_prompt {
+                let _ = w.emit_to("ai_chat", "ai-chat-prompt", p);
+            }
+            return;
+        }
+        let prompt_js = serde_json::to_string(&initial_prompt.unwrap_or_default())
+            .unwrap_or_else(|_| "\"\"".to_string());
+        let init_script = format!(
+            "window.__IS_AI_CHAT_WINDOW__ = true; window.__AI_CHAT_INITIAL_PROMPT__ = {};",
+            prompt_js
+        );
+        let url = "index.html?window=ai_chat";
+        match tauri::WebviewWindowBuilder::new(
+            &app_handle,
+            "ai_chat",
+            tauri::WebviewUrl::App(url.into()),
+        )
+        .title("Gili AI")
+        .inner_size(520.0, 620.0)
+        .min_inner_size(400.0, 480.0)
+        .center()
+        .decorations(true)
+        .visible(true)
+        .additional_browser_args(WEBVIEW_BROWSER_ARGS)
+        .initialization_script(&init_script)
+        .build()
+        {
+            Ok(win) => {
+                let _ = win.set_focus();
+                win.on_window_event(|event| {
+                    if matches!(event, tauri::WindowEvent::Destroyed) {
+                        memory_optimizer::schedule_working_set_trim(900);
+                    }
+                });
+            }
+            Err(e) => eprintln!("Failed to create ai_chat window: {:?}", e),
+        }
+    });
+}
+
+static LAST_NETWORK_PING_MS: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+
+pub(crate) fn get_last_network_ping_ms() -> Option<u32> {
+    let v = LAST_NETWORK_PING_MS.load(std::sync::atomic::Ordering::Relaxed);
+    if v >= 0 { Some(v as u32) } else { None }
+}
+
+pub(crate) fn cycle_target_monitor_cpp(app: &tauri::AppHandle) {
+    let mons = app.available_monitors().unwrap_or_default();
+    if mons.len() <= 1 {
+        return;
+    }
+    let cur = native_settings_sync::get_setting_str("opt_target_monitor", "primary");
+    let primary_name = app
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .and_then(|m| m.name().cloned());
+    let mut targets: Vec<String> = mons
+        .iter()
+        .enumerate()
+        .map(|(i, m)| m.name().cloned().unwrap_or_else(|| format!("Monitor {}", i + 1)))
+        .collect();
+    targets.push("all".to_string());
+
+    let cur_idx = if cur.eq_ignore_ascii_case("primary") {
+        primary_name
+            .as_ref()
+            .and_then(|pn| targets.iter().position(|t| t == pn))
+            .unwrap_or(0)
+    } else {
+        targets
+            .iter()
+            .position(|t| t.eq_ignore_ascii_case(&cur))
+            .unwrap_or(0)
+    };
+    let next = targets[(cur_idx + 1) % targets.len()].clone();
+    native_settings_sync::set_setting_in_cache(
+        "opt_target_monitor",
+        serde_json::Value::String(next.clone()),
+        true,
+    );
+    native_settings_sync::push_current_notch_config_to_sidecar();
+    use tauri::Emitter;
+    let _ = app.emit(
+        "gili-settings-sync",
+        serde_json::json!({ "type": "opt_target_monitor", "value": next }),
+    );
+}
+
 #[tauri::command]
 async fn open_settings_window(
     app: tauri::AppHandle,
@@ -4905,6 +5235,7 @@ async fn open_settings_window(
 
 #[tauri::command]
 fn broadcast_settings_sync(app: tauri::AppHandle, payload: serde_json::Value) {
+    native_settings_sync::handle_broadcast_settings_sync(&app, &payload);
     use tauri::Emitter;
     let _ = app.emit("gili-settings-sync", payload);
 }
@@ -4923,6 +5254,9 @@ fn trigger_notch_action(app: tauri::AppHandle, action: String) {
         standby_window::close_standby_window(app);
         return;
     }
+    if native_settings_sync::handle_trigger_notch_action_cpp(&action) {
+        return;
+    }
     use tauri::Emitter;
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.emit_to("main", "settings-trigger-action", action);
@@ -4930,6 +5264,14 @@ fn trigger_notch_action(app: tauri::AppHandle, action: String) {
 }
 
 fn cleanup_shell_state_on_exit() {
+    native_audio::stop_adzan();
+    taskbar_sidecar::cleanup_sidecar_on_exit();
+    restore_shell_state_lockfree();
+}
+
+// Safe to call inside a fatal SEH handler where joining the crashed UI thread could deadlock.
+fn restore_shell_state_lockfree() {
+    taskbar_hotkey::cleanup_taskbar_hotkey_layer();
     navbar_window::mark_navbar_exiting();
     navbar_appbar::remove_all_appbars_on_exit();
     taskbar_manager::restore_taskbar_on_exit();
@@ -5005,11 +5347,7 @@ pub fn run() {
         return;
     }
 
-    let default_panic_hook = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |panic_info| {
-        cleanup_shell_state_on_exit();
-        default_panic_hook(panic_info);
-    }));
+    crash_guard::install_crash_guards(cleanup_shell_state_on_exit, restore_shell_state_lockfree);
 
     #[cfg(windows)]
     unsafe {
@@ -5232,6 +5570,29 @@ pub fn run() {
             taskbar_flyout::is_taskbar_flyout_open,
             taskbar_flyout::get_taskbar_flyout_state,
             taskbar_logger::get_taskbar_flyout_logs,
+            taskbar_sidecar::get_taskbar_renderer_mode,
+            taskbar_sidecar::set_taskbar_renderer_mode,
+            taskbar_sidecar::get_taskbar_sidecar_status,
+            taskbar_sidecar::push_taskbar_sidecar_config,
+            taskbar_sidecar::push_taskbar_sidecar_window_state,
+            taskbar_sidecar::push_taskbar_sidecar_apps,
+            taskbar_sidecar::push_taskbar_sidecar_telemetry,
+            taskbar_sidecar::push_taskbar_sidecar_modules,
+            taskbar_sidecar::push_taskbar_sidecar_audio_spectrum,
+            native_stores::get_native_unified_stores,
+            native_stores::sync_native_unified_store_section,
+            native_stores::get_notch_renderer_mode,
+            native_audio::save_native_custom_sound,
+            native_audio::delete_native_custom_sound,
+            ai_quota_monitor::get_ai_quota_snapshot,
+            ai_quota_monitor::install_ai_quota_hook,
+            ai_quota_monitor::uninstall_ai_quota_hook,
+            ai_quota_monitor::set_ai_quota_provider_visible,
+            taskbar_sidecar_notch::set_notch_renderer_mode,
+            taskbar_sidecar_notch::push_notch_sidecar_config,
+            taskbar_sidecar_notch::push_notch_sidecar_data,
+            taskbar_sidecar_notch::push_notch_sidecar_toast,
+            taskbar_sidecar_notch::send_notch_sidecar_cmd,
             set_app_mute,
             get_current_media_state,
             windows_start_search::get_start_menu_apps,
@@ -5339,6 +5700,9 @@ pub fn run() {
                 .on_menu_event(|app, event| {
                     match event.id.as_ref() {
                         "toggle_visibility" => {
+                            if taskbar_sidecar_notch::is_cpp_notch_mode() {
+                                native_settings_sync::handle_trigger_notch_action_cpp("toggle_visibility");
+                            }
                             if let Some(w) = app.get_webview_window("main") {
                                 let _ = w.unminimize();
                                 let _ = w.show();
@@ -5353,7 +5717,9 @@ pub fn run() {
                             }
                         }
                         "open_control_center" => {
-                            if let Some(w) = app.get_webview_window("main") {
+                            if taskbar_sidecar_notch::is_cpp_notch_mode() {
+                                native_settings_sync::handle_trigger_notch_action_cpp("open_tab:control");
+                            } else if let Some(w) = app.get_webview_window("main") {
                                 let _ = w.unminimize();
                                 let _ = w.show();
                                 let _ = w.emit_to("main", "tray-open-control-center", serde_json::json!({ "target": "main" }));
@@ -5410,10 +5776,18 @@ pub fn run() {
                 let _ = compute_windows_screen_time();
             });
 
-            let window = match app.get_webview_window("main") {
-                Some(w) => w,
-                None => return Ok(()),
-            };
+            taskbar_sidecar::init_renderer_mode_from_env();
+            taskbar_sidecar_notch::init_notch_renderer_mode_from_env();
+            standby_window::native_bridge::init_standby_renderer_mode_from_env();
+            native_settings_sync::bootstrap_native_settings();
+
+            let app_for_display = app.handle().clone();
+            display_topology::start_display_change_watcher(move || {
+                reconcile_displays_on_change(&app_for_display);
+            });
+
+            if !taskbar_sidecar_notch::is_cpp_notch_mode() {
+            if let Some(window) = ensure_main_webview_window(app.handle()) {
             
             // 1. Awalnya buat window tembus klik & paksa matikan DWM shadow bawaan Windows
             navbar_window::set_overlay_click_through(&window, true);
@@ -5421,10 +5795,6 @@ pub fn run() {
 
             // 2. Posisikan di tengah atas layar & re-center otomatis saat resolusi / DPI / TextScale berubah
             position_notch_window(&window, NotchPos::Top, 0, None);
-            let app_for_display = app.handle().clone();
-            display_topology::start_display_change_watcher(move || {
-                reconcile_displays_on_change(&app_for_display);
-            });
 
             let win_close = window.clone();
             let win_for_events = window.clone();
@@ -5735,6 +6105,11 @@ pub fn run() {
 
                         for (sec_label, sec_state) in sec_hit_map.iter_mut() {
                             if let Some(sec_win) = app_handle_poll.get_webview_window(sec_label) {
+                                if taskbar_sidecar_notch::is_cpp_notch_mode() {
+                                    navbar_window::sync_overlay_click_through(&sec_win, true);
+                                    sec_state.was_in = false;
+                                    continue;
+                                }
                                 if is_dragging {
                                     navbar_window::sync_overlay_click_through(&sec_win, true);
                                     sec_state.was_in = false;
@@ -5821,6 +6196,14 @@ pub fn run() {
                         }
 
                         if let Some((win_pos, win_size, sf)) = cached_geom {
+                            if taskbar_sidecar_notch::is_cpp_notch_mode()
+                                && !is_window_interactive("main")
+                            {
+                                navbar_window::sync_overlay_click_through(&win_clone, true);
+                                was_in_main = false;
+                                click_outside_main_emitted = false;
+                                continue;
+                            }
                             if is_dragging {
                                 navbar_window::sync_overlay_click_through(&win_clone, true);
                                 was_in_main = false;
@@ -5902,6 +6285,20 @@ pub fn run() {
                     }
                 }
             });
+            }
+            } else {
+                let app_handle_mp = app.handle().clone();
+                std::thread::spawn(move || loop {
+                    if standby_window::is_deep_eco_active() {
+                        std::thread::sleep(std::time::Duration::from_secs(2));
+                        continue;
+                    }
+                    if app_handle_mp.get_webview_window("miniplayer").is_some() {
+                        miniplayer_window::check_fullscreen_and_autohide(&app_handle_mp);
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                });
+            }
 
             let app_handle_ping = app.handle().clone();
             std::thread::spawn(move || {
@@ -5948,7 +6345,16 @@ pub fn run() {
                             if !initialized || current_ping != last_ping {
                                 initialized = true;
                                 last_ping = current_ping;
+                                LAST_NETWORK_PING_MS.store(
+                                    current_ping.map(|p| p as i32).unwrap_or(-1),
+                                    std::sync::atomic::Ordering::Relaxed,
+                                );
                                 let _ = app_handle_ping.emit("network-ping", current_ping);
+                                if let Some(ms) = current_ping {
+                                    taskbar_sidecar_notch::push_notch_sidecar_data(serde_json::json!({
+                                        "sysmon": { "pingMs": ms }
+                                    }));
+                                }
                             }
                             
                             let _ = IcmpCloseHandle(handle);
@@ -6064,6 +6470,56 @@ pub fn run() {
                         let internal_seq = INTERNAL_CLIPBOARD_SEQ.load(std::sync::atomic::Ordering::Relaxed);
                         if current_seq != internal_seq {
                             let _ = app_handle.emit("clipboard-update", ());
+                            // Fallback capture into native_stores when C++ Notch listener is inactive
+                            let notch_listening = taskbar_sidecar_notch::is_cpp_notch_mode()
+                                && taskbar_sidecar::is_sidecar_connected();
+                            if !notch_listening && native_settings_sync::get_setting_bool("opt_clipboard", true) {
+                                use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
+                                use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
+                                const CF_UNICODETEXT_U32: u32 = 13;
+                                let mut text_opt: Option<String> = None;
+                                unsafe {
+                                    if OpenClipboard(None).is_ok() {
+                                        if let Ok(hdata) = GetClipboardData(CF_UNICODETEXT_U32) {
+                                            let ptr = GlobalLock(windows::Win32::Foundation::HGLOBAL(hdata.0)) as *const u16;
+                                            if !ptr.is_null() {
+                                                let mut len = 0usize;
+                                                while *ptr.add(len) != 0 && len < 4096 {
+                                                    len += 1;
+                                                }
+                                                let s = String::from_utf16_lossy(std::slice::from_raw_parts(ptr, len));
+                                                let trimmed = s.trim();
+                                                if !trimmed.is_empty() {
+                                                    text_opt = Some(trimmed.to_string());
+                                                }
+                                                let _ = GlobalUnlock(windows::Win32::Foundation::HGLOBAL(hdata.0));
+                                            }
+                                        }
+                                        let _ = CloseClipboard();
+                                    }
+                                }
+                                if let Some(txt) = text_opt {
+                                    let stores = native_stores::get_stores_snapshot();
+                                    let mut arr = stores.clipboard.as_array().cloned().unwrap_or_default();
+                                    let same_top = arr
+                                        .first()
+                                        .and_then(|c| c.get("text").and_then(|v| v.as_str()))
+                                        .is_some_and(|t| t == txt);
+                                    if !same_top {
+                                        arr.retain(|c| c.get("text").and_then(|v| v.as_str()) != Some(txt.as_str()));
+                                        arr.insert(0, serde_json::json!({
+                                            "id": format!("clip_{}", native_stores::now_epoch_ms()),
+                                            "text": txt,
+                                            "pinned": false,
+                                        }));
+                                        if arr.len() > 30 {
+                                            arr.truncate(30);
+                                        }
+                                        let _ = native_stores::update_store_section("clipboard", serde_json::Value::Array(arr));
+                                        taskbar_native_feeder::push_stateful_module_snapshots_now();
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -6074,6 +6530,18 @@ pub fn run() {
                         #[derive(serde::Serialize, Clone)]
                         struct CapsPayload { is_on: bool }
                         let _ = app_handle.emit("caps-update", CapsPayload { is_on: current_caps == 1 });
+                        let is_id = native_settings_sync::is_language_id();
+                        native_background_services::push_system_pill_toast(
+                            "Caps Lock",
+                            if current_caps == 1 {
+                                if is_id { "Aktif" } else { "ON" }
+                            } else if is_id {
+                                "Mati"
+                            } else {
+                                "OFF"
+                            },
+                            None,
+                        );
                     }
                     
                     // Volume & Mute Check using cached COM interface (zero per-100ms COM activation overhead)
@@ -6082,6 +6550,10 @@ pub fn run() {
                             let cur_mute = unsafe { volume_ctrl.GetMute().map(|m| m.as_bool()).unwrap_or(false) };
                             if ((level - last_volume).abs() > 0.01 || cur_mute != last_muted) && last_volume != -1.0 {
                                 native_osd::notify_osd_activity();
+                                native_background_services::push_volume_hud_to_notch(
+                                    (level * 100.0).round().clamp(0.0, 100.0) as u32,
+                                    cur_mute,
+                                );
                                 #[derive(serde::Serialize, Clone)]
                                 struct VolumePayload { level: f32, muted: bool }
                                 let _ = app_handle.emit("volume-update", VolumePayload { level, muted: cur_mute });
@@ -6110,6 +6582,18 @@ pub fn run() {
                                 if let Some(prev_mic_mute) = last_mic_muted {
                                     if cur_mic_mute != prev_mic_mute {
                                         native_osd::notify_osd_activity();
+                                        let is_id = native_settings_sync::is_language_id();
+                                        native_background_services::push_system_pill_toast(
+                                            if is_id { "Mikrofon" } else { "Microphone" },
+                                            if cur_mic_mute {
+                                                if is_id { "Dibisukan" } else { "Muted" }
+                                            } else if is_id {
+                                                "Aktif"
+                                            } else {
+                                                "Unmuted"
+                                            },
+                                            None,
+                                        );
                                         #[derive(serde::Serialize, Clone)]
                                         struct MicMutePayload { muted: bool }
                                         let _ = app_handle.emit("mic-mute-update", MicMutePayload { muted: cur_mic_mute });
@@ -6130,6 +6614,18 @@ pub fn run() {
                         if let Some(prev_airplane) = last_airplane_mode {
                             if cur_airplane != prev_airplane {
                                 native_osd::notify_osd_activity();
+                                let is_id = native_settings_sync::is_language_id();
+                                native_background_services::push_system_pill_toast(
+                                    if is_id { "Mode Pesawat" } else { "Airplane Mode" },
+                                    if cur_airplane {
+                                        if is_id { "Aktif" } else { "ON" }
+                                    } else if is_id {
+                                        "Mati"
+                                    } else {
+                                        "OFF"
+                                    },
+                                    None,
+                                );
                                 #[derive(serde::Serialize, Clone)]
                                 struct AirplanePayload { enabled: bool }
                                 let _ = app_handle.emit("airplane-update", AirplanePayload { enabled: cur_airplane });
@@ -6148,8 +6644,12 @@ pub fn run() {
                                 let is_charging = power_status.ACLineStatus == 1;
                                 let percent = power_status.BatteryLifePercent;
                                 if is_charging != last_is_charging || percent != last_battery_percent {
+                                    let charging_changed = last_battery_percent != 255 && is_charging != last_is_charging;
                                     last_is_charging = is_charging;
                                     last_battery_percent = percent;
+                                    if charging_changed {
+                                        native_background_services::push_battery_hud_to_notch(percent as u32, is_charging);
+                                    }
                                     
                                     #[derive(serde::Serialize, Clone)]
                                     struct BatteryPayload {
@@ -6213,9 +6713,14 @@ pub fn run() {
                                         }
                                         
                                         let _ = app_handle.emit("usb-connected", UsbPayload {
-                                            name,
+                                            name: name.clone(),
                                             letter: root.clone(),
                                         });
+                                        native_background_services::push_system_pill_toast(
+                                            &name,
+                                            &format!("USB ({})", root),
+                                            Some("connect"),
+                                        );
                                     }
                                 }
                             }
@@ -6258,9 +6763,14 @@ pub fn run() {
                                             icon: String,
                                         }
                                         let _ = app_handle.emit("audio-connected", AudioPayload { 
-                                            name: friendly_name,
+                                            name: friendly_name.clone(),
                                             icon: "volume".to_string()
                                         });
+                                        native_background_services::push_system_pill_toast(
+                                            "Audio",
+                                            &friendly_name,
+                                            Some("connect"),
+                                        );
                                     }
                                     last_audio_id = id_str;
                                 }
@@ -6706,39 +7216,42 @@ pub fn run() {
                                 const SMTC_FAST_RETRY_TICKS: u32 = 12;       // ~6.0s
                                 const SMTC_TRANSITION_WINDOW_TICKS: u32 = 6; // ~3.0s
                                 
-                                if title != last_title || artist != last_artist {
-                                    if !last_title.is_empty() && last_emitted_thumbnail.is_some() {
-                                        prev_track_thumbnail = last_emitted_thumbnail.clone();
+                                let capture_thumb = media_lyrics_store::needs_smtc_thumbnail(&app_handle);
+                                if capture_thumb {
+                                    if title != last_title || artist != last_artist {
+                                        if !last_title.is_empty() && last_emitted_thumbnail.is_some() {
+                                            prev_track_thumbnail = last_emitted_thumbnail.clone();
+                                        }
+                                        track_change_ticks = 0;
+                                        thumbnail_retries = 0;
+                                        last_thumbnail = cache_get_thumbnail(&mut thumbnail_cache, &mut thumbnail_cache_seq, &cache_key);
+                                    } else {
+                                        track_change_ticks = track_change_ticks.saturating_add(1);
                                     }
-                                    track_change_ticks = 0;
-                                    thumbnail_retries = 0;
-                                    last_thumbnail = cache_get_thumbnail(&mut thumbnail_cache, &mut thumbnail_cache_seq, &cache_key);
-                                } else {
-                                    track_change_ticks = track_change_ticks.saturating_add(1);
-                                }
-                                
-                                let needs_thumbnail = last_thumbnail.is_none() && (thumbnail_retries < SMTC_FAST_RETRY_TICKS || thumbnail_retries.is_multiple_of(10));
-                                let in_transition_window = track_change_ticks <= SMTC_TRANSITION_WINDOW_TICKS && (track_change_ticks <= 4 || track_change_ticks.is_multiple_of(2));
-                                if (title != last_title || artist != last_artist || needs_thumbnail || in_transition_window) && !title.is_empty() {
-                                    if let Ok(thumb_ref) = info.Thumbnail() {
-                                        if let Ok(stream) = thumb_ref.OpenReadAsync().and_then(|r| r.get()) {
-                                            if let Ok(size) = stream.Size() {
-                                                if size > 0 && size <= 10_000_000 {
-                                                    use windows::Storage::Streams::DataReader;
-                                                    if let Ok(reader) = DataReader::CreateDataReader(&stream) {
-                                                        if let Ok(loaded) = reader.LoadAsync(size as u32).and_then(|r| r.get()) {
-                                                            if loaded > 0 {
-                                                                let mut bytes = vec![0u8; loaded as usize];
-                                                                if reader.ReadBytes(&mut bytes).is_ok() && bytes.len() >= 100 {
-                                                                    let raw_mime = stream.ContentType().unwrap_or_default().to_string();
-                                                                    if let Some(uri) = encode_smtc_thumbnail_data_url(&bytes, &raw_mime) {
-                                                                        let is_same_as_prev = prev_track_thumbnail.as_deref() == Some(uri.as_str());
-                                                                        // Ignore stale cover carried over from the previous track during the first ~1.0s of transition
-                                                                        if !is_same_as_prev || track_change_ticks >= SMTC_STALE_COVER_GUARD_TICKS {
-                                                                            if !is_same_as_prev || track_change_ticks >= SMTC_CACHE_COMMIT_TICKS {
-                                                                                cache_insert_thumbnail(&mut thumbnail_cache, &mut thumbnail_cache_seq, &cache_key, uri.clone());
+
+                                    let needs_thumbnail = last_thumbnail.is_none() && (thumbnail_retries < SMTC_FAST_RETRY_TICKS || thumbnail_retries.is_multiple_of(10));
+                                    let in_transition_window = track_change_ticks <= SMTC_TRANSITION_WINDOW_TICKS && (track_change_ticks <= 4 || track_change_ticks.is_multiple_of(2));
+                                    if (title != last_title || artist != last_artist || needs_thumbnail || in_transition_window) && !title.is_empty() {
+                                        if let Ok(thumb_ref) = info.Thumbnail() {
+                                            if let Ok(stream) = thumb_ref.OpenReadAsync().and_then(|r| r.get()) {
+                                                if let Ok(size) = stream.Size() {
+                                                    if size > 0 && size <= 10_000_000 {
+                                                        use windows::Storage::Streams::DataReader;
+                                                        if let Ok(reader) = DataReader::CreateDataReader(&stream) {
+                                                            if let Ok(loaded) = reader.LoadAsync(size as u32).and_then(|r| r.get()) {
+                                                                if loaded > 0 {
+                                                                    let mut bytes = vec![0u8; loaded as usize];
+                                                                    if reader.ReadBytes(&mut bytes).is_ok() && bytes.len() >= 100 {
+                                                                        let raw_mime = stream.ContentType().unwrap_or_default().to_string();
+                                                                        if let Some(uri) = encode_smtc_thumbnail_data_url(&bytes, &raw_mime) {
+                                                                            let is_same_as_prev = prev_track_thumbnail.as_deref() == Some(uri.as_str());
+                                                                            // Ignore stale cover carried over from the previous track during the first ~1.0s of transition
+                                                                            if !is_same_as_prev || track_change_ticks >= SMTC_STALE_COVER_GUARD_TICKS {
+                                                                                if !is_same_as_prev || track_change_ticks >= SMTC_CACHE_COMMIT_TICKS {
+                                                                                    cache_insert_thumbnail(&mut thumbnail_cache, &mut thumbnail_cache_seq, &cache_key, uri.clone());
+                                                                                }
+                                                                                thumbnail_b64 = Some(uri);
                                                                             }
-                                                                            thumbnail_b64 = Some(uri);
                                                                         }
                                                                     }
                                                                 }
@@ -6749,6 +7262,11 @@ pub fn run() {
                                             }
                                         }
                                     }
+                                } else {
+                                    last_thumbnail = None;
+                                    prev_track_thumbnail = None;
+                                    track_change_ticks = 0;
+                                    thumbnail_retries = 0;
                                 }
                             }
                             if let Ok(playback_info) = session.GetPlaybackInfo() {
@@ -6889,7 +7407,20 @@ pub fn run() {
                                 name: String,
                                 battery: String,
                             }
-                            let _ = app_handle_bt.emit("bt-connected", BtPayload { name, battery });
+                            let _ = app_handle_bt.emit("bt-connected", BtPayload {
+                                name: name.clone(),
+                                battery: battery.clone(),
+                            });
+                            let bt_body = if battery.is_empty() {
+                                name
+                            } else {
+                                format!("{} ({})", name, battery)
+                            };
+                            native_background_services::push_system_pill_toast(
+                                "Bluetooth",
+                                &bt_body,
+                                Some("connect"),
+                            );
                         }
                     }
                     last_bt_list = current_bt_list;
@@ -6900,22 +7431,38 @@ pub fn run() {
             taskbar_flyout::init_flyout_manager(app.handle());
             taskbar_safety::init_taskbar_switches_from_disk();
             taskbar_hotkey::init_taskbar_hotkey_layer(app.handle().clone());
-            std::thread::spawn(|| {
-                taskbar_safety::ensure_taskbar_watchdog_spawned();
-            });
 
             if store_license::can_use_taskbar() {
                 let (navbar_enabled, hide_taskbar) = store_license::read_disk_navbar_flags();
                 taskbar_safety::set_desired_hide_windows_taskbar(navbar_enabled && hide_taskbar);
+                if navbar_enabled && hide_taskbar {
+                    std::thread::spawn(|| {
+                        taskbar_safety::ensure_taskbar_watchdog_spawned();
+                    });
+                }
                 if navbar_enabled {
                     let app_nav = app.handle().clone();
                     std::thread::spawn(move || {
                         std::thread::sleep(std::time::Duration::from_millis(20));
                         if store_license::can_use_taskbar() {
-                            navbar_window::show_or_create_navbar_window(&app_nav);
+                            if taskbar_sidecar::is_cpp_sidecar_mode() {
+                                let _ = taskbar_sidecar::start_taskbar_sidecar(&app_nav);
+                            } else {
+                                navbar_window::show_or_create_navbar_window(&app_nav);
+                            }
                         }
                     });
                 }
+            }
+
+            if taskbar_sidecar_notch::is_cpp_notch_mode() {
+                let app_notch = app.handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                    let _ = taskbar_sidecar::start_taskbar_sidecar(&app_notch);
+                    taskbar_native_feeder::ensure_native_taskbar_feeder_started();
+                    native_background_services::ensure_native_background_services_started(&app_notch);
+                });
             }
 
             store_license::start_startup_license_sync(app.handle().clone());
@@ -6925,11 +7472,19 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|_app_handle, event| {
-            if matches!(
-                event,
-                tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
-            ) {
-                cleanup_shell_state_on_exit();
+            match event {
+                tauri::RunEvent::ExitRequested { api, code, .. } => {
+                    if code.is_none() {
+                        // Keep tray + native C++ sidecar alive when closing on-demand windows (settings, miniplayer, ai_chat, standby)
+                        api.prevent_exit();
+                    } else {
+                        cleanup_shell_state_on_exit();
+                    }
+                }
+                tauri::RunEvent::Exit => {
+                    cleanup_shell_state_on_exit();
+                }
+                _ => {}
             }
         });
 }

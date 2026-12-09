@@ -11,6 +11,7 @@ import { Tooltip } from "../../components/ui/Tooltip";
 import { useNavbarLightMode } from "../../components/navbar/navbarThemeUtils";
 import { useNotchTheme } from "../../hooks/useNotchTheme";
 import { tx, useTaskbarLang } from "../../services/taskbarI18n";
+import { useStandaloneModuleFlyout } from "./moduleFlyoutHostContext";
 
 export interface NavbarPopoverShellProps {
   isOpen: boolean;
@@ -70,9 +71,12 @@ export const NavbarPopoverShell: React.FC<NavbarPopoverShellProps> = ({
   children,
 }) => {
   const lang = useTaskbarLang();
+  const standaloneHost = useStandaloneModuleFlyout();
+  const isStandalone = standaloneHost.standalone;
   const isLightSurface = useNavbarIsLightSurface(config);
   const wrapperRef = useRef<HTMLDivElement>(null);
   const popoverCardRef = useRef<HTMLDivElement>(null);
+  const standaloneBodyRef = useRef<HTMLDivElement>(null);
   type PopoverCoords = {
     left: number;
     top: number;
@@ -87,14 +91,40 @@ export const NavbarPopoverShell: React.FC<NavbarPopoverShellProps> = ({
 
   useNavbarPopupHit({
     idPrefix: moduleId || "popover",
-    open: isOpen,
+    open: !isStandalone && isOpen,
     elementRef: popoverCardRef,
     focusable: needsKeyboardFocus,
     onDismiss: onClose,
   });
 
+  const standaloneWasOpenedRef = useRef(false);
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isStandalone) return;
+    if (isOpen) {
+      standaloneWasOpenedRef.current = true;
+    } else if (standaloneWasOpenedRef.current) {
+      standaloneWasOpenedRef.current = false;
+      standaloneHost.onClose();
+    }
+  }, [isStandalone, isOpen, standaloneHost]);
+
+  useEffect(() => {
+    if (!isStandalone) return;
+    const el = standaloneBodyRef.current;
+    if (!el) return;
+    const syncHeight = () => {
+      const contentH = Math.ceil(el.scrollHeight + 34);
+      const targetH = Math.max(168, Math.min(540, contentH));
+      invoke("resize_taskbar_flyout", { height: targetH }).catch(() => {});
+    };
+    syncHeight();
+    const ro = new ResizeObserver(syncHeight);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [isStandalone, moduleId]);
+
+  useEffect(() => {
+    if (isStandalone || !isOpen) return;
     const handleOutside = (e: MouseEvent) => {
       const target = e.target as Node;
       const inPopover = wrapperRef.current?.contains(target);
@@ -117,7 +147,7 @@ export const NavbarPopoverShell: React.FC<NavbarPopoverShellProps> = ({
   const pos = config.position || "bottom";
 
   useLayoutEffect(() => {
-    if (!isOpen) {
+    if (isStandalone || !isOpen) {
       hasMeasuredOnceRef.current = false;
       setCoords(null);
       return;
@@ -314,6 +344,68 @@ export const NavbarPopoverShell: React.FC<NavbarPopoverShellProps> = ({
     } else if (isOpen && isExiting) {
       setIsExiting(false);
     }
+  }
+
+  if (isStandalone) {
+    const fallbackTitle = tx(lang, "Navbar Module", "Modul Navbar");
+    const displayTitle = title || fallbackTitle;
+    const viewSwitchTip = tx(
+      lang,
+      "Switch taskbar module view",
+      "Ubah tampilan modul di taskbar"
+    );
+    return (
+      <div
+        ref={standaloneBodyRef}
+        data-module-popover
+        className={`${
+          isLightSurface ? "navbar-surface-light text-[#18181b]" : "navbar-preview-dark text-white"
+        } w-full h-full flex flex-col gap-2.5 whitespace-normal break-words select-none min-h-0`}
+      >
+        {(title || moduleId) && (
+          <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-white/[0.1] shrink-0 min-w-0">
+            <span className="text-[12px] font-semibold text-white/95 truncate min-w-0 flex-1">
+              {displayTitle}
+            </span>
+            {moduleId && (
+              <Tooltip
+                content={viewSwitchTip}
+                side="bottom"
+                isLightMode={isLightSurface}
+              >
+                <div className="flex items-center bg-white/[0.06] rounded-[7px] p-0.5 border border-white/[0.08] shrink-0">
+                  <button
+                    type="button"
+                    onClick={(e) => handleSwitchView("compact", e)}
+                    className={`px-1.5 py-0.5 rounded-[5px] text-[9.5px] font-semibold transition-all cursor-pointer ${TRIGGER_FOCUS_RING} ${
+                      activeView === "compact"
+                        ? "bg-[#3882F6] text-[#ffffff]"
+                        : "text-zinc-300 hover:text-white"
+                    }`}
+                  >
+                    {tx(lang, "Icon", "Ikon")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => handleSwitchView("full", e)}
+                    className={`px-1.5 py-0.5 rounded-[5px] text-[9.5px] font-semibold transition-all cursor-pointer ${TRIGGER_FOCUS_RING} ${
+                      activeView === "full"
+                        ? "bg-[#3882F6] text-[#ffffff]"
+                        : "text-zinc-300 hover:text-white"
+                    }`}
+                  >
+                    {tx(lang, "Pill", "Panjang")}
+                  </button>
+                </div>
+              </Tooltip>
+            )}
+          </div>
+        )}
+        <div className="flex flex-col gap-2.5 flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain px-1 -mx-1 py-0.5 -my-0.5">
+          {children}
+        </div>
+      </div>
+    );
   }
 
   if (!isOpen && !isExiting && !trigger) return null;

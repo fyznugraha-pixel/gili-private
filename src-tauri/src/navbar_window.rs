@@ -2047,9 +2047,22 @@ pub fn hide_navbar_window(app: &tauri::AppHandle) {
 #[tauri::command]
 pub fn toggle_navbar(app: tauri::AppHandle, enabled: bool) {
     if enabled && crate::store_license::can_use_taskbar() {
-        show_or_create_navbar_window(&app);
+        if crate::taskbar_sidecar::is_cpp_sidecar_mode() {
+            hide_navbar_window(&app);
+            let _ = crate::taskbar_sidecar::start_taskbar_sidecar(&app);
+        } else {
+            show_or_create_navbar_window(&app);
+        }
     } else {
         hide_navbar_window(&app);
+        if crate::taskbar_sidecar::is_cpp_sidecar_mode() {
+            if let Some(mut cfg) = crate::native_settings_sync::get_setting("opt_navbar_config") {
+                if let Some(obj) = cfg.as_object_mut() {
+                    obj.insert("enabled".to_string(), serde_json::json!(false));
+                }
+                crate::taskbar_sidecar::push_taskbar_sidecar_config(cfg);
+            }
+        }
         crate::taskbar_manager::set_taskbar_visible(true);
     }
 }
@@ -2057,9 +2070,15 @@ pub fn toggle_navbar(app: tauri::AppHandle, enabled: bool) {
 #[tauri::command]
 pub fn open_navbar_window(app: tauri::AppHandle) {
     if crate::store_license::can_use_taskbar() {
-        show_or_create_navbar_window(&app);
+        if crate::taskbar_sidecar::is_cpp_sidecar_mode() {
+            hide_navbar_window(&app);
+            let _ = crate::taskbar_sidecar::start_taskbar_sidecar(&app);
+        } else {
+            show_or_create_navbar_window(&app);
+        }
     } else {
         hide_navbar_window(&app);
+        crate::taskbar_sidecar::stop_taskbar_sidecar();
         crate::taskbar_manager::set_taskbar_visible(true);
     }
 }
@@ -2067,6 +2086,7 @@ pub fn open_navbar_window(app: tauri::AppHandle) {
 #[tauri::command]
 pub fn close_navbar_window(app: tauri::AppHandle) {
     hide_navbar_window(&app);
+    crate::taskbar_sidecar::stop_taskbar_sidecar();
     crate::taskbar_manager::set_taskbar_visible(true);
 }
 
@@ -2191,16 +2211,30 @@ pub fn broadcast_navbar_config_update(app: tauri::AppHandle, config: serde_json:
             let is_all = trimmed.eq_ignore_ascii_case("all");
             if NAVBAR_ENABLED.load(Ordering::SeqCst) {
                 sync_secondary_navbar_windows(&app, is_all);
-                if !prev.eq_ignore_ascii_case(trimmed)
-                    && crate::taskbar_manager::get_windows_taskbar_hidden()
-                {
-                    crate::taskbar_manager::refresh_taskbar_visibility();
-                }
+            }
+            if (NAVBAR_ENABLED.load(Ordering::SeqCst) || crate::taskbar_sidecar::is_cpp_sidecar_mode())
+                && !prev.eq_ignore_ascii_case(trimmed)
+                && crate::taskbar_manager::get_windows_taskbar_hidden()
+            {
+                crate::taskbar_manager::refresh_taskbar_visibility();
             }
         }
     }
     let _ = app.emit("navbar_config_updated", &config);
     let _ = app.emit("gili-navbar-config-sync", &config);
+    if crate::taskbar_sidecar::is_cpp_sidecar_mode() {
+        crate::native_settings_sync::set_setting_in_cache("opt_navbar_config", config.clone(), false);
+        let mut cfg_out = config.clone();
+        if let Some(obj) = cfg_out.as_object_mut() {
+            if !obj.contains_key("language") {
+                obj.insert(
+                    "language".to_string(),
+                    serde_json::Value::String(crate::native_settings_sync::get_setting_str("opt_language", "en")),
+                );
+            }
+        }
+        crate::taskbar_sidecar::push_taskbar_sidecar_config(cfg_out);
+    }
     for (label, _) in app.webview_windows() {
         if is_navbar_window_label(&label) {
             let _ = app.emit_to(&label, "navbar_config_updated", &config);

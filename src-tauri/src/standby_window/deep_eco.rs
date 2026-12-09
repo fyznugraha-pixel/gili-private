@@ -49,6 +49,7 @@ pub fn reconcile_deep_eco(app: &AppHandle, should_be_active: bool, cfg: &Standby
     crate::desktop_widgets_bridge::engine().set_standby_paused(should_be_active);
     crate::shared_sampler::SharedSampler::global().set_standby_suspended(suspend_sampler);
     let _ = app.emit("standby:deep-eco-changed", should_be_active);
+    super::native_bridge::push_native_standby_deep_eco(should_be_active, cfg.screensaver_dim_enabled);
 
     if should_be_active {
         crate::memory_optimizer::schedule_working_set_trim(350);
@@ -62,6 +63,7 @@ pub fn exit_deep_eco(app: &AppHandle) {
     crate::desktop_widgets_bridge::engine().set_standby_paused(false);
     crate::shared_sampler::SharedSampler::global().set_standby_suspended(false);
     let _ = app.emit("standby:deep-eco-changed", false);
+    super::native_bridge::push_native_standby_deep_eco(false, false);
 }
 
 #[cfg(test)]

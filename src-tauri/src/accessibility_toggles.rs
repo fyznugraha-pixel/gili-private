@@ -380,9 +380,9 @@ pub async fn toggle_accessibility_feature(
             &[VK_CONTROL, VK_LWIN, VK_RETURN],
             enable,
         ),
-        "colorfilter" => toggle_color_filter(enable),
-        "monoaudio" | "audio" => toggle_mono_audio(enable),
-        "livecaptions" | "captions" => toggle_process_tool(
+        "colorfilter" | "color_filter" | "color_filters" => toggle_color_filter(enable),
+        "monoaudio" | "mono_audio" | "audio" => toggle_mono_audio(enable),
+        "livecaptions" | "live_captions" | "live_caption" | "captions" => toggle_process_tool(
             "livecaptions.exe",
             "LiveCaptions.exe",
             &[VK_CONTROL, VK_LWIN, VK_L],

@@ -1,3 +1,5 @@
+import { invoke } from "@tauri-apps/api/core";
+
 export interface CustomSoundRecord {
   id: string;
   name: string;
@@ -14,6 +16,39 @@ const STORE_NAME = "sounds";
 
 const cachedObjectUrls = new Map<string, string>();
 const cachedBuffers = new Map<string, ArrayBuffer>();
+const mirroredNativeIds = new Set<string>();
+
+function isTauriRuntime(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+async function mirrorCustomSoundToNative(
+  id: string,
+  fileName: string,
+  data: ArrayBuffer | ArrayBufferView
+): Promise<void> {
+  if (!isTauriRuntime() || mirroredNativeIds.has(id)) return;
+  try {
+    const raw = toArrayBuffer(data);
+    await invoke("save_native_custom_sound", {
+      id,
+      fileName: fileName || `${id}.mp3`,
+      bytes: Array.from(new Uint8Array(raw)),
+    });
+    mirroredNativeIds.add(id);
+  } catch (err) {
+    console.debug("Failed to mirror custom sound to native disk:", err);
+  }
+}
+
+export async function syncCustomSoundsToNative(records: CustomSoundRecord[]): Promise<void> {
+  if (!isTauriRuntime() || records.length === 0) return;
+  for (const rec of records) {
+    if (rec.id && rec.data) {
+      await mirrorCustomSoundToNative(rec.id, rec.fileName, rec.data);
+    }
+  }
+}
 
 function openDB(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -107,6 +142,8 @@ export async function saveCustomSoundFromBuffer(
   cachedObjectUrls.set(id, objectUrl);
   cachedBuffers.set(id, arrayBuffer.slice(0));
 
+  await mirrorCustomSoundToNative(id, fileName, arrayBuffer);
+
   return record;
 }
 
@@ -134,6 +171,11 @@ export async function deleteCustomSound(id: string): Promise<void> {
     });
   } catch (err) {
     console.debug("Failed to delete custom sound record:", err);
+  }
+
+  mirroredNativeIds.delete(id);
+  if (isTauriRuntime()) {
+    invoke("delete_native_custom_sound", { id }).catch(() => {});
   }
 }
 

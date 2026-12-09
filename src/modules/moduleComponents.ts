@@ -28,6 +28,7 @@ const JamDuniaNavbarModule = lazyMod(() => import("./components/JamDuniaNavbarMo
 const KutipanHarianNavbarModule = lazyMod(() => import("./components/KutipanHarianNavbarModule"), "KutipanHarianNavbarModule");
 const ProgresHariNavbarModule = lazyMod(() => import("./components/ProgresHariNavbarModule"), "ProgresHariNavbarModule");
 const IstirahatMataNavbarModule = lazyMod(() => import("./components/IstirahatMataNavbarModule"), "IstirahatMataNavbarModule");
+const AiQuotaNavbarModule = lazyMod(() => import("./components/AiQuotaNavbarModule"), "AiQuotaNavbarModule");
 const StreakNavbarModule = lazyMod(() => import("./components/StreakNavbarModule"), "StreakNavbarModule");
 const CountdownNavbarModule = lazyMod(() => import("./components/CountdownNavbarModule"), "CountdownNavbarModule");
 
@@ -145,6 +146,10 @@ export const COMPONENT_MAP: Record<string, ComponentType<any>> = {
   check_in_mood: MoodCheckinNavbarModule,
   istirahat_mata: IstirahatMataNavbarModule,
   eye_rest: IstirahatMataNavbarModule,
+  kuota_ai: AiQuotaNavbarModule,
+  ai_quota: AiQuotaNavbarModule,
+  ai_token: AiQuotaNavbarModule,
+  token_ai: AiQuotaNavbarModule,
 };
 
 export const getNavbarModuleComponent = (id: string): ComponentType<any> | undefined => {

@@ -1376,4 +1376,24 @@ mod tests {
             FlyoutWinGuardAction::None
         );
     }
+
+    #[test]
+    fn test_native_flyout_visibility_sync_updates_guard_signal() {
+        crate::taskbar_flyout::sync_native_flyout_visibility(false, "");
+        assert!(!crate::taskbar_flyout::is_flyout_open());
+
+        crate::taskbar_flyout::sync_native_flyout_visibility(true, "start");
+        assert!(crate::taskbar_flyout::is_flyout_open());
+        {
+            let (lock, _) = flyout_win_guard_signal();
+            assert!(*lock.lock().unwrap_or_else(|e| e.into_inner()));
+        }
+
+        crate::taskbar_flyout::sync_native_flyout_visibility(false, "");
+        assert!(!crate::taskbar_flyout::is_flyout_open());
+        {
+            let (lock, _) = flyout_win_guard_signal();
+            assert!(!*lock.lock().unwrap_or_else(|e| e.into_inner()));
+        }
+    }
 }

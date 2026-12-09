@@ -16,16 +16,6 @@ const SettingsWindowApp = lazy(() =>
     default: m.SettingsWindowApp,
   }))
 );
-const NavbarApp = lazy(() =>
-  import("./components/navbar/NavbarApp").then((m) => ({
-    default: m.NavbarApp,
-  }))
-);
-const TaskbarFlyoutApp = lazy(() =>
-  import("./components/taskbarFlyout/TaskbarFlyoutApp").then((m) => ({
-    default: m.TaskbarFlyoutApp,
-  }))
-);
 const MiniPlayerApp = lazy(() =>
   import("./components/miniplayer/MiniPlayerApp").then((m) => ({
     default: m.MiniPlayerApp,
@@ -41,46 +31,35 @@ const StandbyApp = lazy(() =>
     default: m.StandbyApp,
   }))
 );
+const AiChatWindowApp = lazy(() =>
+  import("./components/ui/aichat/AiChatWindowApp").then((m) => ({
+    default: m.AiChatWindowApp,
+  }))
+);
 
-const isNavbarWindow = (() => {
+const isRemovedLegacyTaskbarWindow = (() => {
   if (typeof window === "undefined") return false;
-  let result = false;
   const winLabel = String(
     (window as any).__TAURI_INTERNALS__?.metadata?.currentWindow?.label || ""
   );
   if (
     (window as any).__IS_NAVBAR_WINDOW__ === true ||
-    (window as any).__IS_SECONDARY_NAVBAR_WINDOW__ === true
+    (window as any).__IS_SECONDARY_NAVBAR_WINDOW__ === true ||
+    (window as any).__IS_TASKBAR_FLYOUT_WINDOW__ === true ||
+    winLabel === "navbar" ||
+    winLabel.startsWith("navbar_secondary_") ||
+    winLabel === "taskbar_flyout"
   ) {
-    result = true;
-  } else if (winLabel === "navbar" || winLabel.startsWith("navbar_secondary_")) {
-    result = true;
-  } else {
-    try {
-      const lbl = getCurrentWindow().label;
-      if (lbl === "navbar" || lbl.startsWith("navbar_secondary_")) {
-        result = true;
-      }
-    } catch {}
-    if (!result) {
-      result =
-        new URLSearchParams(window.location.search).get("window") === "navbar" ||
-        window.location.search.includes("window=navbar") ||
-        window.location.href.includes("window=navbar");
-    }
+    return true;
   }
-
-  if (result) {
-    document.documentElement.classList.add("navbar-window");
-    if (document.body) {
-      document.body.classList.add("navbar-window");
-    } else {
-      document.addEventListener("DOMContentLoaded", () => {
-        document.body.classList.add("navbar-window");
-      });
+  try {
+    const lbl = getCurrentWindow().label;
+    if (lbl === "navbar" || lbl.startsWith("navbar_secondary_") || lbl === "taskbar_flyout") {
+      return true;
     }
-  }
-  return result;
+  } catch {}
+  const q = new URLSearchParams(window.location.search).get("window");
+  return q === "navbar" || q === "flyout";
 })();
 
 const isSettingsWindow = (() => {
@@ -111,58 +90,6 @@ const isSettingsWindow = (() => {
     } else {
       document.addEventListener("DOMContentLoaded", () => {
         document.body.classList.add("settings-window");
-      });
-    }
-  }
-  return result;
-})();
-
-const isTaskbarFlyoutWindow = (() => {
-  if (typeof window === "undefined") return false;
-  let result = false;
-  if ((window as any).__IS_TASKBAR_FLYOUT_WINDOW__ === true) {
-    result = true;
-  } else if (
-    (window as any).__TAURI_INTERNALS__?.metadata?.currentWindow?.label ===
-    "taskbar_flyout"
-  ) {
-    result = true;
-  } else {
-    try {
-      if (getCurrentWindow().label === "taskbar_flyout") {
-        result = true;
-      }
-    } catch {}
-    if (!result) {
-      result =
-        new URLSearchParams(window.location.search).get("window") === "flyout" ||
-        window.location.search.includes("window=flyout") ||
-        window.location.href.includes("window=flyout");
-    }
-  }
-
-  if (result) {
-    const flyoutWin = window as unknown as {
-      __setTaskbarFlyoutState?: (target: string, theme?: "solid" | "liquid", anchor?: unknown) => void;
-      __resetTaskbarFlyoutState?: () => void;
-      __PENDING_TASKBAR_FLYOUT__?: { target?: string; theme?: "solid" | "liquid"; anchor?: unknown };
-    };
-    if (!flyoutWin.__setTaskbarFlyoutState) {
-      flyoutWin.__setTaskbarFlyoutState = (target, theme, anchor) => {
-        flyoutWin.__PENDING_TASKBAR_FLYOUT__ = { target, theme, anchor };
-      };
-    }
-    if (!flyoutWin.__resetTaskbarFlyoutState) {
-      flyoutWin.__resetTaskbarFlyoutState = () => {
-        delete flyoutWin.__PENDING_TASKBAR_FLYOUT__;
-      };
-    }
-    document.documentElement.classList.add("flyout-window");
-    if (document.body) {
-      document.body.classList.add("flyout-window");
-    } else {
-      document.addEventListener("DOMContentLoaded", () => {
-        document.body.classList.add("flyout-window");
       });
     }
   }
@@ -273,6 +200,21 @@ const isStandbyWindow = (() => {
   return result;
 })();
 
+const isAiChatWindow = (() => {
+  if (typeof window === "undefined") return false;
+  if ((window as any).__IS_AI_CHAT_WINDOW__ === true) return true;
+  if ((window as any).__TAURI_INTERNALS__?.metadata?.currentWindow?.label === "ai_chat") return true;
+  try {
+    if (getCurrentWindow().label === "ai_chat") return true;
+  } catch {}
+  const params = new URLSearchParams(window.location.search);
+  return (
+    params.get("window") === "ai_chat" ||
+    window.location.search.includes("window=ai_chat") ||
+    window.location.href.includes("window=ai_chat")
+  );
+})();
+
 if (!isStandbyWindow) {
   initStandbyDeepEcoGuard();
 }
@@ -316,18 +258,16 @@ class RootErrorBoundary extends Component<Props, State> {
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <RootErrorBoundary>
     <Suspense fallback={null}>
-      {isNavbarWindow ? (
-        <NavbarApp />
-      ) : isSettingsWindow ? (
+      {isRemovedLegacyTaskbarWindow ? null : isSettingsWindow ? (
         <SettingsWindowApp />
-      ) : isTaskbarFlyoutWindow ? (
-        <TaskbarFlyoutApp />
       ) : isMiniPlayerWindow ? (
         <MiniPlayerApp />
       ) : isLyricsShareWindow ? (
         <LyricsShareWindowApp />
       ) : isStandbyWindow ? (
         <StandbyApp />
+      ) : isAiChatWindow ? (
+        <AiChatWindowApp />
       ) : (
         <App isSecondaryWindow={isSecondaryWindow} />
       )}

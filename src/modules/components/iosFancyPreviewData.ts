@@ -293,6 +293,13 @@ export const IOS_FANCY_PREVIEW_SPECS: Record<
     subEn: "20-20-20",
     compactVal: "14m",
   },
+  kuota_ai: {
+    titleId: "AI 84%",
+    titleEn: "AI 84%",
+    subId: "CL 78 · AG 92 · CX 82",
+    subEn: "CL 78 · AG 92 · CX 82",
+    compactVal: "84%",
+  },
 };
 
 export function pickPreviewCopy(

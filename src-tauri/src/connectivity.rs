@@ -35,6 +35,44 @@ pub fn is_ethernet_connected() -> bool {
     connected
 }
 
+pub fn is_network_up_fast() -> bool {
+    if is_ethernet_connected() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        let mut ver = 0u32;
+        let mut handle = windows::Win32::Foundation::HANDLE::default();
+        if unsafe { wlan_ffi::WlanOpenHandle(2, std::ptr::null(), &mut ver, &mut handle) } == 0 {
+            let mut connected = false;
+            let mut list_ptr: *mut wlan_ffi::WLAN_INTERFACE_INFO_LIST = std::ptr::null_mut();
+            if unsafe { wlan_ffi::WlanEnumInterfaces(handle, std::ptr::null(), &mut list_ptr) } == 0
+                && !list_ptr.is_null()
+            {
+                let count = unsafe { (*list_ptr).dwNumberOfItems as usize };
+                let slice = if count > 0 {
+                    unsafe { std::slice::from_raw_parts((*list_ptr).InterfaceInfo.as_ptr(), count) }
+                } else {
+                    &[]
+                };
+                connected = slice
+                    .iter()
+                    .any(|iface| iface.isState == wlan_ffi::WLAN_INTERFACE_STATE_CONNECTED);
+                unsafe {
+                    wlan_ffi::WlanFreeMemory(list_ptr as *mut _);
+                }
+            }
+            unsafe {
+                let _ = wlan_ffi::WlanCloseHandle(handle, std::ptr::null());
+            }
+            if connected {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WifiNetwork {
     pub ssid: String,

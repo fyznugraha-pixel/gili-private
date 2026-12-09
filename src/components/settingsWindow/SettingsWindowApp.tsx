@@ -153,7 +153,7 @@ export const SettingsWindowApp: React.FC = () => {
   }, []);
 
   const [store, setStore] = useState<Store | null>(null);
-  const [currentAppVersion, setCurrentAppVersion] = useState("5.3.2");
+  const [currentAppVersion, setCurrentAppVersion] = useState("5.4.0");
 
   // Preferences State
   const [tabsPrefs, setTabsPrefs] = useState<NotchTabsPreferences>(() => loadTabsPreferences());
@@ -450,6 +450,11 @@ export const SettingsWindowApp: React.FC = () => {
         if (typeof ocr === "boolean") setOptOcr(ocr);
         const m = await s.get("opt_media");
         if (typeof m === "boolean") setOptMedia(m);
+        const sfx = await s.get("opt_sound_fx");
+        if (typeof sfx === "boolean") {
+          setOptSoundFx(sfx);
+          setSoundEffectsEnabled(sfx);
+        }
 
         const p = await s.get("opt_position");
         if (isValidNotchPosition(p)) setOptPosition(p);
@@ -1053,10 +1058,11 @@ export const SettingsWindowApp: React.FC = () => {
     broadcastSetting("opt_media", next);
   };
 
-  const handleToggleSoundFx = () => {
+  const handleToggleSoundFx = async () => {
     const next = !optSoundFx;
     setOptSoundFx(next);
     setSoundEffectsEnabled(next);
+    if (store) await store.set("opt_sound_fx", next);
     broadcastSetting("opt_sound_fx", next);
   };
 

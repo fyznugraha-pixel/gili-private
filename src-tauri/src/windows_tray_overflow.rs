@@ -691,14 +691,25 @@ pub fn toggle_native_system_tray_overflow(
             };
 
             unsafe {
+                struct SummonFinishGuard(bool);
+                impl Drop for SummonFinishGuard {
+                    fn drop(&mut self) {
+                        if self.0 {
+                            crate::taskbar_manager::finish_shell_tray_summon();
+                        }
+                    }
+                }
                 let shell_tray = FindWindowW(w!("Shell_TrayWnd"), None).unwrap_or_default();
-                if was_hidden && !shell_tray.0.is_null() {
+                let mut summon_guard = SummonFinishGuard(was_hidden && !shell_tray.0.is_null());
+                if summon_guard.0 {
                     crate::taskbar_manager::prepare_shell_tray_for_overflow_hwnd(shell_tray);
                 }
 
                 let uia: Option<IUIAutomation> =
                     CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok();
-                let Some(ov) = summon_overflow_window(uia.as_ref(), shell_tray) else {
+                let ov_opt = summon_overflow_window(uia.as_ref(), shell_tray);
+                summon_guard.0 = false;
+                let Some(ov) = ov_opt else {
                     return;
                 };
                 if OVERFLOW_SESSION_GEN.load(Ordering::Acquire) != my_gen {
@@ -985,6 +996,13 @@ pub async fn invoke_system_tray_item(
         };
 
         let invoked = unsafe {
+            struct SummonFinishGuard;
+            impl Drop for SummonFinishGuard {
+                fn drop(&mut self) {
+                    crate::taskbar_manager::finish_shell_tray_summon();
+                }
+            }
+            let _summon_guard = SummonFinishGuard;
             let was_ov_visible = find_visible_overflow_hwnd().is_some();
             let shell_tray = FindWindowW(w!("Shell_TrayWnd"), None).unwrap_or_default();
             if was_hidden && !shell_tray.0.is_null() {
@@ -1091,6 +1109,13 @@ pub async fn open_system_tray_item_menu(
         };
 
         let menu_opened = unsafe {
+            struct SummonFinishGuard;
+            impl Drop for SummonFinishGuard {
+                fn drop(&mut self) {
+                    crate::taskbar_manager::finish_shell_tray_summon();
+                }
+            }
+            let _summon_guard = SummonFinishGuard;
             let was_ov_visible = find_visible_overflow_hwnd().is_some();
             let shell_tray = FindWindowW(w!("Shell_TrayWnd"), None).unwrap_or_default();
             if was_hidden && !shell_tray.0.is_null() {

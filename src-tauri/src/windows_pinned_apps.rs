@@ -1604,7 +1604,16 @@ fn is_allowed_shortcut_or_exe_path(raw: &str, allow_url_scheme: bool) -> bool {
                 .and_then(|e| e.to_str())
                 .map(|e| e.to_ascii_lowercase())
                 .unwrap_or_default();
-            return matches!(ext.as_str(), "lnk" | "url" | "exe");
+            if matches!(ext.as_str(), "lnk" | "url" | "exe") {
+                return true;
+            }
+            if ext == "msc" {
+                let norm = trimmed.replace('/', "\\").to_ascii_lowercase();
+                if norm.contains("\\windows\\system32\\") {
+                    return true;
+                }
+            }
+            return false;
         }
     }
     allow_url_scheme && is_safe_url_target(trimmed)
@@ -1636,6 +1645,9 @@ fn is_safe_target_path_syntax(raw: &str) -> bool {
         .map(|e| e.to_ascii_lowercase())
         .unwrap_or_default();
     if matches!(ext.as_str(), "exe" | "lnk" | "url") {
+        return true;
+    }
+    if ext == "msc" && trimmed.replace('/', "\\").to_ascii_lowercase().contains("\\windows\\system32\\") {
         return true;
     }
     let normalized = trimmed.replace('/', "\\");
@@ -2118,7 +2130,11 @@ fn launch_pinned_app_sync(
         }
 
         if allowed_disk {
-            let parent_dir = target_obj.parent().and_then(|p| p.to_str());
+            let parent_dir = if lower_target.starts_with("shell:") || !target_obj.is_file() {
+                None
+            } else {
+                target_obj.parent().and_then(|p| p.to_str())
+            };
             if shell_execute_open(trimmed_target, &arguments, parent_dir) {
                 return Ok(());
             }

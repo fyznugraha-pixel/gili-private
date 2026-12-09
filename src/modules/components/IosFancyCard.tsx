@@ -1,6 +1,7 @@
-import React from "react";
+import React, { useEffect, useRef } from "react";
 import { IOS_FANCY_THEMES, IosFancyModuleKey } from "./iosFancyTheme";
 import { isUniformModuleSurface, useNavbarModuleAppearance } from "./navbarModuleThemeContext";
+import { useStandaloneModuleFlyout } from "./moduleFlyoutHostContext";
 
 export interface IosFancyBottomProgress {
   pct: number;
@@ -48,8 +49,24 @@ export const IosFancyTrigger = React.forwardRef<
     },
     ref
   ) => {
+    const standaloneHost = useStandaloneModuleFlyout();
+    const autoOpenedRef = useRef(false);
+    useEffect(() => {
+      if (!standaloneHost.standalone || autoOpenedRef.current) return;
+      autoOpenedRef.current = true;
+      if (!active && typeof rest.onClick === "function") {
+        rest.onClick({
+          stopPropagation: () => {},
+          preventDefault: () => {},
+        } as unknown as React.MouseEvent<HTMLElement>);
+      }
+    }, [standaloneHost.standalone, active, rest.onClick]);
+
     const theme = IOS_FANCY_THEMES[moduleId];
     const appearance = useNavbarModuleAppearance();
+    if (standaloneHost.standalone) {
+      return null;
+    }
     const followTaskbar = isUniformModuleSurface(appearance);
     const isLightSurface = followTaskbar
       ? appearance.isLightSurface

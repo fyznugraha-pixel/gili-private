@@ -1,4 +1,8 @@
-import { emitCrossWindowEvent, listenCrossWindowEvent } from "../utils/crossWindowSync";
+import {
+  emitCrossWindowEvent,
+  listenCrossWindowEvent,
+  syncNativeSettingKey,
+} from "../utils/crossWindowSync";
 import {
   TemperatureUnit,
   formatTemperature,
@@ -97,6 +101,7 @@ export function saveCustomCity(city: WeatherLocation) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(city));
     emitCrossWindowEvent(WEATHER_LOCATION_EVENT);
+    syncNativeSettingKey("opt_weather_custom_city", city.name);
   } catch (err) {
     console.error("Failed to save custom weather city:", err);
   }
@@ -106,6 +111,7 @@ export function clearCustomCity() {
   try {
     localStorage.removeItem(STORAGE_KEY);
     emitCrossWindowEvent(WEATHER_LOCATION_EVENT);
+    syncNativeSettingKey("opt_weather_custom_city", "");
   } catch (err) {
     console.error("Failed to clear custom weather city:", err);
   }

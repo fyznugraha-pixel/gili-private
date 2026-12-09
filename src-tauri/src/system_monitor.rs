@@ -399,17 +399,17 @@ fn clean_dir_recursive(
 
         // Use symlink_metadata to avoid following junctions / symlinks into other volumes
         if let Ok(meta) = std::fs::symlink_metadata(&path) {
-            if meta.file_type().is_symlink() {
-                let _ = std::fs::remove_file(&path);
-                continue;
-            }
-
             if let Some(cut) = cutoff {
                 if let Ok(modified) = meta.modified() {
                     if modified > cut {
                         continue;
                     }
                 }
+            }
+
+            if meta.file_type().is_symlink() {
+                let _ = std::fs::remove_file(&path).or_else(|_| std::fs::remove_dir(&path));
+                continue;
             }
 
             if meta.is_dir() {

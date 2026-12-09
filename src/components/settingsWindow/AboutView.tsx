@@ -18,6 +18,44 @@ interface ChangelogEntry {
 
 const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "5.4.0",
+    date: "7 Dec 2026",
+    highlights: [
+      {
+        icon: <Cpu size={14} />,
+        titleId: "Engine Native C++ DirectComposition untuk Notch, Taskbar & StandBy (Tanpa WebView2 Saat Startup)",
+        titleEn: "Native C++ DirectComposition Engine for Notch, Taskbar & StandBy (Zero WebView2 on Startup)",
+        descId: "Notch (seluruh 11 tab, lirik, toast, & overlay), Gili Taskbar, seluruh flyout sistem, 40 popover modul, dan layar StandBy kini berjalan langsung secara native di dalam proses lewat Direct2D/DirectComposition (gili_ui.dll) hingga 144Hz. Startup berjalan tanpa memicu proses WebView2 sehingga konsumsi RAM saat idle jauh lebih ringan; jendela Pengaturan, AI Chat, dan MiniPlayer hanya dimuat saat dibuka.",
+        descEn: "Dynamic Notch (all 11 tabs, lyrics, toasts, and overlays), Gili Taskbar, system flyouts, all 40 module popovers, and StandBy now run natively in-process via Direct2D/DirectComposition (gili_ui.dll) at up to 144Hz. Startup launches with zero WebView2 processes for dramatically lower idle memory; Settings, AI Chat, and MiniPlayer are created on demand when opened.",
+        badge: "new",
+      },
+      {
+        icon: <LayoutGrid size={14} />,
+        titleId: "Flyout Liquid Glass Native, 40 Popover Modul & Sakelar Tampilan Ikon / Panjang",
+        titleEn: "Native Liquid Glass Flyouts, 40 Module Popovers & Inline Icon / Pill Switcher",
+        descId: "Menghadirkan flyout Start Menu, Pencarian, Quick Settings, Volume Mixer, Notifikasi/Kalender, dan System Tray bergaya Liquid Glass native beserta 40 popover modul interaktif yang kini dilengkapi tombol ubah tampilan Ikon / Panjang langsung di header popover. Dilengkapi pula penjaga tombol Win tunggal, opsi sembunyikan OSD bawaan Windows, dan penyimpanan status modul otomatis ke disk.",
+        descEn: "Adds native Liquid Glass Start Menu, Search, Quick Settings, Volume Mixer, Notifications/Calendar, and System Tray flyouts alongside all 40 interactive module popovers, now with an inline Icon / Pill view switcher in every popover header. Includes a solo Win-key guard, an option to hide the native Windows volume/brightness OSD, and live persistence for module states.",
+        badge: "new",
+      },
+      {
+        icon: <Layers size={14} />,
+        titleId: "Pembaruan Ikon Vektor Modern Bergaya iOS & Indikator Aplikasi Aktif Real-Time",
+        titleEn: "Modern iOS-Style Vector Icon Overhaul & Zero-Latency Active App Indicator",
+        descId: "Memperbarui ikon vektor di StandBy, Notch, Taskbar, Flyout, dan Popover ke gaya SF Symbols modern—termasuk ikon Wi-Fi mati (wifi.slash) khusus di tray dan Quick Settings. Indikator aplikasi aktif di Taskbar kini digerakkan langsung oleh event Windows (SetWinEventHook) agar perpindahan fokus tampil seketika tanpa jeda.",
+        descEn: "Upgrades vector glyphs across StandBy, Notch, Taskbar, Flyouts, and Popovers to a cohesive modern iOS-inspired style—including a dedicated Wi-Fi off (wifi.slash) glyph in the tray and Quick Settings. The active app indicator on the Taskbar is now driven directly by Windows foreground events (SetWinEventHook) so focus switches reflect immediately with zero lag.",
+        badge: "improve",
+      },
+      {
+        icon: <ShieldCheck size={14} />,
+        titleId: "Pengerasan Stabilitas, Pemulihan GPU, Dukungan HDR & Sinkronisasi Multi-Monitor",
+        titleEn: "Stability, GPU Device-Lost Recovery, HDR Capture & Multi-Monitor Sync Fixes",
+        descId: "Memperbaiki panic clock saat cold boot, deadlock shutdown DLL, race condition named pipe, kebocoran cache GPU D2D, serta pemulihan otomatis saat GPU device lost. Menambahkan dukungan sampling luminansi layar HDR (R16G16B16A16_FLOAT / R10G10B10A2), pemilihan monitor target Notch native, input keyboard UTF-8 penuh di Notch, perbaikan atlas & lirik StandBy, serta sinkronisasi dua arah pengaturan bentuk Notch, kecepatan animasi, kota cuaca kustom, dan satuan suhu °C/°F.",
+        descEn: "Fixes cold-boot clock panics, DLL stop deadlocks, named-pipe shutdown races, D2D GPU cache leaks, and automatic GPU device-lost recovery. Adds HDR display luminance sampling (R16G16B16A16_FLOAT / R10G10B10A2), native Notch target-monitor switching, full UTF-8 keyboard input in Notch, StandBy atlas/lyrics/dismiss reliability fixes, and bijective sync for Notch shape, animation speed, custom weather city, and °C/°F units.",
+        badge: "fix",
+      },
+    ],
+  },
+  {
     version: "5.3.2",
     date: "3 Dec 2026",
     highlights: [

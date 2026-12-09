@@ -304,6 +304,13 @@ export const MODULE_CATALOG_I18N: Record<string, ModuleLocaleCopy> = {
       id: "Pengingat 20-20-20: tiap 20 menit, lihat jauh selama 20 detik.",
     },
   },
+  kuota_ai: {
+    name: { en: "AI Quota", id: "Kuota AI" },
+    description: {
+      en: "Track remaining quota & tokens for Claude, Antigravity, and Codex.",
+      id: "Pantau sisa kuota & token Claude, Antigravity, dan Codex langsung di taskbar.",
+    },
+  },
 };
 
 export function getLocalizedModuleMeta(

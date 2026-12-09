@@ -4,6 +4,22 @@ function hasTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
+export function syncNativeSettingKey(key: string, value: unknown): void {
+  if (!hasTauriRuntime()) return;
+
+  import("@tauri-apps/api/core")
+    .then(({ invoke }) =>
+      invoke("broadcast_settings_sync", {
+        payload: {
+          type: "setting_key",
+          key,
+          value,
+        },
+      })
+    )
+    .catch(() => {});
+}
+
 export function emitCrossWindowEvent<T = unknown>(eventName: string, detail?: T): void {
   if (typeof window === "undefined") return;
   window.dispatchEvent(new CustomEvent(eventName, detail !== undefined ? { detail } : undefined));

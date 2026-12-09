@@ -45,6 +45,18 @@ fn set_flyout_open_state(open: bool) {
     crate::taskbar_hotkey::notify_flyout_visibility(open);
 }
 
+pub fn sync_native_flyout_visibility(open: bool, target: &str) {
+    {
+        let mut active = ACTIVE_TARGET.lock().unwrap_or_else(|e| e.into_inner());
+        if open {
+            *active = target.to_string();
+        } else {
+            active.clear();
+        }
+    }
+    set_flyout_open_state(open);
+}
+
 fn cancel_flyout_idle_destroy() {
     FLYOUT_IDLE_GEN.fetch_add(1, Ordering::SeqCst);
 }
@@ -279,7 +291,21 @@ pub fn ensure_flyout_window(app: &AppHandle) -> Option<WebviewWindow> {
 }
 
 pub fn get_flyout_dimensions_for_target(target: &str) -> (f64, f64) {
-    match target.to_lowercase().as_str() {
+    let lower = target.to_lowercase();
+    if let Some(mod_id) = lower.strip_prefix("module:") {
+        return match mod_id {
+            "kalkulator_konverter" => (320.0, 420.0),
+            "kuota_ai" => (336.0, 492.0),
+            "kalender_mini" | "acara_berikutnya" | "jadwal_kelas" => (308.0, 360.0),
+            "mixer_suara" | "output_audio" => (316.0, 360.0),
+            "cuaca" | "waktu_sholat" | "kualitas_udara" => (304.0, 360.0),
+            "to_do_fokus" | "catat_cepat" | "clipboard" | "text_snippet" => (304.0, 360.0),
+            "sedang_diputar" | "kontrol_media" | "suara_ambient" => (304.0, 320.0),
+            "tangkap_layar" | "mode_fokus" | "progres_hari" | "check_in_mood" => (284.0, 240.0),
+            _ => (296.0, 320.0),
+        };
+    }
+    match lower.as_str() {
         "start" => (600.0, 640.0),                 // Board 87/91
         "search" => (740.0, 700.0),                // Board 88/92
         "tray" => (260.0, 300.0),                  // Board 89/93
@@ -489,6 +515,10 @@ pub fn resolve_navbar_tray_anchor(
 }
 
 pub fn open_taskbar_flyout_by_target(target: &str) {
+    if crate::taskbar_sidecar::is_cpp_sidecar_mode() && crate::taskbar_sidecar::is_sidecar_connected() {
+        crate::taskbar_sidecar::send_flyout_toggle(target);
+        return;
+    }
     if let Some(app) = APP_HANDLE.get() {
         let active_label = crate::navbar_window::get_active_navbar_window(app)
             .map(|w| w.label().to_string());
@@ -499,6 +529,10 @@ pub fn open_taskbar_flyout_by_target(target: &str) {
 }
 
 pub fn toggle_taskbar_flyout_by_target(target: &str) {
+    if crate::taskbar_sidecar::is_cpp_sidecar_mode() && crate::taskbar_sidecar::is_sidecar_connected() {
+        crate::taskbar_sidecar::send_flyout_toggle(target);
+        return;
+    }
     if FLYOUT_OPEN.load(Ordering::SeqCst) {
         let current = ACTIVE_TARGET.lock().unwrap_or_else(|e| e.into_inner()).clone();
         if current == target {
@@ -735,12 +769,25 @@ pub fn open_taskbar_flyout_internal(
     dock_position: Option<String>,
     theme_opt: Option<String>,
 ) {
-    // Check toggle: if clicking same target while open, close it
+    // Check toggle: if clicking same target while open (or just dismissed by the same mousedown), stay closed
     if FLYOUT_OPEN.load(Ordering::SeqCst) {
         let current = ACTIVE_TARGET.lock().unwrap_or_else(|e| e.into_inner()).clone();
         if current == target {
             hide_taskbar_flyout();
             return;
+        }
+    } else {
+        let mut ld = LAST_DISMISSED.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((prev_target, dismissed_at, dismiss_pt)) = ld.take() {
+            let mut now_pt = POINT { x: 0, y: 0 };
+            unsafe {
+                let _ = GetCursorPos(&mut now_pt);
+            }
+            let same_spot =
+                (now_pt.x - dismiss_pt.x).abs() <= 44 && (now_pt.y - dismiss_pt.y).abs() <= 44;
+            if prev_target == target && (dismissed_at.elapsed().as_millis() < 450 || (same_spot && dismissed_at.elapsed().as_millis() < 1000)) {
+                return;
+            }
         }
     }
     *LAST_DISMISSED.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -917,9 +964,51 @@ fn compute_flyout_placement_in_phys_work(
     }
 }
 
-fn resolve_target_monitor_context(win: &WebviewWindow) -> (f64, f64, f64, RECT) {
+fn resolve_target_monitor_context(
+    win: &WebviewWindow,
+    trigger: Option<&FlyoutTriggerRect>,
+) -> (f64, f64, f64, RECT) {
     let raw_fallback = win.scale_factor().unwrap_or(1.0).max(1.0);
     let fallback_scale = crate::effective_webview_scale(raw_fallback);
+
+    // When C++ sidecar is driving the dock, trigger_rect is already in screen-logical coordinates.
+    if crate::taskbar_sidecar::is_cpp_sidecar_mode() {
+        let mut work_rect = RECT {
+            left: 0,
+            top: 0,
+            right: (1920.0 * fallback_scale).round() as i32,
+            bottom: (1080.0 * fallback_scale).round() as i32,
+        };
+        let mut scale = fallback_scale;
+        unsafe {
+            let pt = if let Some(t) = trigger {
+                POINT {
+                    x: ((t.x + t.width * 0.5) * fallback_scale).round() as i32,
+                    y: ((t.y + t.height * 0.5) * fallback_scale).round() as i32,
+                }
+            } else {
+                let mut cp = POINT::default();
+                let _ = GetCursorPos(&mut cp);
+                cp
+            };
+            let hmon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+            let mut mi = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            if GetMonitorInfoW(hmon, &mut mi).as_bool() {
+                work_rect = mi.rcWork;
+            }
+            use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+            let mut dx = 96u32;
+            let mut dy = 96u32;
+            if GetDpiForMonitor(hmon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy).is_ok() && dx >= 96 {
+                scale = (dx as f64) / 96.0;
+            }
+        }
+        return (0.0, 0.0, scale, work_rect);
+    }
+
     let source_label = LAST_SOURCE_NAV_LABEL
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -985,7 +1074,7 @@ fn resolve_flyout_placement(
     desired_h: f64,
     trigger: Option<&FlyoutTriggerRect>,
 ) -> FlyoutPlacement {
-    let (nav_x_px, nav_y_px, nav_scale, work_rect) = resolve_target_monitor_context(win);
+    let (nav_x_px, nav_y_px, nav_scale, work_rect) = resolve_target_monitor_context(win, trigger);
     compute_flyout_placement_in_phys_work(
         pos,
         desired_w,
@@ -1097,6 +1186,11 @@ fn calculate_anchored_position_in_bounds(
 }
 
 pub fn hide_taskbar_flyout() {
+    if crate::taskbar_sidecar::is_cpp_sidecar_mode() && crate::taskbar_sidecar::is_sidecar_connected() {
+        crate::taskbar_sidecar::send_flyout_close();
+        sync_native_flyout_visibility(false, "");
+        return;
+    }
     if !FLYOUT_OPEN.swap(false, Ordering::SeqCst) {
         return;
     }

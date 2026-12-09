@@ -194,6 +194,7 @@ fn is_desktop_or_self_window(hwnd: windows::Win32::Foundation::HWND) -> bool {
                     | "Shell_TrayWnd"
                     | "Shell_SecondaryTrayWnd"
                     | "GiliDesktopWidgetsHostV1"
+                    | "GiliStandbyWindowClass"
             ) {
                 return true;
             }
@@ -626,13 +627,29 @@ pub fn open_standby_internal(app: &AppHandle, trigger: &str) {
         };
         let should_focus = !prefer_secondary;
 
+        let ctx_snap = StandbyLaunchContext {
+            trigger: trigger_owned.clone(),
+            close_on_activity,
+            monitor_id: Some(target.id.clone()),
+            is_secondary_monitor: is_sec_mon,
+        };
         if let Ok(mut guard) = context_store().lock() {
-            *guard = StandbyLaunchContext {
-                trigger: trigger_owned.clone(),
-                close_on_activity,
-                monitor_id: Some(target.id.clone()),
-                is_secondary_monitor: is_sec_mon,
-            };
+            *guard = ctx_snap.clone();
+        }
+
+        if super::native_bridge::is_cpp_standby_mode() {
+            let animate = is_os_animations_enabled();
+            if super::native_bridge::open_native_standby(
+                &app_handle,
+                &target,
+                &cfg,
+                &ctx_snap,
+                top_most,
+                should_focus,
+                animate,
+            ) {
+                return;
+            }
         }
 
         if let Some(existing) = app_handle.get_webview_window(STANDBY_LABEL) {
@@ -830,6 +847,10 @@ pub fn reveal_standby_window(app: &AppHandle) {
         return;
     }
 
+    if super::native_bridge::is_cpp_standby_mode() && app.get_webview_window(STANDBY_LABEL).is_none() {
+        return;
+    }
+
     let Some(win) = app.get_webview_window(STANDBY_LABEL) else {
         return;
     };
@@ -868,6 +889,11 @@ pub fn request_smooth_close_standby(app: &AppHandle) {
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
         .is_err()
     {
+        return;
+    }
+
+    if super::native_bridge::is_cpp_standby_mode() && app.get_webview_window(STANDBY_LABEL).is_none() {
+        super::native_bridge::close_native_standby(app, is_os_animations_enabled());
         return;
     }
 
@@ -916,6 +942,11 @@ pub fn request_smooth_close_standby(app: &AppHandle) {
 }
 
 pub fn is_standby_foreground(app: &AppHandle) -> bool {
+    if super::native_bridge::is_cpp_standby_mode()
+        && super::native_bridge::is_native_standby_foreground()
+    {
+        return true;
+    }
     #[cfg(windows)]
     {
         use windows::Win32::Foundation::HWND;
@@ -950,6 +981,9 @@ fn position_standby_hwnd(
 pub fn destroy_standby_window(app: &AppHandle) {
     super::deep_eco::exit_deep_eco(app);
     ANIM_GEN.fetch_add(1, Ordering::SeqCst);
+    if super::native_bridge::is_cpp_standby_mode() && STANDBY_OPEN.load(Ordering::Acquire) {
+        super::native_bridge::close_native_standby(app, false);
+    }
     if let Some(win) = app.get_webview_window(STANDBY_LABEL) {
         let _ = win.hide();
         let _ = win.destroy();
@@ -974,7 +1008,31 @@ pub fn reconcile_after_config_change(app: &AppHandle, cfg: &StandbyConfig) {
         if let Some(target) =
             select_target_monitor(&monitors, cfg.target_monitor_id.as_deref(), true)
         {
-            if let Some(win) = app.get_webview_window(STANDBY_LABEL) {
+            if super::native_bridge::is_cpp_standby_mode() && STANDBY_OPEN.load(Ordering::Acquire) {
+                let prev_ctx = get_context_copy();
+                let ctx_snap = StandbyLaunchContext {
+                    trigger: "secondary_permanent".to_string(),
+                    close_on_activity: false,
+                    monitor_id: Some(target.id.clone()),
+                    is_secondary_monitor: true,
+                };
+                if let Ok(mut guard) = context_store().lock() {
+                    *guard = ctx_snap.clone();
+                }
+                if prev_ctx.monitor_id.as_deref() == Some(target.id.as_str()) {
+                    super::native_bridge::push_native_standby_config(cfg, Some(&ctx_snap));
+                } else {
+                    let _ = super::native_bridge::open_native_standby(
+                        app,
+                        &target,
+                        cfg,
+                        &ctx_snap,
+                        cfg.always_on_top,
+                        false,
+                        false,
+                    );
+                }
+            } else if let Some(win) = app.get_webview_window(STANDBY_LABEL) {
                 STANDBY_CLOSING.store(false, Ordering::SeqCst);
                 ANIM_GEN.fetch_add(1, Ordering::SeqCst);
                 position_standby_hwnd(&win, &target, cfg.always_on_top, false, false);
@@ -1005,7 +1063,7 @@ pub fn reconcile_on_display_change(app: &AppHandle) {
     }
     let cfg = get_config_snapshot();
     if cfg.activation_mode != "secondary_permanent" {
-        if app.get_webview_window(STANDBY_LABEL).is_some() {
+        if STANDBY_OPEN.load(Ordering::Acquire) || app.get_webview_window(STANDBY_LABEL).is_some() {
             let monitors = enumerate_physical_monitors();
             let ctx = get_context_copy();
             if let Some(mon_id) = ctx.monitor_id.as_deref() {
@@ -1022,7 +1080,18 @@ pub fn reconcile_on_display_change(app: &AppHandle) {
         if super::SECONDARY_USER_DISMISSED.load(Ordering::SeqCst) {
             return;
         }
-        if let Some(win) = app.get_webview_window(STANDBY_LABEL) {
+        if super::native_bridge::is_cpp_standby_mode() && STANDBY_OPEN.load(Ordering::Acquire) {
+            let ctx_snap = get_context_copy();
+            let _ = super::native_bridge::open_native_standby(
+                app,
+                &target,
+                &cfg,
+                &ctx_snap,
+                cfg.always_on_top,
+                false,
+                false,
+            );
+        } else if let Some(win) = app.get_webview_window(STANDBY_LABEL) {
             STANDBY_CLOSING.store(false, Ordering::SeqCst);
             ANIM_GEN.fetch_add(1, Ordering::SeqCst);
             position_standby_hwnd(&win, &target, cfg.always_on_top, false, false);

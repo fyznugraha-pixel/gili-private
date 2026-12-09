@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Gili",
-  "version": "5.3.2",
+  "version": "5.4.0",
   "identifier": "com.faiz.notch",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -10,24 +10,7 @@
     "frontendDist": "../dist"
   },
   "app": {
-    "windows": [
-      {
-        "label": "main",
-        "title": "Gili",
-        "width": 820,
-        "height": 460,
-        "transparent": true,
-        "decorations": false,
-        "shadow": false,
-        "alwaysOnTop": true,
-        "skipTaskbar": true,
-        "visible": true,
-        "resizable": false,
-        "minimizable": false,
-        "maximizable": false,
-        "additionalBrowserArgs": "--autoplay-policy=no-user-gesture-required"
-      }
-    ],
+    "windows": [],
     "security": {
       "assetProtocol": {
         "enable": true,
@@ -56,6 +39,9 @@
     "targets": [
       "nsis"
     ],
+    "resources": {
+      "../cpp-taskbar/build/gili_ui.dll": "gili_ui.dll"
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

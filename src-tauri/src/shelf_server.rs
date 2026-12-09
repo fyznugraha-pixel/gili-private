@@ -623,7 +623,7 @@ impl Drop for TransferSlotGuard {
 }
 
 fn ensure_server_running(app: &AppHandle) -> Result<(Arc<Server>, u16), String> {
-    let mut mgr_guard = SERVER_MANAGER.lock().unwrap();
+    let mut mgr_guard = SERVER_MANAGER.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(ref mgr) = *mgr_guard {
         if mgr.is_running.load(Ordering::Acquire) {
             if let Some(ref srv) = mgr.server {
@@ -634,7 +634,7 @@ fn ensure_server_running(app: &AppHandle) -> Result<(Arc<Server>, u16), String> 
     if let Some(stale) = mgr_guard.take() {
         drop(mgr_guard);
         shutdown_server_manager(stale);
-        mgr_guard = SERVER_MANAGER.lock().unwrap();
+        mgr_guard = SERVER_MANAGER.lock().unwrap_or_else(|e| e.into_inner());
     }
 
     // Attempt preferred port 8731, then 8732, then OS auto-assigned
@@ -1276,20 +1276,21 @@ fn handle_http_request(
                             st.uploaded_bytes = st.uploaded_bytes.saturating_add(transferred);
                         }
 
-                        let _ = app.emit(
-                            "shelf-file-received",
-                            ShelfFileReceivedPayload {
-                                id: file_id,
-                                name: actual_filename.clone(),
-                                path: dest_path.to_string_lossy().to_string(),
-                                ext,
-                                size: transferred,
-                                size_formatted: format_file_size(transferred),
-                                device_name,
-                                added_at: now_millis(),
-                                thumbnail,
-                            },
-                        );
+                        let shelf_payload = ShelfFileReceivedPayload {
+                            id: file_id,
+                            name: actual_filename.clone(),
+                            path: dest_path.to_string_lossy().to_string(),
+                            ext,
+                            size: transferred,
+                            size_formatted: format_file_size(transferred),
+                            device_name,
+                            added_at: now_millis(),
+                            thumbnail,
+                        };
+                        if let Ok(val) = serde_json::to_value(&shelf_payload) {
+                            crate::native_background_services::on_lan_shelf_file_received(&val);
+                        }
+                        let _ = app.emit("shelf-file-received", shelf_payload);
 
                         let response = with_header_safe(
                             Response::from_string(format!(
@@ -2502,9 +2503,9 @@ pub fn start_shelf_send(app: AppHandle, paths: Vec<String>) -> Result<ShelfSessi
         ));
     }
 
-    let mgr_guard = SERVER_MANAGER.lock().unwrap();
+    let mgr_guard = SERVER_MANAGER.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(ref mgr) = *mgr_guard {
-        let mut session_guard = mgr.active_session.lock().unwrap();
+        let mut session_guard = mgr.active_session.lock().unwrap_or_else(|e| e.into_inner());
         *session_guard = Some(ActiveSession::Send {
             token: token.clone(),
             created_at: Instant::now(),
@@ -2534,9 +2535,9 @@ pub fn start_shelf_receive(app: AppHandle) -> Result<ShelfSessionInfo, String> {
     let computer_name = get_computer_name();
     let target_dir = get_shelf_received_dir();
 
-    let mgr_guard = SERVER_MANAGER.lock().unwrap();
+    let mgr_guard = SERVER_MANAGER.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(ref mgr) = *mgr_guard {
-        let mut session_guard = mgr.active_session.lock().unwrap();
+        let mut session_guard = mgr.active_session.lock().unwrap_or_else(|e| e.into_inner());
         *session_guard = Some(ActiveSession::Receive {
             token: token.clone(),
             created_at: Instant::now(),
@@ -2573,9 +2574,9 @@ pub fn stop_shelf_transfer() -> Result<(), String> {
 
 #[tauri::command]
 pub fn get_shelf_transfer_status() -> Result<Option<ShelfSessionInfo>, String> {
-    let mgr_guard = SERVER_MANAGER.lock().unwrap();
+    let mgr_guard = SERVER_MANAGER.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(ref mgr) = *mgr_guard {
-        let mut session_guard = mgr.active_session.lock().unwrap();
+        let mut session_guard = mgr.active_session.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(ref s) = *session_guard {
             let local_ip = get_local_ip();
             let computer_name = get_computer_name();

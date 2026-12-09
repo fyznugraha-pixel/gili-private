@@ -132,7 +132,11 @@ pub fn save_secure_ai_key(provider: String, key: String) -> Result<(), String> {
     }
 
     let target = target_key(&provider);
-    write_target_credential(&target, clean_key)
+    let res = write_target_credential(&target, clean_key);
+    if res.is_ok() {
+        crate::desktop_widgets_bridge::sync_native_stores_to_widgets();
+    }
+    res
 }
 
 #[tauri::command]
@@ -158,7 +162,11 @@ pub fn get_secure_ai_key(provider: String) -> Result<String, String> {
 #[tauri::command]
 pub fn delete_secure_ai_key(provider: String) -> Result<(), String> {
     let target = target_key(&provider);
-    delete_target_credential(&target)
+    let res = delete_target_credential(&target);
+    if res.is_ok() {
+        crate::desktop_widgets_bridge::sync_native_stores_to_widgets();
+    }
+    res
 }
 
 #[tauri::command]
@@ -172,7 +180,11 @@ pub fn save_secure_ai_model_key(model_id: String, key: String) -> Result<(), Str
     }
 
     let target = model_target_key(&model_id);
-    write_target_credential(&target, clean_key)
+    let res = write_target_credential(&target, clean_key);
+    if res.is_ok() {
+        crate::desktop_widgets_bridge::sync_native_stores_to_widgets();
+    }
+    res
 }
 
 #[tauri::command]
@@ -215,6 +227,36 @@ pub fn delete_secure_ai_model_key(model_id: String) -> Result<(), String> {
         return Ok(());
     }
     let target = model_target_key(&model_id);
-    delete_target_credential(&target)
+    let res = delete_target_credential(&target);
+    if res.is_ok() {
+        crate::desktop_widgets_bridge::sync_native_stores_to_widgets();
+    }
+    res
+}
+
+pub fn has_any_configured_ai_key() -> bool {
+    if let Ok(model_keys) = get_all_secure_ai_model_keys() {
+        if !model_keys.is_empty() {
+            return true;
+        }
+    }
+    for provider in [
+        "openai",
+        "anthropic",
+        "gemini",
+        "openrouter",
+        "groq",
+        "deepseek",
+        "xai",
+        "mistral",
+        "custom",
+    ] {
+        if let Ok(k) = get_secure_ai_key(provider.to_string()) {
+            if !k.trim().is_empty() {
+                return true;
+            }
+        }
+    }
+    false
 }
 

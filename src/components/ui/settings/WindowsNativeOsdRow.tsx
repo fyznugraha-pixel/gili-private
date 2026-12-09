@@ -42,6 +42,9 @@ export const WindowsNativeOsdRow: React.FC<WindowsNativeOsdRowProps> = ({ isLigh
       const store = await load("settings.json", { autoSave: false });
       await store.set("opt_hide_native_osd", next);
       await store.save();
+      await invoke("broadcast_settings_sync", {
+        payload: { type: "setting_key", key: "opt_hide_native_osd", value: next },
+      });
     } catch (err) {
       console.error("Failed to toggle Windows native OSD suppression", err);
     }

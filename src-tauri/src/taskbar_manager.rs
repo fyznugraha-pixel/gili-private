@@ -4,7 +4,8 @@ use windows::core::w;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, POINT};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DwmSetWindowAttribute, DWMWA_CLOAK};
 use windows::Win32::Graphics::Gdi::{
-    MonitorFromPoint, MonitorFromWindow, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY,
+    GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, MONITORINFOEXW,
+    MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY,
 };
 use windows::Win32::UI::Shell::{
     SHAppBarMessage, APPBARDATA, ABM_GETSTATE, ABM_SETSTATE, ABS_AUTOHIDE,
@@ -562,7 +563,7 @@ unsafe fn uncloak_and_show_tray_hwnd(hwnd: HWND, is_primary: bool) {
             strip_mask |= WS_EX_TOOLWINDOW.0;
         }
     } else {
-        strip_mask |= WS_EX_LAYERED.0;
+        strip_mask |= WS_EX_LAYERED.0 | WS_EX_TOOLWINDOW.0;
     }
     let restored_ex = ex & !strip_mask;
     if restored_ex != ex {
@@ -677,12 +678,23 @@ pub fn restore_taskbars_from_watchdog(
 }
 
 unsafe fn should_hide_tray_hwnd(hwnd: HWND) -> bool {
-    let mode = crate::navbar_window::get_monitor_mode();
+    let mut mode = crate::navbar_window::get_monitor_mode();
+    let webview_rect = crate::navbar_window::get_primary_navbar_mon_rect();
+    if webview_rect.is_none() && crate::taskbar_sidecar::is_cpp_sidecar_mode() {
+        if let Some(cfg) = crate::native_settings_sync::get_navbar_config_with_language() {
+            if let Some(mon_id) = cfg.get("monitorId").and_then(|v| v.as_str()) {
+                let t = mon_id.trim();
+                if !t.is_empty() {
+                    mode = t.to_string();
+                }
+            }
+        }
+    }
     if mode.eq_ignore_ascii_case("all") {
         return true;
     }
     let tray_mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-    if let Some((ml, mt, mr, mb)) = crate::navbar_window::get_primary_navbar_mon_rect() {
+    if let Some((ml, mt, mr, mb)) = webview_rect {
         let center = POINT {
             x: ml + (mr - ml) / 2,
             y: mt + (mb - mt) / 2,
@@ -690,9 +702,21 @@ unsafe fn should_hide_tray_hwnd(hwnd: HWND) -> bool {
         let nav_mon = MonitorFromPoint(center, MONITOR_DEFAULTTONEAREST);
         return tray_mon == nav_mon;
     }
+    let primary_mon = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
     if mode.eq_ignore_ascii_case("primary") {
-        let primary_mon = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
         return tray_mon == primary_mon;
+    }
+    if mode.eq_ignore_ascii_case("secondary") {
+        return tray_mon != primary_mon;
+    }
+    let mut mi = MONITORINFOEXW::default();
+    mi.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+    if GetMonitorInfoW(tray_mon, &mut mi.monitorInfo).as_bool() {
+        let end = mi.szDevice.iter().position(|&c| c == 0).unwrap_or(mi.szDevice.len());
+        let dev = String::from_utf16_lossy(&mi.szDevice[..end]);
+        if dev.eq_ignore_ascii_case(&mode) || dev.ends_with(&mode) {
+            return true;
+        }
     }
     false
 }

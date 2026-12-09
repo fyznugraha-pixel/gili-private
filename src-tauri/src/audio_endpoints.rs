@@ -1,7 +1,7 @@
 #![allow(non_snake_case)]
 
 use windows::Win32::Media::Audio::{
-    eRender, eMultimedia, eConsole, eCommunications,
+    eRender, eCapture, eMultimedia, eConsole, eCommunications, EDataFlow,
     IMMDeviceEnumerator, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
 };
 use windows::Win32::System::Com::{
@@ -47,7 +47,7 @@ pub struct AudioEndpointInfo {
     pub device_type: String, // "speaker", "headphones", "bluetooth", "display", "other"
 }
 
-pub fn list_audio_endpoints() -> Vec<AudioEndpointInfo> {
+fn list_endpoints_for_flow(flow: EDataFlow) -> Vec<AudioEndpointInfo> {
     let mut result = Vec::new();
     let _com = crate::ComGuard::init(COINIT_MULTITHREADED);
 
@@ -57,7 +57,7 @@ pub fn list_audio_endpoints() -> Vec<AudioEndpointInfo> {
         };
 
         let mut default_id = String::new();
-        if let Ok(default_device) = enumerator.GetDefaultAudioEndpoint(eRender, eMultimedia) {
+        if let Ok(default_device) = enumerator.GetDefaultAudioEndpoint(flow, eMultimedia) {
             if let Ok(id_ptr) = default_device.GetId() {
                 if !id_ptr.is_null() {
                     let mut len = 0;
@@ -70,11 +70,12 @@ pub fn list_audio_endpoints() -> Vec<AudioEndpointInfo> {
             }
         }
 
-        let Ok(collection) = enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE) else {
+        let Ok(collection) = enumerator.EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE) else {
             return result;
         };
 
         let count = collection.GetCount().unwrap_or(0);
+        let is_capture = flow == eCapture;
         for i in 0..count {
             let Ok(device) = collection.Item(i) else {
                 continue;
@@ -111,6 +112,8 @@ pub fn list_audio_endpoints() -> Vec<AudioEndpointInfo> {
             if friendly_name.is_empty() {
                 friendly_name = if !desc.is_empty() {
                     desc.clone()
+                } else if is_capture {
+                    format!("Microphone {}", i + 1)
                 } else {
                     format!("Audio Device {}", i + 1)
                 };
@@ -120,7 +123,20 @@ pub fn list_audio_endpoints() -> Vec<AudioEndpointInfo> {
             let name_lower = friendly_name.to_lowercase();
             let desc_lower = desc.to_lowercase();
 
-            let device_type = if name_lower.contains("headphone")
+            let device_type = if is_capture {
+                if name_lower.contains("headset")
+                    || name_lower.contains("airpods")
+                    || name_lower.contains("buds")
+                    || name_lower.contains("earphone")
+                    || name_lower.contains("hands-free")
+                {
+                    "headphones".to_string()
+                } else if name_lower.contains("bluetooth") || desc_lower.contains("bluetooth") {
+                    "bluetooth".to_string()
+                } else {
+                    "microphone".to_string()
+                }
+            } else if name_lower.contains("headphone")
                 || name_lower.contains("headset")
                 || name_lower.contains("earphone")
                 || name_lower.contains("airpods")
@@ -155,6 +171,14 @@ pub fn list_audio_endpoints() -> Vec<AudioEndpointInfo> {
     }
 
     result
+}
+
+pub fn list_audio_endpoints() -> Vec<AudioEndpointInfo> {
+    list_endpoints_for_flow(eRender)
+}
+
+pub fn list_audio_input_endpoints() -> Vec<AudioEndpointInfo> {
+    list_endpoints_for_flow(eCapture)
 }
 
 pub fn set_default_endpoint(id: &str) -> Result<(), String> {

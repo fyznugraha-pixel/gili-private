@@ -732,6 +732,49 @@ export function renderSystemMediaLifestylePreview(
       };
     }
 
+    case "kuota_ai": {
+      const ringCol = isFollowLight ? "#0284c7" : "#38bdf8";
+      return {
+        content: compact ? (
+          <span className="relative z-[1] flex items-center justify-center">
+            <IosProgressRing pct={84} size={27} strokeWidth={2.5} color={ringCol}>
+              <span className="text-[8px] font-bold text-white tabular-nums leading-none">
+                {copy.compactVal}
+              </span>
+            </IosProgressRing>
+          </span>
+        ) : (
+          <span className="relative z-[1] flex flex-col justify-center gap-[2.5px] w-[92px]">
+            {[
+              { id: "claude", src: "/assets/ai/claude.png", bar: "#d97757", pct: 78, inv: false },
+              { id: "antigravity", src: "/assets/ai/antigravity.png", bar: "#38bdf8", pct: 92, inv: false },
+              { id: "codex", src: "/assets/ai/openai.png", bar: "#34d399", pct: 82, inv: !isFollowLight },
+            ].map((item) => (
+              <span key={item.id} className="flex items-center gap-1.5 leading-none">
+                <img
+                  src={item.src}
+                  alt=""
+                  aria-hidden="true"
+                  width={10}
+                  height={10}
+                  className={`w-[10px] h-[10px] shrink-0 object-contain ${item.inv ? "invert" : ""}`}
+                />
+                <span className="flex-1 h-[3.2px] rounded-full bg-white/15 overflow-hidden">
+                  <span
+                    className="block h-full rounded-full"
+                    style={{ width: `${item.pct}%`, backgroundColor: item.bar }}
+                  />
+                </span>
+                <span className="text-[7.5px] font-bold text-white tabular-nums w-[21px] text-right shrink-0">
+                  {item.pct}%
+                </span>
+              </span>
+            ))}
+          </span>
+        ),
+      };
+    }
+
     case "istirahat_mata":
     default: {
       const eyeRingColor = isFollowLight ? "#0f172a" : "#ffffff";

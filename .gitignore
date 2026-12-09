@@ -13,10 +13,11 @@ dist-ssr
 *.local
 .env
 
-# Rust build artifacts
+# Rust & C++ build artifacts
 target/
 target_check/
 wmi_test/target/
+cpp-taskbar/build/
 
 # Design drafts
 UI Redesign/

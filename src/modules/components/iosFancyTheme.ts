@@ -38,7 +38,8 @@ export type IosFancyModuleKey =
   | "waktu_sholat"
   | "kualitas_udara"
   | "check_in_mood"
-  | "istirahat_mata";
+  | "istirahat_mata"
+  | "kuota_ai";
 
 export interface IosFancyThemeSpec {
   background: string;
@@ -252,5 +253,10 @@ export const IOS_FANCY_THEMES: Record<IosFancyModuleKey, IosFancyThemeSpec> = {
     background: "linear-gradient(135deg, #5e8f81 0%, #7aa899 55%, #4d7c70 100%)",
     borderColor: DARK_GLASS_BORDER,
     accent: "#d1fae5",
+  },
+  kuota_ai: {
+    background: "linear-gradient(135deg, #16203a 0%, #1e3252 55%, #0f172a 100%)",
+    borderColor: DARK_GLASS_BORDER,
+    accent: "#38bdf8",
   },
 };

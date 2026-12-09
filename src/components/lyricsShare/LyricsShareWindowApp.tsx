@@ -59,12 +59,21 @@ export const LyricsShareWindowApp: React.FC = () => {
   const [qrThumbUrl, setQrThumbUrl] = useState<string | null>(null);
 
   const applyIncomingPayload = useCallback((next: LyricsSharePayload) => {
-    setPayload(next);
-    const valid = next.selectedIndices.filter(
-      (i) => i >= 0 && i < next.lines.length && Boolean(next.lines[i]?.trim())
+    const safeLines = Array.isArray(next.lines)
+      ? next.lines.map((l) => (typeof l === "string" ? l : String((l as { text?: string })?.text ?? "")))
+      : [];
+    const safeIndices = Array.isArray(next.selectedIndices) ? next.selectedIndices : [];
+    const normalized: LyricsSharePayload = {
+      ...next,
+      lines: safeLines,
+      selectedIndices: safeIndices,
+    };
+    setPayload(normalized);
+    const valid = safeIndices.filter(
+      (i) => i >= 0 && i < safeLines.length && Boolean(safeLines[i]?.trim())
     );
     setSelectedIndices(
-      valid.length > 0 ? valid.slice(0, 5) : buildDefaultSelectedIndices(next.lines, -1)
+      valid.length > 0 ? valid.slice(0, 5) : buildDefaultSelectedIndices(safeLines, -1)
     );
     setSavedPath(null);
     setActionError(null);

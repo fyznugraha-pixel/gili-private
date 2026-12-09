@@ -135,7 +135,7 @@ fn get_lyrics_offsets_path(app: &AppHandle) -> PathBuf {
 
 fn ensure_offsets_loaded(app: &AppHandle) {
     let flag_arc = get_offsets_loaded_flag();
-    let mut flag = flag_arc.lock().unwrap();
+    let mut flag = flag_arc.lock().unwrap_or_else(|e| e.into_inner());
     if *flag {
         return;
     }
@@ -152,7 +152,7 @@ fn ensure_offsets_loaded(app: &AppHandle) {
         }
     }
     let offsets_arc = get_offsets_store();
-    let mut offsets = offsets_arc.lock().unwrap();
+    let mut offsets = offsets_arc.lock().unwrap_or_else(|e| e.into_inner());
     *offsets = map;
     *flag = true;
 }
@@ -185,7 +185,7 @@ pub fn set_song_offset(app: &AppHandle, artist: &str, title: &str, offset: f64) 
 
     // Update in-memory lyrics state if currently playing this track
     let lyrics_arc = get_lyrics_store();
-    let mut guard = lyrics_arc.lock().unwrap();
+    let mut guard = lyrics_arc.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(ref mut cur) = *guard {
         if normalize_track_key(&cur.artist, &cur.title) == key {
             cur.offset = offset;
@@ -340,6 +340,43 @@ pub fn save_disk_cached_lyrics(app: &AppHandle, payload: &LyricsPayload) -> Resu
     Ok(())
 }
 
+pub fn has_webview_media_consumer(app: &AppHandle) -> bool {
+    if !crate::taskbar_sidecar_notch::is_cpp_notch_mode()
+        || !crate::taskbar_sidecar::is_cpp_sidecar_mode()
+        || !crate::standby_window::native_bridge::is_cpp_standby_mode()
+    {
+        return true;
+    }
+    app.webview_windows().keys().any(|lbl| {
+        matches!(lbl.as_str(), "main" | "miniplayer" | "widget_board" | "navbar")
+            || lbl.starts_with("standby")
+            || lbl.starts_with("navbar_secondary_")
+            || lbl.starts_with("notch_secondary_")
+    })
+}
+
+pub fn needs_smtc_thumbnail(app: &AppHandle) -> bool {
+    if has_webview_media_consumer(app) {
+        return true;
+    }
+    if crate::desktop_widgets_bridge::has_mounted_widget("now_playing") {
+        return true;
+    }
+    if let Some(nav_cfg) = crate::native_settings_sync::get_navbar_config_with_language() {
+        let dock_enabled = nav_cfg.get("enabled").and_then(|v| v.as_bool()).unwrap_or(false);
+        if dock_enabled {
+            if let Some(mods) = nav_cfg.get("modules").and_then(|v| v.as_array()) {
+                return mods.iter().any(|m| {
+                    let en = m.get("enabled").and_then(|v| v.as_bool()).unwrap_or(false);
+                    let id = m.get("id").and_then(|v| v.as_str()).unwrap_or("");
+                    en && matches!(id, "sedang_diputar" | "media")
+                });
+            }
+        }
+    }
+    false
+}
+
 pub fn on_media_state_changed(
     app: &AppHandle,
     title: &str,
@@ -370,16 +407,20 @@ pub fn on_media_state_changed(
     let mut track_changed = false;
     {
         let media_arc = get_media_store();
-        let mut guard = media_arc.lock().unwrap();
+        let mut guard = media_arc.lock().unwrap_or_else(|e| e.into_inner());
         if normalize_track_key(&guard.artist, &guard.title) != normalize_track_key(artist, title) {
             track_changed = true;
         }
         *guard = new_media.clone();
     }
 
-    // Broadcast standard event media:update + backwards compat media-update
-    let _ = app.emit("media:update", new_media.clone());
-    let _ = app.emit("media-update", new_media);
+    let has_webview = has_webview_media_consumer(app);
+
+    if has_webview {
+        // Broadcast standard event media:update + backwards compat media-update
+        let _ = app.emit("media:update", new_media.clone());
+        let _ = app.emit("media-update", new_media);
+    }
 
     if track_changed {
         if title.trim().is_empty() {
@@ -395,16 +436,20 @@ pub fn on_media_state_changed(
                 offset: 0.0,
             };
             let lyrics_arc = get_lyrics_store();
-            let mut guard = lyrics_arc.lock().unwrap();
+            let mut guard = lyrics_arc.lock().unwrap_or_else(|e| e.into_inner());
             *guard = Some(empty_payload.clone());
-            let _ = app.emit("lyrics:update", empty_payload);
+            if has_webview {
+                let _ = app.emit("lyrics:update", empty_payload);
+            }
         } else {
             // Check disk cache first
             if let Some(cached) = get_disk_cached_lyrics(app, artist, title) {
                 let lyrics_arc = get_lyrics_store();
-                let mut guard = lyrics_arc.lock().unwrap();
+                let mut guard = lyrics_arc.lock().unwrap_or_else(|e| e.into_inner());
                 *guard = Some(cached.clone());
-                let _ = app.emit("lyrics:update", cached);
+                if has_webview {
+                    let _ = app.emit("lyrics:update", cached);
+                }
             } else {
                 // Not in cache, emit loading state so coordinator fetches it
                 let offset = get_song_offset(app, artist, title);
@@ -420,9 +465,11 @@ pub fn on_media_state_changed(
                     offset,
                 };
                 let lyrics_arc = get_lyrics_store();
-                let mut guard = lyrics_arc.lock().unwrap();
+                let mut guard = lyrics_arc.lock().unwrap_or_else(|e| e.into_inner());
                 *guard = Some(loading_payload.clone());
-                let _ = app.emit("lyrics:update", loading_payload);
+                if has_webview {
+                    let _ = app.emit("lyrics:update", loading_payload);
+                }
             }
         }
     }
@@ -431,9 +478,13 @@ pub fn on_media_state_changed(
 pub fn on_media_progress(app: &AppHandle, position: f64, duration: f64) {
     {
         let media_arc = get_media_store();
-        let mut guard = media_arc.lock().unwrap();
+        let mut guard = media_arc.lock().unwrap_or_else(|e| e.into_inner());
         guard.position = position;
         guard.duration = duration;
+    }
+
+    if !has_webview_media_consumer(app) {
+        return;
     }
 
     #[derive(serde::Serialize, Clone)]
@@ -452,14 +503,14 @@ pub fn on_media_progress(app: &AppHandle, position: f64, duration: f64) {
 #[tauri::command]
 pub fn get_current_media() -> MediaPayload {
     let media_arc = get_media_store();
-    let guard = media_arc.lock().unwrap();
+    let guard = media_arc.lock().unwrap_or_else(|e| e.into_inner());
     guard.clone()
 }
 
 #[tauri::command]
 pub fn get_current_lyrics() -> Option<LyricsPayload> {
     let lyrics_arc = get_lyrics_store();
-    let guard = lyrics_arc.lock().unwrap();
+    let guard = lyrics_arc.lock().unwrap_or_else(|e| e.into_inner());
     guard.clone()
 }
 
@@ -473,7 +524,7 @@ pub fn set_lyrics_offset(app: AppHandle, artist: String, title: String, offset: 
     set_song_offset(&app, &artist, &title, offset)?;
     {
         let lyrics_arc = get_lyrics_store();
-        let mut guard = lyrics_arc.lock().unwrap();
+        let mut guard = lyrics_arc.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(ref mut payload) = *guard {
             if payload.artist.eq_ignore_ascii_case(&artist) && payload.title.eq_ignore_ascii_case(&title) {
                 payload.offset = offset;
@@ -498,7 +549,7 @@ pub fn store_lyrics_result(app: AppHandle, mut payload: LyricsPayload) -> Result
     // Guard against stale async fetch completing after rapid track skip
     let is_current_track = {
         let media_arc = get_media_store();
-        let guard = media_arc.lock().unwrap();
+        let guard = media_arc.lock().unwrap_or_else(|e| e.into_inner());
         normalize_track_key(&guard.artist, &guard.title)
             == normalize_track_key(&payload.artist, &payload.title)
     };
@@ -509,7 +560,7 @@ pub fn store_lyrics_result(app: AppHandle, mut payload: LyricsPayload) -> Result
     // Update in-memory store
     {
         let lyrics_arc = get_lyrics_store();
-        let mut guard = lyrics_arc.lock().unwrap();
+        let mut guard = lyrics_arc.lock().unwrap_or_else(|e| e.into_inner());
         *guard = Some(payload.clone());
     }
 
@@ -541,7 +592,7 @@ pub fn broadcast_lyrics_loading(
     };
     {
         let lyrics_arc = get_lyrics_store();
-        let mut guard = lyrics_arc.lock().unwrap();
+        let mut guard = lyrics_arc.lock().unwrap_or_else(|e| e.into_inner());
         *guard = Some(payload.clone());
     }
     let _ = app.emit("lyrics:update", payload);

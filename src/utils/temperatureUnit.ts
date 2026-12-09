@@ -1,4 +1,8 @@
-import { emitCrossWindowEvent, listenCrossWindowEvent } from "./crossWindowSync";
+import {
+  emitCrossWindowEvent,
+  listenCrossWindowEvent,
+  syncNativeSettingKey,
+} from "./crossWindowSync";
 
 export type TemperatureUnit = "celsius" | "fahrenheit";
 
@@ -77,6 +81,7 @@ export function setTemperatureUnit(unit: TemperatureUnit): void {
     }
   } catch {}
   emitCrossWindowEvent(TEMPERATURE_UNIT_EVENT, normalized);
+  syncNativeSettingKey("opt_temp_unit", normalized);
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent("gili_widget_mirror_sync"));
   }
@@ -121,6 +126,7 @@ export function setSystemTemperatureUnit(unit: TemperatureUnit): void {
     }
   } catch {}
   emitCrossWindowEvent(SYSTEM_TEMPERATURE_UNIT_EVENT, normalized);
+  syncNativeSettingKey("opt_sys_temp_unit", normalized);
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent("gili_widget_mirror_sync"));
   }

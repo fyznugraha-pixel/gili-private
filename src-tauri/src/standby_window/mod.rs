@@ -1,5 +1,6 @@
 pub mod deep_eco;
 pub mod idle_watcher;
+pub mod native_bridge;
 pub mod window_ops;
 
 pub use deep_eco::is_deep_eco_active;
@@ -223,6 +224,7 @@ pub fn save_standby_config(app: AppHandle, config: StandbyConfig) -> StandbyConf
     }
     persist_config_to_disk(&clean);
     let _ = app.emit("standby:config-updated", &clean);
+    native_bridge::push_native_standby_config(&clean, None);
     if locked {
         deep_eco::exit_deep_eco(&app);
         window_ops::destroy_standby_window(&app);

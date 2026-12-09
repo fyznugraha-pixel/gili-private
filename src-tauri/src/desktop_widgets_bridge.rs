@@ -8,7 +8,8 @@ use gili_widgets::providers::ical_provider::{
 use gili_widgets::providers::local_stores::{
     add_manual_photos, copy_text_to_clipboard_silently, parse_iso_ymd, scan_photo_folder_readonly,
     scan_recent_files_metadata_only, step_photo_index, CountdownMoment, ExpenseItem, ExpenseLedger,
-    KanbanBoard, KanbanCard, QuickSnippetItem, ShortcutEntry, TimeProject, WorldClockZone,
+    KanbanBoard, KanbanCard, QuickSnippetItem, ShortcutEntry, StickyNote, TimeProject,
+    WorldClockZone,
 };
 use gili_widgets::providers::network_providers::{
     fetch_currency_and_gold, fetch_github_repo_status, fetch_open_meteo_air_quality,
@@ -20,7 +21,9 @@ use gili_widgets::providers::system_data::{
     default_treemap_user_root, read_windows_dark_mode, scan_storage_treemap_bounded,
     set_windows_dark_mode,
 };
-use gili_widgets::providers::{FrontendMirrorSnapshot, MediaSnapshot};
+use gili_widgets::providers::{
+    FrontendMirrorSnapshot, MediaSnapshot, QuoteSnapshot, ShelfFileSnapshot, TodoSnapshotItem,
+};
 use gili_widgets::widgets::{widget_catalog, WidgetCatalogEntry};
 use gili_widgets::DesktopWidgetEngine;
 use std::path::PathBuf;
@@ -59,12 +62,22 @@ fn now_epoch_ms() -> u64 {
 }
 
 fn taskbar_spectrum_wanted() -> bool {
-    TASKBAR_SPECTRUM_LEASE_UNTIL_MS.load(Ordering::Relaxed) > now_epoch_ms()
-        && crate::store_license::can_use_taskbar()
-        && !crate::standby_window::is_deep_eco_active()
+    if crate::standby_window::is_deep_eco_active() {
+        return false;
+    }
+    let taskbar_leased = TASKBAR_SPECTRUM_LEASE_UNTIL_MS.load(Ordering::Relaxed) > now_epoch_ms()
+        && crate::store_license::can_use_taskbar();
+    let notch_playing = crate::taskbar_sidecar::is_sidecar_connected()
+        && crate::taskbar_sidecar_notch::is_cpp_notch_mode()
+        && crate::media_lyrics_store::get_current_media().is_playing;
+    taskbar_leased || notch_playing
 }
 
 fn emit_taskbar_spectrum(bands: &[f32; 16]) {
+    if crate::taskbar_sidecar::is_sidecar_connected() {
+        let playing = crate::media_lyrics_store::get_current_media().is_playing;
+        crate::taskbar_sidecar::push_audio_spectrum_direct(bands, playing);
+    }
     let Some(app) = BRIDGE_APP_HANDLE.get() else {
         return;
     };
@@ -394,10 +407,365 @@ fn build_media_snapshot_from_gili_store() -> MediaSnapshot {
     }
 }
 
+pub fn get_synced_classes_json() -> Vec<serde_json::Value> {
+    engine()
+        .with_hub_read(|h| {
+            h.frontend
+                .classes
+                .iter()
+                .map(|c| {
+                    serde_json::json!({
+                        "id": c.id,
+                        "title": c.subject,
+                        "sub": format!("{}|{}", c.time, c.room),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub fn has_mounted_widget(widget_type: &str) -> bool {
+    if !crate::store_license::can_use_pro_bundle() {
+        return false;
+    }
+    let cfg = engine().get_config();
+    let met = engine().metrics();
+    if !cfg.enabled && !met.board_visible {
+        return false;
+    }
+    cfg.slots.iter().any(|s| {
+        s.active_widget()
+            .map(|w| w.widget_type == widget_type)
+            .unwrap_or(false)
+    })
+}
+
+fn daily_bilingual_quote(is_id: bool) -> QuoteSnapshot {
+    const QUOTES_ID: &[(&str, &str)] = &[
+        ("Mulai dari apa yang bisa kamu kendalikan hari ini.", "Gili"),
+        ("Konsistensi kecil setiap hari mengalahkan lompatan besar yang jarang.", "James Clear"),
+        ("Fokus adalah seni mengatakan tidak pada seratus hal baik lainnya.", "Steve Jobs"),
+        ("Selesaikan satu hal penting sebelum mengejar sepuluh hal mendesak.", "Gili"),
+        ("Kesederhanaan adalah kecanggihan tertinggi.", "Leonardo da Vinci"),
+        ("Kemajuan yang tenang tetaplah kemajuan.", "Gili"),
+        ("Waktu terbaik untuk memulai adalah sekarang.", "Pepatah"),
+    ];
+    const QUOTES_EN: &[(&str, &str)] = &[
+        ("Start with what you can control today.", "Gili"),
+        ("Small daily consistency beats rare giant leaps.", "James Clear"),
+        ("Focus is saying no to a hundred other good ideas.", "Steve Jobs"),
+        ("Finish one important thing before chasing ten urgent ones.", "Gili"),
+        ("Simplicity is the ultimate sophistication.", "Leonardo da Vinci"),
+        ("Quiet progress is still progress.", "Gili"),
+        ("The best time to begin is now.", "Proverb"),
+    ];
+    let day_idx = ((now_epoch_secs() / 86_400) as usize) % QUOTES_ID.len();
+    let (text, author) = if is_id {
+        QUOTES_ID[day_idx]
+    } else {
+        QUOTES_EN[day_idx]
+    };
+    QuoteSnapshot {
+        text: text.to_string(),
+        author: author.to_string(),
+        custom_text: None,
+    }
+}
+
+fn note_color_name_from_idx(idx: u64) -> String {
+    match idx % 4 {
+        0 => "mint".to_string(),
+        1 => "amber".to_string(),
+        2 => "coral".to_string(),
+        _ => "blue".to_string(),
+    }
+}
+
+fn format_bytes_short(bytes: u64) -> String {
+    if bytes >= 1024 * 1024 * 1024 {
+        format!("{:.1} GB", bytes as f64 / (1024.0 * 1024.0 * 1024.0))
+    } else if bytes >= 1024 * 1024 {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    } else if bytes >= 1024 {
+        format!("{:.0} KB", bytes as f64 / 1024.0)
+    } else if bytes > 0 {
+        format!("{} B", bytes)
+    } else {
+        String::new()
+    }
+}
+
+pub fn sync_native_geo_to_widgets(city: &str, lat: f64, lon: f64) {
+    let mut changed = false;
+    engine().with_hub_mut(|h| {
+        let city_opt = if city.trim().is_empty() {
+            None
+        } else {
+            Some(city.trim().to_string())
+        };
+        if h.frontend.custom_city_name != city_opt
+            || h.frontend.custom_lat != Some(lat)
+            || h.frontend.custom_lon != Some(lon)
+        {
+            h.frontend.custom_city_name = city_opt;
+            h.frontend.custom_lat = Some(lat);
+            h.frontend.custom_lon = Some(lon);
+            changed = true;
+        }
+    });
+    if changed {
+        WEATHER_FORCE_REFRESH.store(true, Ordering::SeqCst);
+    }
+}
+
+pub fn sync_native_stores_to_widgets() {
+    let stores = crate::native_stores::get_stores_snapshot();
+    let is_id = crate::native_settings_sync::is_language_id();
+    let geo = crate::native_background_services::get_cached_geo_location();
+    let ai_configured = crate::ai_credentials::has_any_configured_ai_key();
+
+    // Todos
+    let mut todos: Vec<TodoSnapshotItem> = Vec::new();
+    let todo_arr = stores
+        .todos
+        .as_array()
+        .or_else(|| stores.todos.get("items").and_then(|v| v.as_array()));
+    if let Some(arr) = todo_arr {
+        for (i, item) in arr.iter().enumerate() {
+            let text = item
+                .get("text")
+                .or_else(|| item.get("title"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            if text.is_empty() {
+                continue;
+            }
+            let id = item
+                .get("id")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| format!("todo_{}", i));
+            let completed = item
+                .get("completed")
+                .or_else(|| item.get("done"))
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let group = item
+                .get("group")
+                .or_else(|| item.get("groupName"))
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+            todos.push(TodoSnapshotItem {
+                id,
+                text: text.to_string(),
+                completed,
+                group,
+            });
+        }
+    }
+
+    // Mini Notes
+    let mut mini_notes: Vec<StickyNote> = Vec::new();
+    let notes_arr = stores
+        .notes
+        .as_array()
+        .or_else(|| stores.notes.get("items").and_then(|v| v.as_array()));
+    if let Some(arr) = notes_arr {
+        for (i, item) in arr.iter().enumerate() {
+            let content = item
+                .get("content")
+                .or_else(|| item.get("body"))
+                .or_else(|| item.get("text"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let title = item
+                .get("title")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            if title.trim().is_empty() && content.trim().is_empty() {
+                continue;
+            }
+            let id = item
+                .get("id")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| format!("note_{}", i));
+            let color = item
+                .get("color")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| {
+                    note_color_name_from_idx(
+                        item.get("colorIdx").and_then(|v| v.as_u64()).unwrap_or(i as u64),
+                    )
+                });
+            let updated_at = item
+                .get("updatedAt")
+                .or_else(|| item.get("updated_at"))
+                .and_then(|v| v.as_u64())
+                .unwrap_or_else(now_epoch_secs);
+            mini_notes.push(StickyNote {
+                id,
+                title,
+                content,
+                color,
+                is_checklist: false,
+                checklist: Vec::new(),
+                updated_at,
+            });
+        }
+    }
+
+    // Drop Shelf Files
+    let mut shelf_files: Vec<ShelfFileSnapshot> = Vec::new();
+    let shelf_arr = stores
+        .shelf
+        .as_array()
+        .or_else(|| stores.shelf.get("items").and_then(|v| v.as_array()));
+    if let Some(arr) = shelf_arr {
+        for (i, item) in arr.iter().enumerate() {
+            let path = item
+                .get("path")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let name = item
+                .get("name")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| {
+                    std::path::Path::new(&path)
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_else(|| format!("File {}", i + 1))
+                });
+            if name.trim().is_empty() {
+                continue;
+            }
+            let id = item
+                .get("id")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| format!("shelf_{}", i));
+            let size_formatted = item
+                .get("sizeFormatted")
+                .or_else(|| item.get("size_formatted"))
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| {
+                    format_bytes_short(
+                        item.get("size")
+                            .or_else(|| item.get("sizeBytes"))
+                            .and_then(|v| v.as_u64())
+                            .unwrap_or(0),
+                    )
+                });
+            shelf_files.push(ShelfFileSnapshot {
+                id,
+                name,
+                path,
+                size_formatted,
+            });
+        }
+    }
+
+    // Habit Streak
+    let habit_title = stores
+        .habit
+        .get("title")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let habit_count = stores
+        .habit
+        .get("count")
+        .or_else(|| stores.habit.get("streak"))
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0) as u32;
+    let habit_last_checked = stores
+        .habit
+        .get("lastChecked")
+        .or_else(|| stores.habit.get("last_checked"))
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| s.to_string());
+    let mut habit_history = std::collections::BTreeMap::new();
+    if let Some(obj) = stores.habit.get("history").and_then(|v| v.as_object()) {
+        for (k, v) in obj {
+            let val = v
+                .as_u64()
+                .map(|n| n as u32)
+                .or_else(|| v.as_bool().map(|b| if b { 1 } else { 0 }))
+                .unwrap_or(0);
+            habit_history.insert(k.clone(), val);
+        }
+    }
+
+    let quote = daily_bilingual_quote(is_id);
+
+    engine().with_hub_mut(|h| {
+        if !todos.is_empty() || stores.todos.is_array() || stores.todos.get("items").is_some() {
+            h.frontend.todos = todos;
+        }
+        if !mini_notes.is_empty() || stores.notes.is_array() || stores.notes.get("items").is_some() {
+            h.frontend.mini_notes = mini_notes;
+        }
+        if !shelf_files.is_empty() || stores.shelf.is_array() || stores.shelf.get("items").is_some() {
+            h.frontend.shelf_files = shelf_files;
+        }
+        if !habit_title.is_empty() || habit_count > 0 || !habit_history.is_empty() {
+            if !habit_title.is_empty() {
+                h.frontend.habit_title = habit_title;
+            }
+            h.frontend.habit_count = habit_count;
+            h.frontend.habit_last_checked = habit_last_checked;
+            h.frontend.habit_history = habit_history;
+        }
+        if let Some((city, lat, lon)) = geo {
+            h.frontend.custom_city_name = Some(city);
+            h.frontend.custom_lat = Some(lat);
+            h.frontend.custom_lon = Some(lon);
+        }
+        h.frontend.ai_quick.configured = ai_configured || h.frontend.ai_quick.configured;
+        if h.frontend.ai_quick.active_model_label.is_empty() {
+            h.frontend.ai_quick.active_model_label = if ai_configured {
+                "Gili AI".to_string()
+            } else {
+                "Gili Free".to_string()
+            };
+        }
+        if h.frontend.quote.custom_text.is_none() {
+            h.frontend.quote = quote;
+        }
+    });
+}
+
+pub fn sync_native_settings_to_widgets() {
+    let lang = crate::native_settings_sync::get_setting_str("opt_language", "en");
+    let temp_unit = crate::native_settings_sync::get_setting_str("opt_temp_unit", "celsius");
+    let sys_temp_unit = crate::native_settings_sync::get_setting_str("opt_sys_temp_unit", "celsius");
+    let is_id = lang.eq_ignore_ascii_case("id");
+    engine().with_hub_mut(|h| {
+        h.frontend.language = lang;
+        h.frontend.temperature_unit = temp_unit;
+        h.frontend.system_temperature_unit = sys_temp_unit;
+        if h.frontend.quote.custom_text.is_none() {
+            h.frontend.quote = daily_bilingual_quote(is_id);
+        }
+    });
+}
+
 pub fn start_desktop_widgets_bridge(app: AppHandle) {
     let _ = BRIDGE_APP_HANDLE.set(app.clone());
     let eng = engine();
     let app_ev = app.clone();
+
+    sync_native_settings_to_widgets();
+    sync_native_stores_to_widgets();
 
     // Hydrate persisted GitHub repo config on startup if PAT is present
     let saved_repo = github_repo_store()
@@ -503,6 +871,8 @@ pub fn start_desktop_widgets_bridge(app: AppHandle) {
                                 "action_id": "open_ai_settings",
                             }),
                         );
+                    } else {
+                        crate::show_or_create_ai_chat_window(&app_ev, None);
                     }
                     return;
                 } else if act == "photo_pick" {
@@ -606,6 +976,31 @@ pub fn start_desktop_widgets_bridge(app: AppHandle) {
                             "action_id": action_id,
                         }),
                     );
+                } else if crate::taskbar_sidecar_notch::is_cpp_notch_mode() {
+                    if widget_type == "ai_quick_ask"
+                        || matches!(action_id.as_deref(), Some("open_ai_chat" | "open_ai_settings"))
+                    {
+                        crate::show_or_create_ai_chat_window(&app_ev, None);
+                    } else {
+                        let tab = match action_id.as_deref() {
+                            Some("open_media") => "media",
+                            Some("open_todo") => "todo",
+                            Some("open_shelf") => "shelf",
+                            Some("open_quick_note") => "notes",
+                            _ => match widget_type.as_str() {
+                                "now_playing" | "audio_visualizer" | "media_now_playing" | "music_player" => "media",
+                                "todo_groups" | "todo_list" | "todo_focus" => "todo",
+                                "drop_zone" => "shelf",
+                                "pomodoro" => "pomodoro",
+                                "water_tracker" => "water",
+                                "prayer_times" => "prayer",
+                                "sticky_notes" | "mini_notes" => "notes",
+                                "system_performance" | "top_processes" | "system_monitor" => "sysmon",
+                                _ => "control",
+                            },
+                        };
+                        crate::native_settings_sync::handle_trigger_notch_action_cpp(&format!("open_tab:{}", tab));
+                    }
                 }
             }
         }
@@ -637,6 +1032,39 @@ pub fn start_desktop_widgets_bridge(app: AppHandle) {
             "sticky_notes" => {
                 let note_text = text.trim();
                 if !note_text.is_empty() {
+                    let stores = crate::native_stores::get_stores_snapshot();
+                    let mut items = stores
+                        .notes
+                        .as_array()
+                        .or_else(|| stores.notes.get("items").and_then(|v| v.as_array()))
+                        .cloned()
+                        .unwrap_or_default();
+                    let now_s = now_epoch_secs();
+                    let note_title = title
+                        .as_deref()
+                        .map(|s| s.trim())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| note_text.lines().next().unwrap_or("Note"))
+                        .chars()
+                        .take(40)
+                        .collect::<String>();
+                    items.insert(
+                        0,
+                        serde_json::json!({
+                            "id": format!("note_{}", now_s),
+                            "title": note_title,
+                            "content": note_text,
+                            "colorIdx": (items.len() % 4) as u64,
+                            "updatedAt": now_s,
+                        }),
+                    );
+                    let _ = crate::native_stores::update_store_section(
+                        "notes",
+                        serde_json::Value::Array(items.clone()),
+                    );
+                    crate::taskbar_sidecar_notch::push_notch_sidecar_data(serde_json::json!({
+                        "notes": items,
+                    }));
                     let _ = app_ev.emit(
                         "desktop-widget-mini-note-add",
                         serde_json::json!({ "text": note_text }),
@@ -668,10 +1096,14 @@ pub fn start_desktop_widgets_bridge(app: AppHandle) {
                 }
             }
             "ai_quick_ask" => {
-                let _ = app_ev.emit(
-                    "desktop-widget-ai-ask",
-                    serde_json::json!({ "prompt": text }),
-                );
+                let prompt = text.trim().to_string();
+                if !prompt.is_empty() {
+                    crate::show_or_create_ai_chat_window(&app_ev, Some(prompt.clone()));
+                    let _ = app_ev.emit(
+                        "desktop-widget-ai-ask",
+                        serde_json::json!({ "prompt": prompt }),
+                    );
+                }
             }
             _ => {}
         },
@@ -735,7 +1167,7 @@ pub fn start_desktop_widgets_bridge(app: AppHandle) {
         .spawn(move || {
             let mut stream: Option<WasapiLoopbackStream> = None;
             let mut last_pushed = [0.0f32; 16];
-            let mut last_open_attempt = Instant::now() - Duration::from_secs(5);
+            let mut last_open_attempt: Option<Instant> = None;
             let mut consecutive_silent: u32 = 0;
             let mut widget_has_bands = false;
             let mut taskbar_synced = false;
@@ -762,8 +1194,11 @@ pub fn start_desktop_widgets_bridge(app: AppHandle) {
                 }
 
                 if stream.is_none() {
-                    if last_open_attempt.elapsed() >= Duration::from_millis(1500) {
-                        last_open_attempt = Instant::now();
+                    if last_open_attempt
+                        .map(|t| t.elapsed() >= Duration::from_millis(1500))
+                        .unwrap_or(true)
+                    {
+                        last_open_attempt = Some(Instant::now());
                         stream = WasapiLoopbackStream::open();
                     }
                     if stream.is_none() {
@@ -801,7 +1236,7 @@ pub fn start_desktop_widgets_bridge(app: AppHandle) {
                     Err(()) => {
                         stream = None;
                         consecutive_silent = 0;
-                        last_open_attempt = Instant::now();
+                        last_open_attempt = Some(Instant::now());
                     }
                 }
 
@@ -816,13 +1251,16 @@ pub fn start_desktop_widgets_bridge(app: AppHandle) {
     std::thread::Builder::new()
         .name("gili-widgets-feeder".into())
         .spawn(move || {
-            let mut last_sys = Instant::now() - Duration::from_secs(10);
-            let mut last_gpu = Instant::now() - Duration::from_secs(30);
-            let mut last_screen_time = Instant::now() - Duration::from_secs(30);
-            let mut last_media = Instant::now() - Duration::from_secs(10);
-            let mut last_qc_poll = Instant::now() - Duration::from_secs(30);
-            let mut last_prayer_refresh = Instant::now() - Duration::from_secs(60);
-            let mut last_recent_scan = Instant::now() - Duration::from_secs(60);
+            let is_due = |last: Option<Instant>, interval: Duration| -> bool {
+                last.map(|t| t.elapsed() >= interval).unwrap_or(true)
+            };
+            let mut last_sys: Option<Instant> = None;
+            let mut last_gpu: Option<Instant> = None;
+            let mut last_screen_time: Option<Instant> = None;
+            let mut last_media: Option<Instant> = None;
+            let mut last_qc_poll: Option<Instant> = None;
+            let mut last_prayer_refresh: Option<Instant> = None;
+            let mut last_recent_scan: Option<Instant> = None;
             let mut last_photo_step = Instant::now();
             let mut cached_gpu: Option<(String, Option<u32>, Option<u32>)> = None;
 
@@ -848,9 +1286,9 @@ pub fn start_desktop_widgets_bridge(app: AppHandle) {
 
                 // Media & lyrics sync (1s cadence when Now Playing or Visualizer mounted)
                 if (has_widget("now_playing") || has_widget("audio_visualizer"))
-                    && last_media.elapsed() >= Duration::from_millis(900)
+                    && is_due(last_media, Duration::from_millis(900))
                 {
-                    last_media = Instant::now();
+                    last_media = Some(Instant::now());
                     engine().update_media(build_media_snapshot_from_gili_store());
                 }
 
@@ -859,14 +1297,14 @@ pub fn start_desktop_widgets_bridge(app: AppHandle) {
                     || has_widget("top_processes")
                     || has_widget("quick_controls")
                     || has_widget("screen_time"))
-                    && last_sys.elapsed() >= Duration::from_millis(3500)
+                    && is_due(last_sys, Duration::from_millis(3500))
                 {
-                    last_sys = Instant::now();
+                    last_sys = Some(Instant::now());
                     let net_m = crate::shared_sampler::SharedSampler::global().get_fresh_or_cached();
                     if has_widget("system_performance")
-                        && last_gpu.elapsed() >= Duration::from_secs(15)
+                        && is_due(last_gpu, Duration::from_secs(15))
                     {
-                        last_gpu = Instant::now();
+                        last_gpu = Some(Instant::now());
                         let g = tauri::async_runtime::block_on(
                             crate::gpu_telemetry::get_gpu_telemetry(),
                         );
@@ -880,9 +1318,9 @@ pub fn start_desktop_widgets_bridge(app: AppHandle) {
                     let mut qc_bt = None;
                     let mut qc_mute = None;
                     if has_widget("quick_controls")
-                        && last_qc_poll.elapsed() >= Duration::from_secs(10)
+                        && is_due(last_qc_poll, Duration::from_secs(10))
                     {
-                        last_qc_poll = Instant::now();
+                        last_qc_poll = Some(Instant::now());
                         qc_mute = with_windows_master_mute(false);
                         // Passive Wi-Fi radio read avoids active WlanScan ping spikes
                         qc_wifi = crate::connectivity::is_wifi_radio_enabled_passive();
@@ -927,9 +1365,9 @@ pub fn start_desktop_widgets_bridge(app: AppHandle) {
 
                 // Refresh recent files metadata OUTSIDE hub mutex so disk I/O never stalls Direct2D
                 if has_widget("recent_files")
-                    && last_recent_scan.elapsed() >= Duration::from_secs(30)
+                    && is_due(last_recent_scan, Duration::from_secs(30))
                 {
-                    last_recent_scan = Instant::now();
+                    last_recent_scan = Some(Instant::now());
                     let snapshot_opt = engine().with_hub_read(|h| {
                         if h.recent_files.opt_in_enabled && !h.recent_files.watched_folders.is_empty()
                         {
@@ -952,9 +1390,9 @@ pub fn start_desktop_widgets_bridge(app: AppHandle) {
 
                 // Refresh prayer countdown & Hijri date every 30s
                 if (has_widget("prayer_times") || has_widget("hijri_holidays"))
-                    && last_prayer_refresh.elapsed() >= Duration::from_secs(30)
+                    && is_due(last_prayer_refresh, Duration::from_secs(30))
                 {
-                    last_prayer_refresh = Instant::now();
+                    last_prayer_refresh = Some(Instant::now());
                     let (city, lat, lon) = engine()
                         .with_hub_read(|h| {
                             (
@@ -998,9 +1436,9 @@ pub fn start_desktop_widgets_bridge(app: AppHandle) {
 
                 // Screen time sync from Gili's existing compute_windows_screen_time (15s cadence)
                 if has_widget("screen_time")
-                    && last_screen_time.elapsed() >= Duration::from_secs(15)
+                    && is_due(last_screen_time, Duration::from_secs(15))
                 {
-                    last_screen_time = Instant::now();
+                    last_screen_time = Some(Instant::now());
                     let info = crate::compute_windows_screen_time();
                     engine().with_hub_mut(|h| {
                         h.screen_time.today_secs = info.active_seconds;
@@ -1329,7 +1767,52 @@ pub fn analyze_widget_wallpaper_contrast(
 }
 
 #[tauri::command]
-pub fn sync_frontend_widget_mirror(mirror: FrontendMirrorSnapshot) {
+pub fn sync_frontend_widget_mirror(mut mirror: FrontendMirrorSnapshot) {
+    if mirror.language.trim().is_empty() {
+        mirror.language = crate::native_settings_sync::get_setting_str("opt_language", "en");
+    }
+    if mirror.temperature_unit.trim().is_empty() {
+        mirror.temperature_unit =
+            crate::native_settings_sync::get_setting_str("opt_temp_unit", "celsius");
+    }
+    if mirror.system_temperature_unit.trim().is_empty() {
+        mirror.system_temperature_unit =
+            crate::native_settings_sync::get_setting_str("opt_sys_temp_unit", "celsius");
+    }
+    if let Some(prev) = engine().with_hub_read(|h| h.frontend.clone()) {
+        if mirror.todos.is_empty() && !prev.todos.is_empty() {
+            mirror.todos = prev.todos;
+        }
+        if mirror.mini_notes.is_empty() && !prev.mini_notes.is_empty() {
+            mirror.mini_notes = prev.mini_notes;
+        }
+        if mirror.shelf_files.is_empty() && !prev.shelf_files.is_empty() {
+            mirror.shelf_files = prev.shelf_files;
+        }
+        if mirror.habit_history.is_empty() && !prev.habit_history.is_empty() {
+            mirror.habit_history = prev.habit_history;
+            if mirror.habit_count == 0 {
+                mirror.habit_count = prev.habit_count;
+            }
+            if mirror.habit_title.is_empty() {
+                mirror.habit_title = prev.habit_title;
+            }
+            if mirror.habit_last_checked.is_none() {
+                mirror.habit_last_checked = prev.habit_last_checked;
+            }
+        }
+        if mirror.custom_city_name.is_none() && prev.custom_city_name.is_some() {
+            mirror.custom_city_name = prev.custom_city_name;
+            mirror.custom_lat = prev.custom_lat;
+            mirror.custom_lon = prev.custom_lon;
+        }
+        if !mirror.ai_quick.configured && prev.ai_quick.configured {
+            mirror.ai_quick.configured = true;
+        }
+        if mirror.quote.text.trim().is_empty() && !prev.quote.text.trim().is_empty() {
+            mirror.quote = prev.quote;
+        }
+    }
     if engine().update_frontend_mirror(mirror) {
         WEATHER_FORCE_REFRESH.store(true, Ordering::SeqCst);
     }

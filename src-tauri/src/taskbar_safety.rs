@@ -402,8 +402,11 @@ pub fn trigger_emergency_kill_switch(app_handle: Option<&AppHandle>) {
     USE_GILI_NOTIF_CAL.store(false, Ordering::SeqCst);
     USE_GILI_TRAY.store(false, Ordering::SeqCst);
 
-    // 3. Close any active flyouts
+    // 3. Close any active flyouts & stop C++ UI sidecar if active
     crate::taskbar_flyout::hide_taskbar_flyout();
+    if crate::taskbar_sidecar::is_cpp_sidecar_mode() {
+        crate::taskbar_sidecar::stop_taskbar_sidecar();
+    }
 
     // 4. Emit event to frontend if app handle is present
     if let Some(app) = app_handle {
@@ -511,7 +514,9 @@ pub fn sync_switches_from_navbar_config_value(cfg: &serde_json::Value) {
     if !cfg!(test) {
         if !hide_windows_taskbar {
             crate::taskbar_manager::set_taskbar_visible(true);
-        } else if crate::navbar_window::is_navbar_window_ready() {
+        } else if crate::navbar_window::is_navbar_window_ready()
+            || crate::taskbar_sidecar::is_cpp_sidecar_mode()
+        {
             crate::taskbar_manager::set_taskbar_visible(false);
         }
     }
