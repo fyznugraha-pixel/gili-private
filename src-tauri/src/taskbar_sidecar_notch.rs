@@ -141,7 +141,14 @@ pub fn on_sidecar_hello() {
     }
 }
 
-pub fn push_live_notification_to_notch(app_name: &str, title: &str, body: &str) {
+pub fn push_live_notification_to_notch(
+    notif_id: &str,
+    app_name: &str,
+    aumid: &str,
+    windows_id: Option<u32>,
+    title: &str,
+    body: &str,
+) {
     if !is_cpp_notch_mode() || !crate::taskbar_sidecar::is_sidecar_connected() {
         return;
     }
@@ -152,7 +159,10 @@ pub fn push_live_notification_to_notch(app_name: &str, title: &str, body: &str) 
         let toast = json!({
             "kind": "notif",
             "notifKind": "message",
+            "notifId": notif_id,
             "appName": app_name,
+            "aumid": aumid,
+            "windowsId": windows_id.unwrap_or(0),
             "title": title,
             "body": body,
             "compactPill": false,
@@ -401,11 +411,23 @@ pub fn handle_notch_action(app: AppHandle, val: Value) {
             }
             "activate_notification_app" => {
                 if !id.is_empty() {
-                    let _ = crate::sidecar_activate_notification_app(id, None);
+                    let resolved_aumid = if !extra.trim().is_empty() {
+                        Some(extra)
+                    } else {
+                        crate::taskbar_sidecar_flyouts::lookup_notification_aumid(&id)
+                    };
+                    let _ = crate::sidecar_activate_notification_app(id, resolved_aumid);
                 }
             }
             "dismiss_notification" => {
-                crate::taskbar_sidecar_flyouts::dismiss_recent_notification(&id);
+                let dismissed_wid = if !id.is_empty() {
+                    crate::taskbar_sidecar_flyouts::dismiss_recent_notification(&id)
+                } else {
+                    None
+                };
+                if dismissed_wid.is_none() && value > 0.5 {
+                    crate::notification_watcher::dismiss_windows_notification(value.round() as u32);
+                }
                 crate::taskbar_sidecar_flyouts::sync_notifications_to_all_surfaces();
             }
             "clear_all_notifications" => {

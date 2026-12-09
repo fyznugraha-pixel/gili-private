@@ -69,6 +69,24 @@ void notch_pop_utf8_codepoint(std::string& s) {
     }
 }
 
+void notch_pop_utf8_word(std::string& s) {
+    while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\n')) {
+        s.pop_back();
+    }
+    while (!s.empty() && s.back() != ' ' && s.back() != '\t' && s.back() != '\n') {
+        notch_pop_utf8_codepoint(s);
+    }
+}
+
+void notch_utf8_truncate_bytes(std::string& s, size_t max_bytes) {
+    if (s.size() <= max_bytes) return;
+    size_t cut = max_bytes;
+    while (cut > 0 && (static_cast<unsigned char>(s[cut]) & 0xC0) == 0x80) {
+        --cut;
+    }
+    s.resize(cut);
+}
+
 bool notch_copy_text_to_clipboard(HWND hwnd, const std::string& utf8) {
     if (utf8.empty()) return false;
     int wn = MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), static_cast<int>(utf8.size()), nullptr, 0);
@@ -629,7 +647,10 @@ void NotchWindow::apply_notch_toast_json(const JsonValue& payload) {
         bool is_night = payload.get_bool("isNight", false);
         show_idle_notif(NotchIdleNotifKind::Greeting, "", title, body, false, std::max<uint32_t>(dur, 6000u), is_night);
     } else if (kind == "notif") {
+        std::string notif_id = payload.get_string("notifId", "");
         std::string app = payload.get_string("appName", "Windows");
+        std::string aumid = payload.get_string("aumid", "");
+        uint32_t win_id = static_cast<uint32_t>(std::max(0.0, payload.get_number("windowsId", 0.0)));
         std::string title = payload.get_string("title", "");
         std::string body = payload.get_string("body", "");
         bool compact = payload.get_bool("compactPill", false);
@@ -637,7 +658,7 @@ void NotchWindow::apply_notch_toast_json(const JsonValue& payload) {
         NotchIdleNotifKind nk = NotchIdleNotifKind::Message;
         if (nkind == "clipboard") nk = NotchIdleNotifKind::Clipboard;
         else if (nkind == "system") nk = NotchIdleNotifKind::System;
-        show_idle_notif(nk, app, title, body, compact, dur, false);
+        show_idle_notif(nk, app, title, body, compact, dur, false, notif_id, aumid, win_id);
     } else if (kind == "water") {
         const std::string wk = payload.get_string("waterKind", "drink");
         NotchWaterToastKind k = NotchWaterToastKind::TimeToDrink;
@@ -667,6 +688,12 @@ void NotchWindow::apply_notch_cmd_json(const JsonValue& payload) {
         int tab = static_cast<int>(payload.get_number("tab", 0.0));
         set_active_tab(tab);
         if (payload.get_bool("expand", true)) set_expanded(true);
+    } else if (cmd == "open_quick_todo") {
+        open_quick_capture(NotchQuickCaptureKind::QuickTodo, payload.get_string("shortcut", ""));
+    } else if (cmd == "open_quick_note") {
+        open_quick_capture(NotchQuickCaptureKind::QuickNote, payload.get_string("shortcut", ""));
+    } else if (cmd == "close_quick_capture") {
+        close_quick_capture();
     } else if (cmd == "open_notifications") {
         frame_state_.settings_active = false;
         frame_state_.notif_active = true;
@@ -1568,6 +1595,11 @@ void NotchWindow::handle_lyrics_update() {
 }
 
 void NotchWindow::set_expanded(bool expanded) {
+    if (expanded && is_quick_capture_active()) {
+        quick_capture_ = NotchQuickCaptureState{};
+        quick_capture_inter_ = NotchQuickCaptureInteraction{};
+        set_quick_capture_activatable(false);
+    }
     if (expanded_ == expanded) return;
     expanded_ = expanded;
     // Open hit region ONCE before animation starts (never call SetWindowRgn per-frame!)
@@ -1673,6 +1705,12 @@ bool NotchWindow::is_auto_compact_active() const {
 }
 
 NotchIdleMode NotchWindow::resolve_idle_mode() const {
+    if (quick_capture_.kind == NotchQuickCaptureKind::QuickTodo) {
+        return NotchIdleMode::QuickTodo;
+    }
+    if (quick_capture_.kind == NotchQuickCaptureKind::QuickNote) {
+        return NotchIdleMode::QuickNote;
+    }
     uint64_t now = GetTickCount64();
     if (prayer_toast_.active && (prayer_toast_.expires_at_ms == 0 || now < prayer_toast_.expires_at_ms)) {
         return NotchIdleMode::PrayerToast;
@@ -1706,7 +1744,9 @@ NotchIdleMode NotchWindow::resolve_idle_mode() const {
 }
 
 bool NotchWindow::is_interactive_toast_mode(NotchIdleMode mode) const {
-    return mode == NotchIdleMode::PrayerToast ||
+    return mode == NotchIdleMode::QuickTodo ||
+           mode == NotchIdleMode::QuickNote ||
+           mode == NotchIdleMode::PrayerToast ||
            mode == NotchIdleMode::WaterToast ||
            mode == NotchIdleMode::NotifBanner ||
            mode == NotchIdleMode::NotifGreeting ||
@@ -1742,11 +1782,17 @@ void NotchWindow::show_idle_notif(
     const std::string& body,
     bool compact_pill,
     uint32_t duration_ms,
-    bool is_night
+    bool is_night,
+    const std::string& notif_id,
+    const std::string& aumid,
+    uint32_t windows_id
 ) {
     uint64_t now = GetTickCount64();
     idle_notif_.kind = kind;
+    idle_notif_.notif_id = notif_id;
     idle_notif_.app_name = app;
+    idle_notif_.aumid = aumid;
+    idle_notif_.windows_id = windows_id;
     idle_notif_.title = title;
     idle_notif_.body = body;
     idle_notif_.compact_pill = compact_pill;
@@ -1800,6 +1846,189 @@ void NotchWindow::show_prayer_toast(bool is_prayer_time, int prayer_idx, int min
     }
 }
 
+void NotchWindow::set_quick_capture_activatable(bool activatable) {
+    if (!hwnd_ || demo_mode_) return;
+    LONG_PTR ex = GetWindowLongPtrW(hwnd_, GWL_EXSTYLE);
+    LONG_PTR next = activatable ? (ex & ~static_cast<LONG_PTR>(WS_EX_NOACTIVATE))
+                                : (ex | static_cast<LONG_PTR>(WS_EX_NOACTIVATE));
+    if (next != ex) {
+        SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, next);
+    }
+}
+
+void NotchWindow::open_quick_capture(NotchQuickCaptureKind kind, const std::string& shortcut_label) {
+    if (kind == NotchQuickCaptureKind::None) {
+        close_quick_capture();
+        return;
+    }
+    if (quick_capture_.kind == kind && !expanded_) {
+        close_quick_capture();
+        return;
+    }
+    if (expanded_) {
+        set_expanded(false);
+    }
+    idle_notif_.kind = NotchIdleNotifKind::None;
+    water_toast_.kind = NotchWaterToastKind::None;
+    prayer_toast_.active = false;
+
+    quick_capture_ = NotchQuickCaptureState{};
+    quick_capture_.kind = kind;
+    quick_capture_.shortcut_label = shortcut_label;
+    quick_capture_.opened_at_ms = GetTickCount64();
+    quick_capture_.caret_visible = true;
+    quick_capture_inter_ = NotchQuickCaptureInteraction{};
+
+    if (hwnd_) {
+        set_quick_capture_activatable(true);
+        if (!IsWindowVisible(hwnd_)) {
+            pending_initial_reveal_ = false;
+            ShowWindow(hwnd_, SW_SHOW);
+        }
+        if (!SetForegroundWindow(hwnd_)) {
+            HWND fg = GetForegroundWindow();
+            DWORD fg_tid = fg ? GetWindowThreadProcessId(fg, nullptr) : 0;
+            DWORD cur_tid = GetCurrentThreadId();
+            bool attached = (fg_tid != 0 && fg_tid != cur_tid && AttachThreadInput(cur_tid, fg_tid, TRUE) != FALSE);
+            BringWindowToTop(hwnd_);
+            SetForegroundWindow(hwnd_);
+            SetFocus(hwnd_);
+            if (attached) {
+                AttachThreadInput(cur_tid, fg_tid, FALSE);
+            }
+        } else {
+            SetFocus(hwnd_);
+        }
+        outside_mouse_was_down_ = ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0)
+            || ((GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0);
+        if (!click_outside_timer_active_) {
+            SetTimer(hwnd_, kNotchClickOutsideTimerId, 30, nullptr);
+            click_outside_timer_active_ = true;
+        }
+    }
+
+    set_hit_region_for_state(false);
+    update_spring_targets(false);
+    ensure_media_timer_state();
+    start_anim_timer();
+}
+
+void NotchWindow::close_quick_capture() {
+    if (!is_quick_capture_active()) return;
+    quick_capture_ = NotchQuickCaptureState{};
+    quick_capture_inter_ = NotchQuickCaptureInteraction{};
+    set_quick_capture_activatable(false);
+    if (!expanded_ && click_outside_timer_active_ && hwnd_) {
+        KillTimer(hwnd_, kNotchClickOutsideTimerId);
+        click_outside_timer_active_ = false;
+    }
+    close_grace_until_ms_ = GetTickCount64() + 320;
+    set_hit_region_for_state(expanded_);
+    update_spring_targets(false);
+    ensure_media_timer_state();
+    start_anim_timer();
+}
+
+void NotchWindow::commit_quick_capture() {
+    if (!is_quick_capture_active() || quick_capture_.saved) return;
+    size_t a = quick_capture_.input_text.find_first_not_of(" \t\r\n");
+    if (a == std::string::npos) return;
+    size_t b = quick_capture_.input_text.find_last_not_of(" \t\r\n");
+    std::string trimmed = quick_capture_.input_text.substr(a, b - a + 1);
+    uint64_t now = GetTickCount64();
+
+    if (quick_capture_.kind == NotchQuickCaptureKind::QuickTodo) {
+        std::string title = trimmed;
+        if (quick_capture_.manual_preset < 0 && quick_capture_.nlp.has_date && !quick_capture_.nlp.clean_text.empty()) {
+            title = quick_capture_.nlp.clean_text;
+        }
+        NotchTodoItem item{};
+        item.id = todo_.next_id++;
+        item.text = title;
+        item.completed = false;
+        item.due_at_ms = quick_capture_.effective_due_at_ms();
+        if (item.due_at_ms > 0) {
+            item.due_badge = quick_capture_.effective_due_badge();
+            item.due_time = quick_capture_.effective_due_time();
+            item.is_upcoming = quick_capture_.effective_is_upcoming();
+            item.due_status = NotchTodoDueStatus::Upcoming;
+            item.remind_on_time = true;
+            item.remind_10m = quick_capture_.remind_10m;
+            item.remind_1h = false;
+            static const char* kRep[5] = { "", "Daily", "Weekdays", "Weekly", "Monthly" };
+            item.repeat_badge = kRep[std::clamp(quick_capture_.repeat_idx, 0, 4)];
+        }
+        todo_.items.insert(todo_.items.begin(), item);
+        sync_store_section_to_host("todos");
+        if (settings_.sound_fx) emit_action("play_sound", "task_complete");
+
+        quick_capture_.saved = true;
+        quick_capture_.saved_id = item.id;
+        quick_capture_.saved_title = item.text;
+        quick_capture_.saved_badge = item.due_badge;
+        quick_capture_.saved_at_ms = now;
+        quick_capture_.auto_close_at_ms = now + 5000;
+        quick_capture_.selected_idx = 0;
+    } else if (quick_capture_.kind == NotchQuickCaptureKind::QuickNote) {
+        SYSTEMTIME st_now{};
+        GetLocalTime(&st_now);
+        char tbuf[16]{};
+        std::snprintf(tbuf, sizeof(tbuf), "%02u:%02u", st_now.wHour, st_now.wMinute);
+
+        size_t nl = trimmed.find('\n');
+        std::string first_line = (nl == std::string::npos) ? trimmed : trimmed.substr(0, nl);
+        notch_utf8_truncate_bytes(first_line, 64);
+
+        NotchNoteItem note{};
+        note.id = notes_.next_id++;
+        note.title = first_line.empty() ? tr("Catatan Baru", "New Note") : first_line;
+        note.content = trimmed;
+        note.color_idx = std::clamp(quick_capture_.note_color_idx, 0, 3);
+        note.pinned = quick_capture_.note_pinned;
+        note.time_label = tbuf;
+
+        notes_.notes.insert(notes_.notes.begin(), note);
+        sync_store_section_to_host("notes");
+        if (settings_.sound_fx) emit_action("play_sound", "task_complete");
+
+        quick_capture_.saved = true;
+        quick_capture_.saved_id = note.id;
+        quick_capture_.saved_title = note.title;
+        quick_capture_.saved_at_ms = now;
+        quick_capture_.auto_close_at_ms = now + 5000;
+    }
+
+    set_hit_region_for_state(false);
+    update_spring_targets(false);
+    start_anim_timer();
+}
+
+void NotchWindow::undo_quick_capture() {
+    if (!is_quick_capture_active() || !quick_capture_.saved) return;
+    if (quick_capture_.kind == NotchQuickCaptureKind::QuickTodo && quick_capture_.saved_id > 0) {
+        auto& vec = todo_.items;
+        vec.erase(std::remove_if(vec.begin(), vec.end(), [&](const NotchTodoItem& it) {
+            return it.id == quick_capture_.saved_id;
+        }), vec.end());
+        sync_store_section_to_host("todos");
+    } else if (quick_capture_.kind == NotchQuickCaptureKind::QuickNote && quick_capture_.saved_id > 0) {
+        auto& vec = notes_.notes;
+        vec.erase(std::remove_if(vec.begin(), vec.end(), [&](const NotchNoteItem& it) {
+            return it.id == quick_capture_.saved_id;
+        }), vec.end());
+        sync_store_section_to_host("notes");
+    }
+    quick_capture_.saved = false;
+    quick_capture_.saved_id = -1;
+    quick_capture_.saved_title.clear();
+    quick_capture_.auto_close_at_ms = 0;
+    quick_capture_.caret_visible = true;
+    if (hwnd_) SetFocus(hwnd_);
+    set_hit_region_for_state(false);
+    update_spring_targets(false);
+    start_anim_timer();
+}
+
 void NotchWindow::check_idle_toast_expiry() {
     uint64_t now = GetTickCount64();
     bool changed = false;
@@ -1816,6 +2045,13 @@ void NotchWindow::check_idle_toast_expiry() {
         if (prayer_toast_.active && prayer_toast_.expires_at_ms > 0 && prayer_toast_.expires_at_ms < now + 1200) {
             prayer_toast_.expires_at_ms = now + 1200;
         }
+        if (quick_capture_.saved && quick_capture_.auto_close_at_ms > 0 && quick_capture_.auto_close_at_ms < now + 1200) {
+            quick_capture_.auto_close_at_ms = now + 1200;
+        }
+        return;
+    }
+    if (is_quick_capture_active() && quick_capture_.saved && quick_capture_.auto_close_at_ms > 0 && now >= quick_capture_.auto_close_at_ms) {
+        close_quick_capture();
         return;
     }
     if (hud_.kind != NotchHudKind::None && now >= hud_.active_until_ms) {
@@ -1905,7 +2141,7 @@ void NotchWindow::update_spring_targets(bool snap_immediately) {
         compute_idle_mode_dimensions(
             idle_mode, cfg_, idle_, media_, idle_notif_, water_toast_, prayer_toast_,
             shared_ ? shared_->dwrite_factory() : nullptr,
-            tw, th, trb, tre
+            tw, th, trb, tre, &quick_capture_
         );
     }
 
@@ -2191,7 +2427,7 @@ void NotchWindow::set_hit_region_for_state(bool expanded_box) {
         compute_idle_mode_dimensions(
             idle_mode, cfg_, idle_, media_, idle_notif_, water_toast_, prayer_toast_,
             shared_ ? shared_->dwrite_factory() : nullptr,
-            tw, th, trb, tre
+            tw, th, trb, tre, &quick_capture_
         );
         if (idle_mode == NotchIdleMode::Compact) {
             float bx = 0.0f, by = 0.0f;
@@ -2225,7 +2461,8 @@ void NotchWindow::update_hit_region(float body_x, float body_y, float body_w, fl
 }
 
 bool NotchWindow::has_focused_text_input() const {
-    return (frame_state_.settings_active && (settings_.surface_picker.hex_focused || settings_.text_picker.hex_focused || settings_.weather_search_focused)) ||
+    return is_quick_capture_active() ||
+           (frame_state_.settings_active && (settings_.surface_picker.hex_focused || settings_.text_picker.hex_focused || settings_.weather_search_focused)) ||
            (frame_state_.current_tab_idx == 2 && (todo_.composer_open || todo_.editing_task_id >= 0)) ||
            (frame_state_.current_tab_idx == 7 && notes_.focused_field != NotchNoteEditField::None) ||
            (frame_state_.current_tab_idx == 8 && clip_.search_focused) ||
@@ -2784,6 +3021,13 @@ void NotchWindow::render_frame() {
                     offscreen_dc_->PushAxisAlignedClip(last_body_rect_, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
                 }
                 switch (idle_mode) {
+                    case NotchIdleMode::QuickTodo:
+                    case NotchIdleMode::QuickNote:
+                        draw_notch_quick_capture(
+                            offscreen_dc_.get(), shared_->dwrite_factory(), last_body_rect_,
+                            quick_capture_, quick_capture_inter_, todo_, notes_, is_light, idle_fade
+                        );
+                        break;
                     case NotchIdleMode::PrayerToast:
                         draw_notch_prayer_toast(offscreen_dc_.get(), shared_->dwrite_factory(), last_body_rect_, prayer_toast_, prayer_, idle_ov_inter_, is_light, idle_fade);
                         break;
@@ -2797,7 +3041,7 @@ void NotchWindow::render_frame() {
                         draw_notch_uniform_hud_pill(offscreen_dc_.get(), shared_->dwrite_factory(), last_body_rect_, hud_, is_light, idle_fade);
                         break;
                     case NotchIdleMode::NotifBanner:
-                        draw_notch_idle_notif_banner(offscreen_dc_.get(), shared_->dwrite_factory(), last_body_rect_, idle_notif_, is_light, idle_fade);
+                        draw_notch_idle_notif_banner(offscreen_dc_.get(), shared_->dwrite_factory(), last_body_rect_, idle_notif_, is_light, idle_fade, &idle_ov_inter_);
                         break;
                     case NotchIdleMode::PomoCompleteAlert:
                         draw_notch_pomo_complete_alert(offscreen_dc_.get(), shared_->dwrite_factory(), last_body_rect_, pomo_alert_, idle_ov_inter_, is_light, idle_fade);
@@ -3241,6 +3485,10 @@ LRESULT NotchWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
                     notifs_.armed_clear_all = false;
                     dirty = true;
                 }
+                if (is_quick_capture_active() && !quick_capture_.saved) {
+                    quick_capture_.caret_visible = !quick_capture_.caret_visible;
+                    dirty = true;
+                }
                 if (notes_.armed_delete_id >= 0 && GetTickCount64() >= notes_.armed_delete_until_ms) {
                     notes_.armed_delete_id = -1;
                     dirty = true;
@@ -3316,7 +3564,8 @@ LRESULT NotchWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
                 return 0;
             }
             if (wp == kNotchClickOutsideTimerId) {
-                if (!expanded_) {
+                bool qc_open = (!expanded_ && is_quick_capture_active());
+                if (!expanded_ && !qc_open) {
                     KillTimer(hwnd_, kNotchClickOutsideTimerId);
                     click_outside_timer_active_ = false;
                     return 0;
@@ -3324,8 +3573,9 @@ LRESULT NotchWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
                 bool any_down = ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0)
                     || ((GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0);
                 uint64_t now = GetTickCount64();
+                uint64_t opened_at = qc_open ? quick_capture_.opened_at_ms : expanded_opened_at_ms_;
                 if (any_down && !outside_mouse_was_down_ &&
-                    (now - expanded_opened_at_ms_ >= 180) &&
+                    (now - opened_at >= 180) &&
                     GetCapture() != hwnd_ &&
                     IsWindowEnabled(hwnd_)) {
                     POINT pt{};
@@ -3335,6 +3585,11 @@ LRESULT NotchWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
                         bool inside = (cx >= last_body_rect_.left - 8.0f && cx <= last_body_rect_.right + 8.0f &&
                                        cy >= last_body_rect_.top - 8.0f && cy <= last_body_rect_.bottom + 8.0f);
                         if (!inside) {
+                            if (qc_open) {
+                                close_quick_capture();
+                                outside_mouse_was_down_ = any_down;
+                                return 0;
+                            }
                             todo_.composer_open = false;
                             todo_.editing_task_id = -1;
                             notes_.focused_field = NotchNoteEditField::None;
@@ -3410,7 +3665,19 @@ LRESULT NotchWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
                 cursor_in_body_ = true;
                 cancel_auto_collapse();
                 if (!expanded_) {
-                    auto ov_hit = hit_test_notch_idle_overlay(cur_idle_mode, last_body_rect_, water_toast_, prayer_toast_, x_dip, y_dip);
+                    if (cur_idle_mode == NotchIdleMode::QuickTodo || cur_idle_mode == NotchIdleMode::QuickNote) {
+                        auto qhit = hit_test_notch_quick_capture(
+                            shared_ ? shared_->dwrite_factory() : nullptr,
+                            last_body_rect_, quick_capture_, todo_, notes_, x_dip, y_dip
+                        );
+                        if (qhit.zone != quick_capture_inter_.hovered || qhit.id != quick_capture_inter_.hovered_id) {
+                            quick_capture_inter_.hovered = qhit.zone;
+                            quick_capture_inter_.hovered_id = qhit.id;
+                            request_render();
+                        }
+                        return 0;
+                    }
+                    auto ov_hit = hit_test_notch_idle_overlay(cur_idle_mode, last_body_rect_, water_toast_, prayer_toast_, x_dip, y_dip, &idle_notif_);
                     if (ov_hit.zone != idle_ov_inter_.hovered) {
                         idle_ov_inter_.hovered = ov_hit.zone;
                         request_render();
@@ -3716,6 +3983,11 @@ LRESULT NotchWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
                 idle_ov_inter_.hovered = NotchIdleOverlayHitZone::None;
                 if (!expanded_) request_render();
             }
+            if (quick_capture_inter_.hovered != NotchQuickCaptureHitZone::None) {
+                quick_capture_inter_.hovered = NotchQuickCaptureHitZone::None;
+                quick_capture_inter_.hovered_id = -1;
+                if (!expanded_) request_render();
+            }
             if (compact_hover_timer_active_) {
                 KillTimer(hwnd_, kNotchCompactHoverTimerId);
                 compact_hover_timer_active_ = false;
@@ -3988,9 +4260,127 @@ LRESULT NotchWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
                 bool in_idle_body = (x_dip >= last_body_rect_.left - hit_pad && x_dip <= last_body_rect_.right + hit_pad &&
                                      y_dip >= last_body_rect_.top - hit_pad && y_dip <= last_body_rect_.bottom + hit_pad);
                 if (!in_idle_body) {
+                    if (is_quick_capture_active()) {
+                        close_quick_capture();
+                    }
                     return 0;
                 }
-                auto ov_hit = hit_test_notch_idle_overlay(cur_im, last_body_rect_, water_toast_, prayer_toast_, x_dip, y_dip);
+                if (cur_im == NotchIdleMode::QuickTodo || cur_im == NotchIdleMode::QuickNote) {
+                    auto qhit = hit_test_notch_quick_capture(
+                        shared_ ? shared_->dwrite_factory() : nullptr,
+                        last_body_rect_, quick_capture_, todo_, notes_, x_dip, y_dip
+                    );
+                    if (hwnd_) SetFocus(hwnd_);
+                    switch (qhit.zone) {
+                        case NotchQuickCaptureHitZone::CancelBtn:
+                            close_quick_capture();
+                            return 0;
+                        case NotchQuickCaptureHitZone::SaveBtn:
+                            commit_quick_capture();
+                            return 0;
+                        case NotchQuickCaptureHitZone::UndoBtn:
+                            undo_quick_capture();
+                            return 0;
+                        case NotchQuickCaptureHitZone::OpenFullBtn: {
+                            int target_tab = (cur_im == NotchIdleMode::QuickTodo) ? 2 : 7;
+                            close_quick_capture();
+                            set_active_tab(target_tab);
+                            set_expanded(true);
+                            return 0;
+                        }
+                        case NotchQuickCaptureHitZone::TodoDateChipClear:
+                            if (quick_capture_.manual_preset < 0 && quick_capture_.nlp.has_date) {
+                                quick_capture_.input_text = quick_capture_.nlp.clean_text;
+                            }
+                            quick_capture_.manual_preset = -1;
+                            quick_capture_.custom_picker_open = false;
+                            quick_capture_.manual_due_at_ms = 0;
+                            quick_capture_.manual_has_time = false;
+                            quick_capture_.manual_due_badge.clear();
+                            quick_capture_.manual_due_time.clear();
+                            quick_capture_.manual_chip_label.clear();
+                            quick_capture_.manual_is_upcoming = false;
+                            quick_capture_.nlp = parse_quick_todo_nlp(quick_capture_.input_text, is_id_ui());
+                            set_hit_region_for_state(false);
+                            update_spring_targets(false);
+                            start_anim_timer();
+                            return 0;
+                        case NotchQuickCaptureHitZone::TodoSetTimeBtn:
+                            quick_todo_toggle_custom_picker(quick_capture_, is_id_ui());
+                            set_hit_region_for_state(false);
+                            update_spring_targets(false);
+                            start_anim_timer();
+                            return 0;
+                        case NotchQuickCaptureHitZone::TodoPickerDayPrev:
+                            quick_todo_step_custom_picker(quick_capture_, -1, 0, is_id_ui());
+                            render_frame();
+                            return 0;
+                        case NotchQuickCaptureHitZone::TodoPickerDayNext:
+                            quick_todo_step_custom_picker(quick_capture_, 1, 0, is_id_ui());
+                            render_frame();
+                            return 0;
+                        case NotchQuickCaptureHitZone::TodoPickerTimePrev:
+                            quick_todo_step_custom_picker(quick_capture_, 0, -15, is_id_ui());
+                            render_frame();
+                            return 0;
+                        case NotchQuickCaptureHitZone::TodoPickerTimeNext:
+                            quick_todo_step_custom_picker(quick_capture_, 0, 15, is_id_ui());
+                            render_frame();
+                            return 0;
+                        case NotchQuickCaptureHitZone::TodoRemindToggle:
+                            quick_capture_.remind_10m = !quick_capture_.remind_10m;
+                            render_frame();
+                            return 0;
+                        case NotchQuickCaptureHitZone::TodoPresetToday:
+                        case NotchQuickCaptureHitZone::TodoPresetTomorrow:
+                        case NotchQuickCaptureHitZone::TodoPresetWeekend: {
+                            int preset = (qhit.zone == NotchQuickCaptureHitZone::TodoPresetToday) ? 0
+                                : (qhit.zone == NotchQuickCaptureHitZone::TodoPresetTomorrow ? 1 : 2);
+                            quick_todo_toggle_preset(quick_capture_, preset, is_id_ui());
+                            set_hit_region_for_state(false);
+                            update_spring_targets(false);
+                            start_anim_timer();
+                            return 0;
+                        }
+                        case NotchQuickCaptureHitZone::TodoRepeatChip:
+                            quick_capture_.repeat_idx = std::clamp(qhit.id, 0, 4);
+                            render_frame();
+                            return 0;
+                        case NotchQuickCaptureHitZone::TodoSavedRow:
+                            if (qhit.id > 0) {
+                                todo_toggle_item(todo_, qhit.id);
+                                sync_store_section_to_host("todos");
+                                if (settings_.sound_fx) emit_action("play_sound", "task_complete");
+                                quick_capture_.auto_close_at_ms = GetTickCount64() + 5000;
+                                render_frame();
+                            }
+                            return 0;
+                        case NotchQuickCaptureHitZone::NoteColorDot:
+                            quick_capture_.note_color_idx = std::clamp(qhit.id, 0, 3);
+                            render_frame();
+                            return 0;
+                        case NotchQuickCaptureHitZone::NotePinToggle:
+                            quick_capture_.note_pinned = !quick_capture_.note_pinned;
+                            render_frame();
+                            return 0;
+                        case NotchQuickCaptureHitZone::NoteSavedRow:
+                            if (qhit.id > 0) {
+                                int nid = qhit.id;
+                                close_quick_capture();
+                                set_active_tab(7);
+                                notes_.editing_note_id = nid;
+                                notes_.focused_field = NotchNoteEditField::Body;
+                                sync_frame_visibility();
+                                set_expanded(true);
+                            }
+                            return 0;
+                        default:
+                            quick_capture_.caret_visible = true;
+                            render_frame();
+                            return 0;
+                    }
+                }
+                auto ov_hit = hit_test_notch_idle_overlay(cur_im, last_body_rect_, water_toast_, prayer_toast_, x_dip, y_dip, &idle_notif_);
                 if (cur_im == NotchIdleMode::MediaIdle || cur_im == NotchIdleMode::LyricsIdle) {
                     if (ov_hit.zone == NotchIdleOverlayHitZone::MediaVisualizerToggle) {
                         media_.is_playing = !media_.is_playing;
@@ -4105,7 +4495,51 @@ LRESULT NotchWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
                 }
                 if (cur_im == NotchIdleMode::NotifBanner) {
                     auto kind = idle_notif_.kind;
+                    std::string notif_id = idle_notif_.notif_id;
+                    std::string app_name = idle_notif_.app_name;
+                    std::string aumid = idle_notif_.aumid;
+                    uint32_t win_id = idle_notif_.windows_id;
+                    bool can_open_app = idle_notif_.has_banner_open_app();
+
                     idle_notif_.kind = NotchIdleNotifKind::None;
+                    idle_ov_inter_.hovered = NotchIdleOverlayHitZone::None;
+
+                    if (ov_hit.zone == NotchIdleOverlayHitZone::NotifDismissBtn) {
+                        if (!notif_id.empty()) {
+                            auto& vec = notifs_.items;
+                            vec.erase(std::remove_if(vec.begin(), vec.end(), [&](const NotchNotifItem& it) {
+                                return it.raw_id == notif_id;
+                            }), vec.end());
+                            frame_state_.unread_notifs = notif_unread_count(notifs_);
+                        }
+                        if (!notif_id.empty() || win_id > 0) {
+                            emit_action("dismiss_notification", notif_id, "", static_cast<double>(win_id));
+                        }
+                        close_grace_until_ms_ = GetTickCount64() + 300;
+                        set_hit_region_for_state(false);
+                        update_spring_targets(false);
+                        ensure_media_timer_state();
+                        start_anim_timer();
+                        return 0;
+                    }
+
+                    if (ov_hit.zone == NotchIdleOverlayHitZone::NotifOpenAppBtn || can_open_app) {
+                        if (!notif_id.empty()) {
+                            for (auto& it : notifs_.items) {
+                                if (it.raw_id == notif_id) { it.read = true; break; }
+                            }
+                            frame_state_.unread_notifs = notif_unread_count(notifs_);
+                            emit_action("mark_notification_read", notif_id);
+                        }
+                        emit_action("activate_notification_app", app_name, aumid);
+                        close_grace_until_ms_ = GetTickCount64() + 300;
+                        set_hit_region_for_state(false);
+                        update_spring_targets(false);
+                        ensure_media_timer_state();
+                        start_anim_timer();
+                        return 0;
+                    }
+
                     if (kind == NotchIdleNotifKind::Clipboard) {
                         set_active_tab(8);
                     } else if (kind == NotchIdleNotifKind::Reminder) {
@@ -6132,6 +6566,100 @@ LRESULT NotchWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
         }
 
         case WM_CHAR:
+            if (!expanded_ && is_quick_capture_active() && !quick_capture_.saved) {
+                wchar_t ch = static_cast<wchar_t>(wp);
+                if (ch == 0x16) {
+                    // Ctrl+V paste from clipboard
+                    if (OpenClipboard(hwnd_)) {
+                        HANDLE hdata = GetClipboardData(CF_UNICODETEXT);
+                        if (hdata) {
+                            const wchar_t* wstr = static_cast<const wchar_t*>(GlobalLock(hdata));
+                            if (wstr) {
+                                int n = WideCharToMultiByte(CP_UTF8, 0, wstr, -1, nullptr, 0, nullptr, nullptr);
+                                if (n > 1) {
+                                    std::string clip_u8(static_cast<size_t>(n - 1), '\0');
+                                    WideCharToMultiByte(CP_UTF8, 0, wstr, -1, clip_u8.data(), n - 1, nullptr, nullptr);
+                                    if (quick_capture_.kind == NotchQuickCaptureKind::QuickTodo) {
+                                        for (char& c : clip_u8) if (c == '\r' || c == '\n') c = ' ';
+                                    } else {
+                                        clip_u8.erase(std::remove(clip_u8.begin(), clip_u8.end(), '\r'), clip_u8.end());
+                                    }
+                                    size_t cap = (quick_capture_.kind == NotchQuickCaptureKind::QuickNote) ? 1000 : 180;
+                                    size_t rem = cap - std::min(cap, quick_capture_.input_text.size());
+                                    notch_utf8_truncate_bytes(clip_u8, rem);
+                                    quick_capture_.input_text += clip_u8;
+                                    if (quick_capture_.kind == NotchQuickCaptureKind::QuickTodo) {
+                                        bool had_due = quick_capture_.has_effective_due();
+                                        quick_capture_.nlp = parse_quick_todo_nlp(quick_capture_.input_text, is_id_ui());
+                                        if (quick_capture_.has_effective_due() != had_due) {
+                                            set_hit_region_for_state(false);
+                                            update_spring_targets(false);
+                                            start_anim_timer();
+                                        }
+                                    }
+                                }
+                                GlobalUnlock(hdata);
+                            }
+                        }
+                        CloseClipboard();
+                    }
+                    quick_capture_.caret_visible = true;
+                    render_frame();
+                    return 0;
+                }
+                if (ch == L'\b' || ch == 0x7F) {
+                    if (ch == 0x7F) notch_pop_utf8_word(quick_capture_.input_text);
+                    else notch_pop_utf8_codepoint(quick_capture_.input_text);
+                    if (quick_capture_.kind == NotchQuickCaptureKind::QuickTodo) {
+                        bool had_due = quick_capture_.has_effective_due();
+                        quick_capture_.nlp = parse_quick_todo_nlp(quick_capture_.input_text, is_id_ui());
+                        if (quick_capture_.has_effective_due() != had_due) {
+                            set_hit_region_for_state(false);
+                            update_spring_targets(false);
+                            start_anim_timer();
+                        }
+                    }
+                    quick_capture_.caret_visible = true;
+                    render_frame();
+                    return 0;
+                }
+                if (ch == L'\r' || ch == L'\n') {
+                    bool shift_down = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+                    if (quick_capture_.kind == NotchQuickCaptureKind::QuickNote && shift_down) {
+                        if (quick_capture_.input_text.size() < 1000) {
+                            quick_capture_.input_text.push_back('\n');
+                            quick_capture_.caret_visible = true;
+                            render_frame();
+                        }
+                        return 0;
+                    }
+                    if (quick_capture_.input_text.find_first_not_of(" \t\r\n") == std::string::npos) {
+                        if (quick_capture_.kind == NotchQuickCaptureKind::QuickNote) {
+                            close_quick_capture();
+                        }
+                        return 0;
+                    }
+                    commit_quick_capture();
+                    return 0;
+                }
+                size_t cap = (quick_capture_.kind == NotchQuickCaptureKind::QuickNote) ? 1000 : 180;
+                if (ch >= 0x20 && ch != 0x7F && quick_capture_.input_text.size() < cap) {
+                    quick_capture_.input_text += notch_utf16_char_to_utf8(ch);
+                    if (quick_capture_.kind == NotchQuickCaptureKind::QuickTodo) {
+                        bool had_due = quick_capture_.has_effective_due();
+                        quick_capture_.nlp = parse_quick_todo_nlp(quick_capture_.input_text, is_id_ui());
+                        if (quick_capture_.has_effective_due() != had_due) {
+                            set_hit_region_for_state(false);
+                            update_spring_targets(false);
+                            start_anim_timer();
+                        }
+                    }
+                    quick_capture_.caret_visible = true;
+                    render_frame();
+                    return 0;
+                }
+                return 0;
+            }
             if (expanded_ && frame_state_.settings_active) {
                 wchar_t ch = static_cast<wchar_t>(wp);
                 if (settings_.weather_search_focused) {
@@ -6281,6 +6809,46 @@ LRESULT NotchWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
             break;
 
         case WM_KEYDOWN:
+            if (!expanded_ && is_quick_capture_active()) {
+                if (wp == VK_ESCAPE) {
+                    close_quick_capture();
+                    return 0;
+                }
+                if (quick_capture_.saved) {
+                    uint64_t now = GetTickCount64();
+                    if (wp == VK_RETURN && (now - quick_capture_.saved_at_ms >= 250)) {
+                        close_quick_capture();
+                        return 0;
+                    }
+                    if (quick_capture_.kind == NotchQuickCaptureKind::QuickTodo) {
+                        std::vector<int> upcoming_ids = quick_todo_upcoming_ids(todo_);
+                        if (!upcoming_ids.empty()) {
+                            if (wp == VK_DOWN) {
+                                quick_capture_.selected_idx = std::min<int>(static_cast<int>(upcoming_ids.size()) - 1, quick_capture_.selected_idx + 1);
+                                quick_capture_.auto_close_at_ms = now + 5000;
+                                render_frame();
+                                return 0;
+                            }
+                            if (wp == VK_UP) {
+                                quick_capture_.selected_idx = std::max(0, quick_capture_.selected_idx - 1);
+                                quick_capture_.auto_close_at_ms = now + 5000;
+                                render_frame();
+                                return 0;
+                            }
+                            if (wp == VK_SPACE) {
+                                int idx = std::clamp(quick_capture_.selected_idx, 0, static_cast<int>(upcoming_ids.size()) - 1);
+                                todo_toggle_item(todo_, upcoming_ids[static_cast<size_t>(idx)]);
+                                sync_store_section_to_host("todos");
+                                if (settings_.sound_fx) emit_action("play_sound", "task_complete");
+                                quick_capture_.auto_close_at_ms = now + 5000;
+                                render_frame();
+                                return 0;
+                            }
+                        }
+                    }
+                }
+                return 0;
+            }
             if (!expanded_ && prayer_toast_.active && wp == VK_ESCAPE) {
                 emit_action("stop_adzan");
                 prayer_toast_.active = false;
@@ -6421,6 +6989,14 @@ LRESULT NotchWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
                     pomo_.settings.show_idle_timer = true;
                     if (!expanded_) { set_hit_region_for_state(false); update_spring_targets(false); start_anim_timer(); }
                     else render_frame();
+                    return 0;
+                }
+                if (wp == '8') {
+                    open_quick_capture(NotchQuickCaptureKind::QuickTodo, "CTRL ALT T");
+                    return 0;
+                }
+                if (wp == '9') {
+                    open_quick_capture(NotchQuickCaptureKind::QuickNote, "CTRL SHIFT N");
                     return 0;
                 }
                 if (wp == VK_LEFT) { set_active_tab(frame_state_.current_tab_idx - 1); return 0; }

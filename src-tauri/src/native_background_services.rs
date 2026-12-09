@@ -293,16 +293,49 @@ fn persist_shortcuts_config(enabled: bool, bindings: &HashMap<String, Option<Str
     );
 }
 
+fn format_shortcut_badge_label(action_id: &str, fallback: &str) -> String {
+    let (_, bindings) = read_shortcuts_config();
+    let Some(raw) = bindings.get(action_id).and_then(|v| v.as_deref()) else {
+        return fallback.to_string();
+    };
+    let formatted: Vec<String> = raw
+        .split('+')
+        .map(|part| match part.trim().to_ascii_lowercase().as_str() {
+            "control" | "ctrl" => "CTRL".to_string(),
+            "shift" => "SHIFT".to_string(),
+            "alt" => "ALT".to_string(),
+            "super" | "meta" | "win" => "WIN".to_string(),
+            other => other.to_ascii_uppercase(),
+        })
+        .filter(|s| !s.is_empty())
+        .collect();
+    if formatted.is_empty() {
+        fallback.to_string()
+    } else {
+        formatted.join(" ")
+    }
+}
+
 fn dispatch_native_shortcut_action(app: &AppHandle, action_id: &str) {
     match action_id {
         "toggle_notch" => {
             crate::taskbar_sidecar_notch::send_notch_sidecar_cmd(json!({ "cmd": "toggle" }));
         }
         "quick_task" => {
-            crate::taskbar_sidecar_notch::send_notch_sidecar_cmd(json!({ "cmd": "set_tab", "tab": 2, "expand": true }));
+            crate::taskbar_sidecar::allow_sidecar_foreground();
+            let badge = format_shortcut_badge_label("quick_task", "CTRL ALT T");
+            crate::taskbar_sidecar_notch::send_notch_sidecar_cmd(json!({
+                "cmd": "open_quick_todo",
+                "shortcut": badge
+            }));
         }
         "quick_note" => {
-            crate::taskbar_sidecar_notch::send_notch_sidecar_cmd(json!({ "cmd": "set_tab", "tab": 7, "expand": true }));
+            crate::taskbar_sidecar::allow_sidecar_foreground();
+            let badge = format_shortcut_badge_label("quick_note", "CTRL SHIFT N");
+            crate::taskbar_sidecar_notch::send_notch_sidecar_cmd(json!({
+                "cmd": "open_quick_note",
+                "shortcut": badge
+            }));
         }
         "open_media" => {
             crate::taskbar_sidecar_notch::send_notch_sidecar_cmd(json!({ "cmd": "set_tab", "tab": 0, "expand": true }));

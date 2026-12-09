@@ -981,12 +981,16 @@ pub fn start_desktop_widgets_bridge(app: AppHandle) {
                         || matches!(action_id.as_deref(), Some("open_ai_chat" | "open_ai_settings"))
                     {
                         crate::show_or_create_ai_chat_window(&app_ev, None);
+                    } else if matches!(action_id.as_deref(), Some("open_quick_note")) {
+                        crate::taskbar_sidecar::allow_sidecar_foreground();
+                        crate::taskbar_sidecar_notch::send_notch_sidecar_cmd(serde_json::json!({
+                            "cmd": "open_quick_note"
+                        }));
                     } else {
                         let tab = match action_id.as_deref() {
                             Some("open_media") => "media",
                             Some("open_todo") => "todo",
                             Some("open_shelf") => "shelf",
-                            Some("open_quick_note") => "notes",
                             _ => match widget_type.as_str() {
                                 "now_playing" | "audio_visualizer" | "media_now_playing" | "music_player" => "media",
                                 "todo_groups" | "todo_list" | "todo_focus" => "todo",

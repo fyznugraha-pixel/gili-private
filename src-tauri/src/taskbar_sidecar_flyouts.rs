@@ -8,6 +8,8 @@ use tauri::{AppHandle, Emitter};
 struct SidecarNotificationItem {
     id: String,
     app_name: String,
+    aumid: String,
+    windows_id: Option<u32>,
     title: String,
     body: String,
     time_str: String,
@@ -132,15 +134,23 @@ fn format_relative_ts(modified_ts: u64) -> String {
     }
 }
 
-pub fn record_live_notification(app_name: &str, title: &str, body: &str) {
+pub fn record_live_notification(
+    app_name: &str,
+    aumid: &str,
+    windows_id: Option<u32>,
+    title: &str,
+    body: &str,
+) -> String {
     let id = format!("notif_{}", NOTIF_SEQ.fetch_add(1, Ordering::Relaxed));
     let item = SidecarNotificationItem {
-        id,
+        id: id.clone(),
         app_name: if app_name.trim().is_empty() {
             "Windows".to_string()
         } else {
             app_name.trim().to_string()
         },
+        aumid: aumid.trim().to_string(),
+        windows_id,
         title: title.trim().to_string(),
         body: body.trim().to_string(),
         time_str: current_hhmm(),
@@ -158,6 +168,24 @@ pub fn record_live_notification(app_name: &str, title: &str, body: &str) {
     if crate::taskbar_sidecar::is_sidecar_connected() {
         push_notifications_snapshot();
     }
+    id
+}
+
+pub fn lookup_notification_aumid(app_or_id: &str) -> Option<String> {
+    let needle = app_or_id.trim();
+    if needle.is_empty() {
+        return None;
+    }
+    let guard = RECENT_NOTIFICATIONS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    guard
+        .iter()
+        .find(|n| {
+            !n.aumid.is_empty()
+                && (n.id == needle || n.app_name.eq_ignore_ascii_case(needle))
+        })
+        .map(|n| n.aumid.clone())
 }
 
 pub fn get_recent_notifications_json() -> Vec<Value> {
@@ -191,26 +219,35 @@ pub fn get_recent_notifications_count() -> usize {
         .count()
 }
 
-pub fn dismiss_recent_notification(id: &str) {
-    let mut guard = RECENT_NOTIFICATIONS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    let before = guard.len();
-    guard.retain(|n| n.id != id);
-    if guard.len() == before {
-        if let Ok(pos_1) = id.trim().parse::<usize>() {
+pub fn dismiss_recent_notification(id: &str) -> Option<u32> {
+    let removed_win_id = {
+        let mut guard = RECENT_NOTIFICATIONS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut win_id: Option<u32> = None;
+        if let Some(pos) = guard.iter().position(|n| n.id == id) {
+            win_id = guard.remove(pos).windows_id;
+        } else if let Ok(pos_1) = id.trim().parse::<usize>() {
             if pos_1 >= 1 && pos_1 <= guard.len() {
-                guard.remove(pos_1 - 1);
+                win_id = guard.remove(pos_1 - 1).windows_id;
             }
         }
+        win_id
+    };
+    if let Some(wid) = removed_win_id {
+        crate::notification_watcher::dismiss_windows_notification(wid);
     }
+    removed_win_id
 }
 
 pub fn clear_recent_notifications() {
-    let mut guard = RECENT_NOTIFICATIONS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    guard.clear();
+    {
+        let mut guard = RECENT_NOTIFICATIONS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        guard.clear();
+    }
+    crate::notification_watcher::clear_all_windows_notifications();
 }
 
 pub fn sync_notifications_to_all_surfaces() {
@@ -1246,7 +1283,9 @@ pub fn handle_flyout_action(app: AppHandle, val: Value) {
             }
             ("notificationsCalendar", "open_notification") => {
                 let target_app = if !extra.is_empty() { extra } else { id.clone() };
-                let _ = crate::sidecar_activate_notification_app(target_app, None);
+                let aumid = lookup_notification_aumid(&id)
+                    .or_else(|| lookup_notification_aumid(&target_app));
+                let _ = crate::sidecar_activate_notification_app(target_app, aumid);
                 dismiss_recent_notification(&id);
                 sync_notifications_to_all_surfaces();
             }

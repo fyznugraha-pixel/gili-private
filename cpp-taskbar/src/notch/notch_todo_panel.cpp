@@ -46,6 +46,7 @@ std::string localize_todo_repeat_badge(const std::string& raw) {
     if (raw == "Daily") return "Harian";
     if (raw == "Weekdays") return "Hari Kerja";
     if (raw == "Weekly") return "Mingguan";
+    if (raw == "Monthly") return "Bulanan";
     return raw;
 }
 

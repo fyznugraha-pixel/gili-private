@@ -179,6 +179,8 @@ struct CachedBannerLayoutEntry {
     int font_scale_q = 0;
     bool compact_pill = false;
     bool has_progress = false;
+    bool has_dismiss = false;
+    bool has_open_app = false;
     std::string title;
     std::string body;
     NotchNotifBannerLayout layout;
@@ -201,21 +203,30 @@ NotchNotifBannerLayout compute_notch_notif_banner_layout(
 ) {
     int font_scale_q = static_cast<int>(std::round(notch_get_global_font_scale() * 1000.0f));
     bool has_progress = (notif.expires_at_ms > notif.created_ms && notif.duration_ms > 0);
+    bool has_dismiss = notif.has_banner_dismiss();
+    bool has_open_app = notif.has_banner_open_app();
     auto& cache = cached_banner_entry();
     if (cache.dwrite == dwrite &&
         cache.font_scale_q == font_scale_q &&
         cache.compact_pill == notif.compact_pill &&
         cache.has_progress == has_progress &&
+        cache.has_dismiss == has_dismiss &&
+        cache.has_open_app == has_open_app &&
         cache.title == notif.title &&
         cache.body == notif.body) {
         return cache.layout;
     }
 
+    const float pad_right = has_open_app ? 68.0f : (has_dismiss ? 40.0f : kBannerPadRight);
+    const float chrome_w = kBannerPadLeft + kBannerIconSize + kBannerIconGap + pad_right;
+    const float max_text_w = std::max(140.0f, 460.0f - chrome_w);
+    const float single_line_max_w = std::min(kBannerSingleLineMaxW, max_text_w);
+
     NotchNotifBannerLayout L{};
     L.pad_left = kBannerPadLeft;
     L.icon_size = kBannerIconSize;
     L.icon_gap = kBannerIconGap;
-    L.pad_right = kBannerPadRight;
+    L.pad_right = pad_right;
     L.bottom_reserve = has_progress ? 2.5f : 0.0f;
 
     std::string title_u8 = normalize_title_utf8(notif.title);
@@ -235,15 +246,15 @@ NotchNotifBannerLayout compute_notch_notif_banner_layout(
         float est_bw = static_cast<float>(L.body_w.size()) * 6.2f * scale;
         if (L.single_row) {
             float needed = notif.compact_pill ? (est_tw + (L.has_body ? 8.0f + est_bw : 0.0f)) : est_tw;
-            L.pill_w = std::clamp(std::ceil(needed + kBannerChromeW), 156.0f, notif.compact_pill ? 420.0f : 460.0f);
+            L.pill_w = std::clamp(std::ceil(needed + chrome_w), 156.0f, notif.compact_pill ? 420.0f : 460.0f);
             L.pill_h = std::ceil(std::max(48.0f, 38.0f * scale + L.bottom_reserve));
         } else {
-            L.multiline = (body_lines.size() > 1 && est_bw > 215.0f) || (est_bw > kBannerSingleLineMaxW);
-            float target = L.multiline ? std::clamp(std::max(est_tw, est_bw * 0.56f), 250.0f, kBannerMaxTextW) : std::max(est_tw, est_bw);
-            L.pill_w = std::clamp(std::ceil(target + kBannerChromeW), 184.0f, 460.0f);
+            L.multiline = (body_lines.size() > 1 && est_bw > 215.0f) || (est_bw > single_line_max_w);
+            float target = L.multiline ? std::clamp(std::max(est_tw, est_bw * 0.56f), 220.0f, max_text_w) : std::max(est_tw, est_bw);
+            L.pill_w = std::clamp(std::ceil(target + chrome_w), 184.0f, 460.0f);
             L.pill_h = L.multiline ? 74.0f : 58.0f;
         }
-        L.text_w = std::max(40.0f, L.pill_w - kBannerChromeW);
+        L.text_w = std::max(40.0f, L.pill_w - chrome_w);
         L.corner_rb_island = std::min(26.0f, L.pill_h * 0.43f);
         L.corner_rb_notch = 18.0f;
         L.ear_re = L.multiline ? 16.0f : 14.0f;
@@ -278,13 +289,13 @@ NotchNotifBannerLayout compute_notch_notif_banner_layout(
         }
         float min_w = notif.compact_pill ? 156.0f : 168.0f;
         float max_w = notif.compact_pill ? 420.0f : 460.0f;
-        L.pill_w = std::clamp(std::ceil(needed + kBannerChromeW), min_w, max_w);
-        L.text_w = std::max(40.0f, L.pill_w - kBannerChromeW);
+        L.pill_w = std::clamp(std::ceil(needed + chrome_w), min_w, max_w);
+        L.text_w = std::max(40.0f, L.pill_w - chrome_w);
         L.pill_h = std::ceil(std::max(48.0f, L.title_h + 22.0f + L.bottom_reserve));
         L.corner_rb_island = std::min(24.0f, L.pill_h * 0.50f);
         L.corner_rb_notch = 16.0f;
         L.ear_re = 14.0f;
-        cache = CachedBannerLayoutEntry{ dwrite, font_scale_q, notif.compact_pill, has_progress, notif.title, notif.body, L };
+        cache = CachedBannerLayoutEntry{ dwrite, font_scale_q, notif.compact_pill, has_progress, has_dismiss, has_open_app, notif.title, notif.body, L };
         return L;
     }
 
@@ -303,7 +314,7 @@ NotchNotifBannerLayout compute_notch_notif_banner_layout(
     }
 
     bool explicit_multiline = (body_lines.size() > 1 && inline_full_w > 215.0f);
-    bool long_single_line = (inline_full_w > kBannerSingleLineMaxW);
+    bool long_single_line = (inline_full_w > single_line_max_w);
     L.multiline = explicit_multiline || long_single_line;
 
     if (!L.multiline) {
@@ -311,9 +322,9 @@ NotchNotifBannerLayout compute_notch_notif_banner_layout(
         L.body_w = std::move(inline_w_str);
         L.body_h = inline_line_h;
         L.row_gap = 1.0f;
-        float needed = std::clamp(std::max(title_full_w, inline_full_w), 112.0f, kBannerMaxTextW);
-        L.pill_w = std::clamp(std::ceil(needed + kBannerChromeW), 184.0f, 460.0f);
-        L.text_w = L.pill_w - kBannerChromeW;
+        float needed = std::clamp(std::max(title_full_w, inline_full_w), 112.0f, max_text_w);
+        L.pill_w = std::clamp(std::ceil(needed + chrome_w), 184.0f, 460.0f);
+        L.text_w = L.pill_w - chrome_w;
         L.pad_top = 10.5f;
         L.pad_bottom = has_progress ? 12.5f : 10.5f;
         float content_h = (L.has_title ? (L.title_h + L.row_gap) : 0.0f) + L.body_h;
@@ -326,17 +337,17 @@ NotchNotifBannerLayout compute_notch_notif_banner_layout(
         L.row_gap = 1.5f;
         std::wstring source_w = explicit_multiline ? utf8_to_wide_nb(multiline_u8) : inline_w_str;
 
-        float wrap_w = kBannerMaxTextW;
+        float wrap_w = max_text_w;
         if (explicit_multiline) {
             float max_seg_w = 0.0f;
             for (const auto& seg : body_lines) {
                 float sw = measure_dwrite_text_width(dwrite, utf8_to_wide_nb(seg), L"Segoe UI", L.body_font_size, DWRITE_FONT_WEIGHT_MEDIUM);
                 max_seg_w = std::max(max_seg_w, sw);
             }
-            wrap_w = std::clamp(std::ceil(std::max(title_full_w, max_seg_w)), 180.0f, kBannerMaxTextW);
+            wrap_w = std::clamp(std::ceil(std::max(title_full_w, max_seg_w)), 180.0f, max_text_w);
         } else {
             float full_12_w = measure_dwrite_text_width(dwrite, source_w, L"Segoe UI", L.body_font_size, DWRITE_FONT_WEIGHT_MEDIUM);
-            wrap_w = std::clamp(std::ceil(std::max({ title_full_w, full_12_w * 0.56f, 250.0f })), 250.0f, kBannerMaxTextW);
+            wrap_w = std::clamp(std::ceil(std::max({ title_full_w, full_12_w * 0.56f, 220.0f })), 220.0f, max_text_w);
         }
 
         winrt::com_ptr<IDWriteTextLayout> body_lay;
@@ -347,8 +358,8 @@ NotchNotifBannerLayout compute_notch_notif_banner_layout(
             false, body_lay, bm, blines);
 
         // If prose exceeded 2 lines at target width, widen toward max pill width before truncating.
-        if (!explicit_multiline && blines.size() > 2 && wrap_w < kBannerMaxTextW) {
-            wrap_w = kBannerMaxTextW;
+        if (!explicit_multiline && blines.size() > 2 && wrap_w < max_text_w) {
+            wrap_w = max_text_w;
             create_layout(dwrite, source_w, L.body_font_size, DWRITE_FONT_WEIGHT_MEDIUM,
                 wrap_w, 240.0f, DWRITE_WORD_WRAPPING_WRAP, DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
                 false, body_lay, bm, blines);
@@ -374,8 +385,8 @@ NotchNotifBannerLayout compute_notch_notif_banner_layout(
         }
 
         L.body_w = std::move(final_body);
-        L.text_w = std::clamp(wrap_w, 148.0f, kBannerMaxTextW);
-        L.pill_w = std::clamp(std::ceil(L.text_w + kBannerChromeW), 184.0f, 460.0f);
+        L.text_w = std::clamp(wrap_w, 140.0f, max_text_w);
+        L.pill_w = std::clamp(std::ceil(L.text_w + chrome_w), 184.0f, 460.0f);
         L.body_h = std::ceil(bm.height);
         L.pad_top = 11.0f;
         L.pad_bottom = has_progress ? 12.5f : 11.0f;
@@ -386,7 +397,7 @@ NotchNotifBannerLayout compute_notch_notif_banner_layout(
         L.ear_re = 16.0f;
     }
 
-    cache = CachedBannerLayoutEntry{ dwrite, font_scale_q, notif.compact_pill, has_progress, notif.title, notif.body, L };
+    cache = CachedBannerLayoutEntry{ dwrite, font_scale_q, notif.compact_pill, has_progress, has_dismiss, has_open_app, notif.title, notif.body, L };
     return L;
 }
 

@@ -92,6 +92,18 @@ pub fn is_sidecar_connected() -> bool {
     SIDECAR_CONNECTED.load(Ordering::SeqCst)
 }
 
+pub fn allow_sidecar_foreground() {
+    #[cfg(windows)]
+    {
+        let pid = SIDECAR_CHILD_PID.load(Ordering::SeqCst);
+        if pid != 0 {
+            unsafe {
+                let _ = windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(pid);
+            }
+        }
+    }
+}
+
 pub(crate) fn sidecar_app_handle() -> Option<AppHandle> {
     SIDECAR_APP_HANDLE.get().cloned()
 }

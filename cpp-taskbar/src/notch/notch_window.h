@@ -119,9 +119,26 @@ private:
     bool is_interactive_toast_mode(NotchIdleMode mode) const;
     void ensure_media_timer_state();
     void check_idle_toast_expiry();
-    void show_idle_notif(NotchIdleNotifKind kind, const std::string& app, const std::string& title, const std::string& body, bool compact_pill, uint32_t duration_ms = 4200, bool is_night = false);
+    void show_idle_notif(
+        NotchIdleNotifKind kind,
+        const std::string& app,
+        const std::string& title,
+        const std::string& body,
+        bool compact_pill,
+        uint32_t duration_ms = 4200,
+        bool is_night = false,
+        const std::string& notif_id = "",
+        const std::string& aumid = "",
+        uint32_t windows_id = 0
+    );
     void show_water_toast(NotchWaterToastKind kind, int logged_ml = 250, uint32_t duration_ms = 8000);
     void show_prayer_toast(bool is_prayer_time, int prayer_idx, int mins_left = 5, uint32_t duration_ms = 12000);
+    bool is_quick_capture_active() const { return quick_capture_.kind != NotchQuickCaptureKind::None; }
+    void open_quick_capture(NotchQuickCaptureKind kind, const std::string& shortcut_label = "");
+    void close_quick_capture();
+    void commit_quick_capture();
+    void undo_quick_capture();
+    void set_quick_capture_activatable(bool activatable);
     void update_hit_region(float body_x, float body_y, float body_w, float body_h, float re);
     void set_hit_region_for_state(bool expanded_box);
     void request_render();
@@ -181,6 +198,8 @@ private:
     NotchIdleNotifState idle_notif_{};
     NotchWaterToastState water_toast_{};
     NotchPrayerToastState prayer_toast_{};
+    NotchQuickCaptureState quick_capture_{};
+    NotchQuickCaptureInteraction quick_capture_inter_{};
     NotchPomoAlertState pomo_alert_{};
     NotchIdleOverlayInteraction idle_ov_inter_{};
     int demo_notif_cycle_ = 0;

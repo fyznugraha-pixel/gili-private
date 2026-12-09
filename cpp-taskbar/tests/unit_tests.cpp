@@ -13,6 +13,7 @@
 #include "notch/notch_media_types.h"
 #include "notch/notch_lyrics_inflate.h"
 #include "notch/notch_lyrics_parsers.h"
+#include "notch/notch_quick_capture.h"
 
 #include <cmath>
 #include <cstdio>
@@ -697,8 +698,61 @@ int main() {
             && vis_closed->get_string("target").empty());
     }
 
+    // 14. Quick Todo NLP parser & presets
+    {
+        using namespace gili;
+        SYSTEMTIME ref{};
+        ref.wYear = 2026;
+        ref.wMonth = 12;
+        ref.wDay = 9;       // Wednesday
+        ref.wDayOfWeek = 3; // Wed
+        ref.wHour = 10;
+        ref.wMinute = 0;
+
+        auto r1 = parse_quick_todo_nlp("Meeting tim besok 14:00", true, &ref);
+        EXPECT_TRUE(r1.has_date && r1.has_time);
+        EXPECT_TRUE(r1.clean_text == "Meeting tim");
+        EXPECT_TRUE(r1.due_badge == "Tomorrow");
+        EXPECT_TRUE(r1.due_time == "14:00");
+        EXPECT_TRUE(r1.is_upcoming);
+
+        auto r2 = parse_quick_todo_nlp("Call mom at 3pm", false, &ref);
+        EXPECT_TRUE(r2.has_date && r2.has_time);
+        EXPECT_TRUE(r2.clean_text == "Call mom");
+        EXPECT_TRUE(r2.due_badge == "Today");
+        EXPECT_TRUE(r2.due_time == "15:00");
+        EXPECT_TRUE(!r2.is_upcoming);
+
+        auto r3 = parse_quick_todo_nlp("Bayar kosan jumat", true, &ref);
+        EXPECT_TRUE(r3.has_date && !r3.has_time);
+        EXPECT_TRUE(r3.clean_text == "Bayar kosan");
+        EXPECT_TRUE(r3.due_badge == "Fri");
+        EXPECT_TRUE(r3.is_upcoming);
+
+        // Bare number should NOT false-positive as a time
+        auto r4 = parse_quick_todo_nlp("Beli 2 kopi susu", true, &ref);
+        EXPECT_TRUE(!r4.has_date && !r4.has_time);
+        EXPECT_TRUE(r4.clean_text == "Beli 2 kopi susu");
+
+        // Manual preset toggle on/off
+        NotchQuickCaptureState qc{};
+        quick_todo_toggle_preset(qc, 1, true, &ref);
+        EXPECT_TRUE(qc.manual_preset == 1 && qc.has_effective_due() && qc.effective_due_badge() == "Tomorrow");
+        quick_todo_toggle_preset(qc, 1, true, &ref);
+        EXPECT_TRUE(qc.manual_preset == -1 && !qc.has_effective_due());
+
+        // Custom date/time picker toggle + 15m step + midnight wrap
+        quick_todo_toggle_custom_picker(qc, true, &ref);
+        EXPECT_TRUE(qc.custom_picker_open && qc.manual_preset == 3 && qc.manual_has_time);
+        EXPECT_TRUE(qc.custom_hour == 10 && qc.custom_minute == 15);
+        quick_todo_step_custom_picker(qc, 0, -15, true, &ref);
+        EXPECT_TRUE(qc.custom_hour == 10 && qc.custom_minute == 0);
+        quick_todo_step_custom_picker(qc, 1, 0, true, &ref);
+        EXPECT_TRUE(qc.custom_day_offset == 1 && qc.effective_due_badge() == "Tomorrow");
+    }
+
     if (g_failures == 0) {
-        std::printf("ALL C++ TASKBAR UNIT TESTS PASSED (13 suites)\n");
+        std::printf("ALL C++ TASKBAR UNIT TESTS PASSED (14 suites)\n");
         return 0;
     }
     std::fprintf(stderr, "FAILED %d assertions\n", g_failures);

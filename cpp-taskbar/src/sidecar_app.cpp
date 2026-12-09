@@ -1684,6 +1684,19 @@ private:
                                 n->apply_notch_cmd_json(uncompact_msg);
                             }
                         }
+                    } else if (cmd == "open_quick_todo" || cmd == "open_quick_note") {
+                        NotchWindow* target = find_notch_for_cursor();
+                        JsonObject close_obj;
+                        close_obj["cmd"] = "close_quick_capture";
+                        JsonValue close_msg(std::move(close_obj));
+                        for (auto& n : notches_) {
+                            if (n && n.get() != target) {
+                                n->apply_notch_cmd_json(close_msg);
+                            }
+                        }
+                        if (target) {
+                            target->apply_notch_cmd_json(parsed->notch_payload);
+                        }
                     } else if (NotchWindow* target = find_notch_for_cursor()) {
                         target->apply_notch_cmd_json(parsed->notch_payload);
                     }

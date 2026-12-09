@@ -16,6 +16,7 @@ pub struct RealNotifPayload {
     pub title: String,
     pub body: String,
     pub aumid: String,
+    pub windows_id: Option<u32>,
 }
 
 /// Splits raw `ToastGeneric` text elements into `(title, body)`.
@@ -168,6 +169,37 @@ pub fn notify_access_changed() {
                 let _ = SetEvent(handle);
             }
         }
+    }
+}
+
+/// Removes a single Windows Action Center notification by its WinRT notification ID.
+pub fn dismiss_windows_notification(win_id: u32) {
+    if win_id == 0 {
+        return;
+    }
+    #[cfg(windows)]
+    {
+        let _ = std::thread::Builder::new()
+            .name("gili-notif-dismiss".to_string())
+            .spawn(move || {
+                win_impl::remove_notification_by_id(win_id);
+            });
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = win_id;
+    }
+}
+
+/// Clears all notifications from Windows Action Center when user invokes Clear All.
+pub fn clear_all_windows_notifications() {
+    #[cfg(windows)]
+    {
+        let _ = std::thread::Builder::new()
+            .name("gili-notif-clear".to_string())
+            .spawn(|| {
+                win_impl::clear_all_notifications();
+            });
     }
 }
 
@@ -373,11 +405,31 @@ mod win_impl {
             }
         }
         let (title, body) = assemble_toast_text(&lines);
+        let windows_id = notif.Id().ok();
         RealNotifPayload {
             app_name,
             title,
             body,
             aumid,
+            windows_id,
+        }
+    }
+
+    pub(super) fn remove_notification_by_id(win_id: u32) {
+        let _com = crate::ComGuard::init(COINIT_MULTITHREADED);
+        if let Ok(listener) = UserNotificationListener::Current() {
+            if let Ok(UserNotificationListenerAccessStatus::Allowed) = listener.GetAccessStatus() {
+                let _ = listener.RemoveNotification(win_id);
+            }
+        }
+    }
+
+    pub(super) fn clear_all_notifications() {
+        let _com = crate::ComGuard::init(COINIT_MULTITHREADED);
+        if let Ok(listener) = UserNotificationListener::Current() {
+            if let Ok(UserNotificationListenerAccessStatus::Allowed) = listener.GetAccessStatus() {
+                let _ = listener.ClearNotifications();
+            }
         }
     }
 
@@ -396,13 +448,18 @@ mod win_impl {
         if !payload.aumid.is_empty() {
             crate::toast_banners::suppress_app_if_active(&payload.aumid);
         }
-        crate::taskbar_sidecar_flyouts::record_live_notification(
+        let notif_id = crate::taskbar_sidecar_flyouts::record_live_notification(
             &payload.app_name,
+            &payload.aumid,
+            payload.windows_id,
             &payload.title,
             &payload.body,
         );
         crate::taskbar_sidecar_notch::push_live_notification_to_notch(
+            &notif_id,
             &payload.app_name,
+            &payload.aumid,
+            payload.windows_id,
             &payload.title,
             &payload.body,
         );
@@ -710,6 +767,7 @@ mod tests {
             title: "  ".into(),
             body: "\n\t ".into(),
             aumid: "app!id".into(),
+            windows_id: None,
         };
         assert!(!is_meaningful_payload(&empty));
 

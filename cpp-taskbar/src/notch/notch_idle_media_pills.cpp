@@ -137,13 +137,24 @@ void compute_idle_mode_dimensions(
     float& out_w,
     float& out_h,
     float& out_rb,
-    float& out_re
+    float& out_re,
+    const NotchQuickCaptureState* quick_capture
 ) {
     bool is_island = (cfg.shape == NotchShape::Island);
     float scale = (cfg.idle_size_preset == NotchSizePreset::Compact) ? 0.92f
         : (cfg.idle_size_preset == NotchSizePreset::Large ? 1.10f : 1.0f);
 
     switch (mode) {
+        case NotchIdleMode::QuickTodo:
+        case NotchIdleMode::QuickNote: {
+            NotchQuickCaptureState fallback{};
+            fallback.kind = (mode == NotchIdleMode::QuickTodo)
+                ? NotchQuickCaptureKind::QuickTodo
+                : NotchQuickCaptureKind::QuickNote;
+            const NotchQuickCaptureState& qc = quick_capture ? *quick_capture : fallback;
+            quick_capture_compute_dimensions(qc, is_island, cfg.ears_enabled, out_w, out_h, out_rb, out_re);
+            return;
+        }
         case NotchIdleMode::PrayerToast: {
             if (prayer_toast.is_prayer_time) {
                 out_w = 548.0f;

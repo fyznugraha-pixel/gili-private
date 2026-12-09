@@ -235,7 +235,8 @@ void draw_notch_idle_notif_banner(
     const D2D1_RECT_F& body_rect,
     const NotchIdleNotifState& notif,
     bool is_light,
-    float alpha
+    float alpha,
+    const NotchIdleOverlayInteraction* inter
 ) {
     if (!dc || !dwrite || notif.kind == NotchIdleNotifKind::None || alpha <= 0.02f) return;
     NotchNotifBannerLayout layout = compute_notch_notif_banner_layout(notif, dwrite);
@@ -280,6 +281,49 @@ void draw_notch_idle_notif_banner(
     D2D1_COLOR_F green = is_light ? D2D1::ColorF(0.02f, 0.47f, 0.34f, alpha) : D2D1::ColorF(0.20f, 0.78f, 0.35f, alpha);
 
     draw_notch_notif_banner_text(dc, dwrite, body_rect, layout, fg, notif.compact_pill ? green : sub);
+
+    // Right-side sleek action buttons: [Open App] (for live app messages) + [Dismiss]
+    if (notif.has_banner_dismiss()) {
+        const float btn_sz = 24.0f;
+        const float btn_r = btn_sz * 0.5f;
+        D2D1_RECT_F dis_rc = D2D1::RectF(
+            body_rect.right - 12.0f - btn_sz,
+            cy - btn_r,
+            body_rect.right - 12.0f,
+            cy + btn_r
+        );
+        bool h_dis = (inter && inter->hovered == NotchIdleOverlayHitZone::NotifDismissBtn);
+        D2D1_COLOR_F dis_bg = h_dis
+            ? (is_light ? D2D1::ColorF(0, 0, 0, 0.12f * alpha) : D2D1::ColorF(1, 1, 1, 0.16f * alpha))
+            : (is_light ? D2D1::ColorF(0, 0, 0, 0.05f * alpha) : D2D1::ColorF(1, 1, 1, 0.07f * alpha));
+        D2D1_COLOR_F dis_fg = h_dis ? fg : sub;
+        winrt::com_ptr<ID2D1SolidColorBrush> db;
+        if (SUCCEEDED(dc->CreateSolidColorBrush(dis_bg, db.put())) && db) {
+            dc->FillRoundedRectangle(D2D1::RoundedRect(dis_rc, btn_r, btn_r), db.get());
+        }
+        draw_lucide_icon(dc, LucideIcon::X, (dis_rc.left + dis_rc.right) * 0.5f, cy, 11.5f, dis_fg, 2.0f);
+
+        if (notif.has_banner_open_app()) {
+            D2D1_RECT_F open_rc = D2D1::RectF(
+                dis_rc.left - 6.0f - btn_sz,
+                cy - btn_r,
+                dis_rc.left - 6.0f,
+                cy + btn_r
+            );
+            bool h_open = (inter && inter->hovered == NotchIdleOverlayHitZone::NotifOpenAppBtn);
+            D2D1_COLOR_F open_bg = h_open
+                ? (is_light ? D2D1::ColorF(0.11f, 0.31f, 0.85f, 0.16f * alpha) : D2D1::ColorF(0.38f, 0.65f, 0.98f, 0.22f * alpha))
+                : (is_light ? D2D1::ColorF(0, 0, 0, 0.05f * alpha) : D2D1::ColorF(1, 1, 1, 0.07f * alpha));
+            D2D1_COLOR_F open_fg = h_open
+                ? (is_light ? D2D1::ColorF(0.11f, 0.31f, 0.85f, alpha) : D2D1::ColorF(0.58f, 0.77f, 0.99f, alpha))
+                : sub;
+            winrt::com_ptr<ID2D1SolidColorBrush> ob;
+            if (SUCCEEDED(dc->CreateSolidColorBrush(open_bg, ob.put())) && ob) {
+                dc->FillRoundedRectangle(D2D1::RoundedRect(open_rc, btn_r, btn_r), ob.get());
+            }
+            draw_lucide_icon(dc, LucideIcon::ExternalLink, (open_rc.left + open_rc.right) * 0.5f, cy, 11.5f, open_fg, 2.0f);
+        }
+    }
 
     // Subtle bottom auto-dismiss progress hairline
     if (notif.expires_at_ms > notif.created_ms && notif.duration_ms > 0) {
@@ -1185,7 +1229,8 @@ NotchIdleOverlayHitResult hit_test_notch_idle_overlay(
     const NotchWaterToastState& water_toast,
     const NotchPrayerToastState& prayer_toast,
     float x_dip,
-    float y_dip
+    float y_dip,
+    const NotchIdleNotifState* notif
 ) {
     NotchIdleOverlayHitResult res{};
     if (!pt_in_toast_rc(body_rect, x_dip, y_dip)) return res;
@@ -1193,6 +1238,36 @@ NotchIdleOverlayHitResult hit_test_notch_idle_overlay(
 
     float cy = (body_rect.top + body_rect.bottom) * 0.5f;
     float pad_x = 14.0f;
+
+    if (mode == NotchIdleMode::NotifBanner && notif && notif->has_banner_dismiss()) {
+        float b_reserve = (notif->expires_at_ms > notif->created_ms && notif->duration_ms > 0) ? 2.5f : 0.0f;
+        float bcy = (body_rect.top + (body_rect.bottom - b_reserve)) * 0.5f;
+        const float btn_sz = 24.0f;
+        const float btn_r = btn_sz * 0.5f;
+        D2D1_RECT_F dis_rc = D2D1::RectF(
+            body_rect.right - 12.0f - btn_sz,
+            bcy - btn_r,
+            body_rect.right - 12.0f,
+            bcy + btn_r
+        );
+        if (pt_in_toast_rc(dis_rc, x_dip, y_dip)) {
+            res.zone = NotchIdleOverlayHitZone::NotifDismissBtn;
+            return res;
+        }
+        if (notif->has_banner_open_app()) {
+            D2D1_RECT_F open_rc = D2D1::RectF(
+                dis_rc.left - 6.0f - btn_sz,
+                bcy - btn_r,
+                dis_rc.left - 6.0f,
+                bcy + btn_r
+            );
+            if (pt_in_toast_rc(open_rc, x_dip, y_dip)) {
+                res.zone = NotchIdleOverlayHitZone::NotifOpenAppBtn;
+                return res;
+            }
+        }
+        return res;
+    }
 
     if (mode == NotchIdleMode::MediaIdle || mode == NotchIdleMode::LyricsIdle) {
         D2D1_RECT_F viz_rc = D2D1::RectF(body_rect.right - 38.0f, body_rect.top, body_rect.right, body_rect.bottom);

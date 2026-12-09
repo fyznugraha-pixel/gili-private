@@ -32,6 +32,7 @@ add_library(gili_taskbar_core STATIC
     src/notch/notch_media_math.cpp
     src/notch/notch_lyrics_inflate.cpp
     src/notch/notch_lyrics_parsers.cpp
+    src/notch/notch_quick_nlp.cpp
     src/standby/standby_ipc.cpp
     src/standby/standby_wheel_gesture.cpp
 )
@@ -86,6 +87,7 @@ add_library(gili_ui_runtime STATIC
     src/notch/notch_idle_styles.cpp
     src/notch/notch_idle_media_pills.cpp
     src/notch/notch_idle_toasts.cpp
+    src/notch/notch_quick_capture.cpp
     src/notch/notch_notif_banner.cpp
     src/notch/notch_greeting_video.cpp
     src/notch/notch_lucide_icons.cpp
@@ -211,6 +213,7 @@ add_executable(gili_module_autotest
     src/notch/notch_idle_toasts.cpp
     src/notch/notch_lucide_icons.cpp
     src/notch/notch_notif_banner.cpp
+    src/notch/notch_quick_capture.cpp
     src/popovers/popover_common.cpp
     src/popovers/popover_batch_1.cpp
     src/popovers/popover_batch_2.cpp

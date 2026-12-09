@@ -4,6 +4,7 @@
 #include "notch/notch_media_types.h"
 #include "notch/notch_pomodoro_panel.h"
 #include "notch/notch_prayer_types.h"
+#include "notch/notch_quick_capture.h"
 #include "notch/notch_types.h"
 #include "notch/notch_water_types.h"
 
@@ -17,6 +18,8 @@ namespace gili {
 
 // Exact 1:1 idle variant priority tree from src/App.tsx:5400-5460
 enum class NotchIdleMode {
+    QuickTodo,
+    QuickNote,
     PrayerToast,
     WaterToast,
     NotifGreeting,
@@ -42,7 +45,10 @@ enum class NotchIdleNotifKind {
 
 struct NotchIdleNotifState {
     NotchIdleNotifKind kind = NotchIdleNotifKind::None;
+    std::string notif_id;     // Sidecar notif id (e.g. "notif_12") for read/dismiss sync
     std::string app_name;     // e.g. "WhatsApp", "Clipboard", "Bluetooth"
+    std::string aumid;        // Windows AppUserModelId for reliable app activation
+    uint32_t windows_id = 0;  // WinRT UserNotification::Id for Action Center dismiss sync
     std::string title;        // Bold headline or sender
     std::string body;         // Subtitle / preview / status value
     bool is_night = false;    // For Greeting (indigo night vs amber day)
@@ -53,6 +59,15 @@ struct NotchIdleNotifState {
     uint64_t created_ms = 0;
     uint64_t expires_at_ms = 0;
     uint32_t duration_ms = 4200;
+
+    bool has_banner_dismiss() const {
+        return kind == NotchIdleNotifKind::Message && !compact_pill;
+    }
+
+    bool has_banner_open_app() const {
+        return kind == NotchIdleNotifKind::Message && !compact_pill &&
+            (!aumid.empty() || (!app_name.empty() && app_name != "Gili" && app_name != "Windows"));
+    }
 };
 
 enum class NotchWaterToastKind {
@@ -102,6 +117,7 @@ enum class NotchIdleOverlayHitZone {
     PrayerStripTab,
     PomoAlertSkipBtn,
     PomoAlertAcceptBtn,
+    NotifOpenAppBtn,
     NotifDismissBtn
 };
 
@@ -135,7 +151,8 @@ void compute_idle_mode_dimensions(
     float& out_w,
     float& out_h,
     float& out_rb,
-    float& out_re
+    float& out_re,
+    const NotchQuickCaptureState* quick_capture = nullptr
 );
 
 // Media Idle Pill (175-300x48) & Live Syllable Word-Fill Lyrics Idle Pill (160-560x44-48)
@@ -212,7 +229,8 @@ void draw_notch_idle_notif_banner(
     const D2D1_RECT_F& body_rect,
     const NotchIdleNotifState& notif,
     bool is_light,
-    float alpha
+    float alpha,
+    const NotchIdleOverlayInteraction* inter = nullptr
 );
 
 // Water Reminder Toasts (4 variants) & Prayer Reminder Toasts (Pre-Reminder 448x68 + Adzan Hero 680x242)
@@ -244,7 +262,8 @@ NotchIdleOverlayHitResult hit_test_notch_idle_overlay(
     const NotchWaterToastState& water_toast,
     const NotchPrayerToastState& prayer_toast,
     float x_dip,
-    float y_dip
+    float y_dip,
+    const NotchIdleNotifState* notif = nullptr
 );
 
 } // namespace gili

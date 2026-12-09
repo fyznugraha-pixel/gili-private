@@ -5,6 +5,7 @@
 #include "standby/standby_render_common.h"
 #include "notch/notch_idle_glyphs.h"
 #include "notch/notch_idle_overlays.h"
+#include "notch/notch_quick_capture.h"
 #include "notch/notch_lucide_icons.h"
 #include "notch/notch_notif_banner.h"
 #include "popovers/popover_types.h"
@@ -589,6 +590,40 @@ void run_d2d_offscreen_render_tests() {
                 }
             }
         }
+        // Verify live external app notification banner hit-testing (Open App + Dismiss buttons)
+        {
+            NotchIdleNotifState app_notif{};
+            app_notif.kind = NotchIdleNotifKind::Message;
+            app_notif.notif_id = "notif_99";
+            app_notif.app_name = "WhatsApp";
+            app_notif.aumid = "5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App";
+            app_notif.windows_id = 42;
+            app_notif.title = "Budi";
+            app_notif.body = "Halo, jadi meeting jam 2?";
+            app_notif.created_ms = 1000;
+            app_notif.duration_ms = 4500;
+            app_notif.expires_at_ms = 5500;
+
+            NotchNotifBannerLayout AL = compute_notch_notif_banner_layout(app_notif, dw_factory.get());
+            D2D1_RECT_F abody = D2D1::RectF(0.0f, 0.0f, AL.pill_w, AL.pill_h);
+            float bcy = (abody.top + (abody.bottom - AL.bottom_reserve)) * 0.5f;
+            auto h_dis = hit_test_notch_idle_overlay(NotchIdleMode::NotifBanner, abody, {}, {}, abody.right - 24.0f, bcy, &app_notif);
+            auto h_open = hit_test_notch_idle_overlay(NotchIdleMode::NotifBanner, abody, {}, {}, abody.right - 54.0f, bcy, &app_notif);
+            if (h_dis.zone != NotchIdleOverlayHitZone::NotifDismissBtn) {
+                fail_msg("NotifBanner NotifDismissBtn hit-test mismatch");
+            }
+            if (h_open.zone != NotchIdleOverlayHitZone::NotifOpenAppBtn) {
+                fail_msg("NotifBanner NotifOpenAppBtn hit-test mismatch");
+            }
+            NotchIdleOverlayInteraction binter{};
+            binter.hovered = NotchIdleOverlayHitZone::NotifOpenAppBtn;
+            dc->BeginDraw();
+            dc->Clear(D2D1::ColorF(0, 0, 0, 0));
+            draw_notch_idle_notif_banner(dc.get(), dw_factory.get(), abody, app_notif, false, 1.0f, &binter);
+            if (FAILED(dc->EndDraw())) {
+                fail_msg("NotifBanner live app actions D2D render failed");
+            }
+        }
         notch_clear_notif_banner_cache();
         notch_clear_text_format_cache();
         std::printf("[PASS] Native notif banner auto-layout & Direct2D render verified: %d/14 renders\n", banner_renders);
@@ -1011,6 +1046,123 @@ void run_d2d_offscreen_render_tests() {
                 }
             }
             std::printf("[PASS] Notch Adhan Alert & Pre-Reminder offscreen render & hit-test verified (Dark Sun + Moon + Light)\n");
+        }
+    }
+
+    // Quick Todo & Quick Note offscreen render + hit-test verification (Dark + Light, Input + Saved)
+    {
+        constexpr UINT kQw = 1180;
+        constexpr UINT kQh = 760;
+        winrt::com_ptr<IWICBitmap> qbmp;
+        winrt::com_ptr<ID2D1RenderTarget> qrt;
+        winrt::com_ptr<ID2D1DeviceContext> qdc;
+        if (SUCCEEDED(wic->CreateBitmap(kQw, kQh, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, qbmp.put())) && qbmp
+            && SUCCEEDED(d2d_factory->CreateWicBitmapRenderTarget(qbmp.get(), rt_props, qrt.put())) && qrt
+            && SUCCEEDED(qrt->QueryInterface(__uuidof(ID2D1DeviceContext), qdc.put_void())) && qdc) {
+
+            gili::NotchTodoState demo_todos{};
+            demo_todos.items.push_back({ 1, "Meeting desain besok", false, true, "Weekly", "Tomorrow", "14:00", gili::NotchTodoDueStatus::Upcoming, 1796900000000LL });
+            demo_todos.items.push_back({ 2, "Review PR sidecar C++", false, false, "", "Today", "18:00", gili::NotchTodoDueStatus::Soon, 1796830000000LL });
+            demo_todos.items.push_back({ 3, "Beli kopi bubuk", false, false, "", "", "", gili::NotchTodoDueStatus::None, 0 });
+
+            gili::NotchNotesState demo_notes{};
+            demo_notes.notes.push_back({ 10, "Ide fitur Quick Capture", "Shortcut Ctrl+Shift+N langsung turun dari Notch", 2, true, false, {}, "16:50" });
+            demo_notes.notes.push_back({ 11, "Link dokumentasi D2D", "https://learn.microsoft.com/direct2d", 0, false, false, {}, "14:15" });
+
+            SYSTEMTIME ref{};
+            ref.wYear = 2026; ref.wMonth = 12; ref.wDay = 9; ref.wDayOfWeek = 3; ref.wHour = 16; ref.wMinute = 30;
+
+            gili::NotchQuickCaptureState qt_in{};
+            qt_in.kind = gili::NotchQuickCaptureKind::QuickTodo;
+            qt_in.input_text = "Meeting desain besok 14:00";
+            qt_in.shortcut_label = "CTRL ALT T";
+            qt_in.nlp = gili::parse_quick_todo_nlp(qt_in.input_text, true, &ref);
+
+            gili::NotchQuickCaptureState qt_saved = qt_in;
+            qt_saved.saved = true;
+            qt_saved.saved_id = 1;
+            qt_saved.saved_title = "Meeting desain";
+
+            gili::NotchQuickCaptureState qn_in{};
+            qn_in.kind = gili::NotchQuickCaptureKind::QuickNote;
+            qn_in.input_text = "Ide fitur Quick Capture\nShortcut Ctrl+Shift+N langsung turun dari Notch";
+            qn_in.shortcut_label = "CTRL SHIFT N";
+            qn_in.note_color_idx = 2;
+            qn_in.note_pinned = true;
+
+            gili::NotchQuickCaptureState qn_saved = qn_in;
+            qn_saved.saved = true;
+            qn_saved.saved_id = 10;
+            qn_saved.saved_title = "Ide fitur Quick Capture";
+
+            gili::NotchQuickCaptureInteraction qinter{};
+
+            D2D1_RECT_F rc_qt_dark = D2D1::RectF(24.0f, 24.0f, 24.0f + 552.0f, 24.0f + 222.0f);
+            D2D1_RECT_F rc_qt_light = D2D1::RectF(600.0f, 24.0f, 600.0f + 552.0f, 24.0f + 222.0f);
+            D2D1_RECT_F rc_qt_saved = D2D1::RectF(24.0f, 266.0f, 24.0f + 552.0f, 266.0f + 298.0f);
+            D2D1_RECT_F rc_qn_dark = D2D1::RectF(600.0f, 266.0f, 600.0f + 512.0f, 266.0f + 174.0f);
+            D2D1_RECT_F rc_qn_saved = D2D1::RectF(600.0f, 456.0f, 600.0f + 512.0f, 456.0f + 294.0f);
+
+            // Verify hit-tests for Save, Cancel, DateClear, Undo, OpenFull, ColorDot, PinToggle
+            auto h_save = gili::hit_test_notch_quick_capture(dw_factory.get(), rc_qt_dark, qt_in, demo_todos, demo_notes, rc_qt_dark.right - 40.0f, rc_qt_dark.bottom - 24.0f);
+            if (h_save.zone != gili::NotchQuickCaptureHitZone::SaveBtn) fail_msg("QuickTodo SaveBtn hit-test mismatch");
+            auto h_due = gili::hit_test_notch_quick_capture(dw_factory.get(), rc_qt_dark, qt_in, demo_todos, demo_notes, rc_qt_dark.left + 60.0f, rc_qt_dark.top + 112.0f);
+            if (h_due.zone != gili::NotchQuickCaptureHitZone::TodoDateChipClear) fail_msg("QuickTodo DateChipClear hit-test mismatch");
+            auto h_undo = gili::hit_test_notch_quick_capture(dw_factory.get(), rc_qt_saved, qt_saved, demo_todos, demo_notes, rc_qt_saved.right - 50.0f, rc_qt_saved.top + 32.0f);
+            if (h_undo.zone != gili::NotchQuickCaptureHitZone::UndoBtn) fail_msg("QuickTodo UndoBtn hit-test mismatch");
+            auto h_open = gili::hit_test_notch_quick_capture(dw_factory.get(), rc_qt_saved, qt_saved, demo_todos, demo_notes, rc_qt_saved.right - 50.0f, rc_qt_saved.bottom - 24.0f);
+            if (h_open.zone != gili::NotchQuickCaptureHitZone::OpenFullBtn) fail_msg("QuickTodo OpenFullBtn hit-test mismatch");
+            auto h_dot = gili::hit_test_notch_quick_capture(dw_factory.get(), rc_qn_dark, qn_in, demo_todos, demo_notes, rc_qn_dark.left + 33.0f, rc_qn_dark.bottom - 28.0f);
+            if (h_dot.zone != gili::NotchQuickCaptureHitZone::NoteColorDot || h_dot.id != 0) fail_msg("QuickNote ColorDot hit-test mismatch");
+
+            qdc->BeginDraw();
+            qdc->Clear(D2D1::ColorF(0.11f, 0.12f, 0.14f, 1.0f));
+            winrt::com_ptr<ID2D1SolidColorBrush> dark_sh, light_sh, bd_d, bd_l;
+            qdc->CreateSolidColorBrush(D2D1::ColorF(0.043f, 0.047f, 0.063f, 1.0f), dark_sh.put());
+            qdc->CreateSolidColorBrush(D2D1::ColorF(0.965f, 0.969f, 0.976f, 1.0f), light_sh.put());
+            qdc->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 0.10f), bd_d.put());
+            qdc->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 0.10f), bd_l.put());
+
+            auto draw_shell = [&](const D2D1_RECT_F& rc, bool light) {
+                qdc->FillRoundedRectangle(D2D1::RoundedRect(rc, 26.0f, 26.0f), light ? light_sh.get() : dark_sh.get());
+                qdc->DrawRoundedRectangle(D2D1::RoundedRect(rc, 26.0f, 26.0f), light ? bd_l.get() : bd_d.get(), 1.0f);
+            };
+            draw_shell(rc_qt_dark, false);
+            gili::draw_notch_quick_capture(qdc.get(), dw_factory.get(), rc_qt_dark, qt_in, qinter, demo_todos, demo_notes, false, 1.0f);
+            draw_shell(rc_qt_light, true);
+            gili::draw_notch_quick_capture(qdc.get(), dw_factory.get(), rc_qt_light, qt_in, qinter, demo_todos, demo_notes, true, 1.0f);
+            draw_shell(rc_qt_saved, false);
+            gili::draw_notch_quick_capture(qdc.get(), dw_factory.get(), rc_qt_saved, qt_saved, qinter, demo_todos, demo_notes, false, 1.0f);
+            draw_shell(rc_qn_dark, false);
+            gili::draw_notch_quick_capture(qdc.get(), dw_factory.get(), rc_qn_dark, qn_in, qinter, demo_todos, demo_notes, false, 1.0f);
+            draw_shell(rc_qn_saved, false);
+            gili::draw_notch_quick_capture(qdc.get(), dw_factory.get(), rc_qn_saved, qn_saved, qinter, demo_todos, demo_notes, false, 1.0f);
+
+            if (FAILED(qdc->EndDraw())) {
+                fail_msg("Quick Capture D2D offscreen render failed");
+            }
+            gili::notch_clear_lucide_icon_cache();
+
+            wchar_t qc_out[MAX_PATH]{};
+            if (GetEnvironmentVariableW(L"GILI_EXPORT_QUICK_CAPTURE_PREVIEW", qc_out, MAX_PATH) > 0) {
+                winrt::com_ptr<IWICStream> stream;
+                winrt::com_ptr<IWICBitmapEncoder> enc;
+                winrt::com_ptr<IWICBitmapFrameEncode> frame;
+                if (SUCCEEDED(wic->CreateStream(stream.put())) && stream
+                    && SUCCEEDED(stream->InitializeFromFilename(qc_out, GENERIC_WRITE))
+                    && SUCCEEDED(wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, enc.put())) && enc
+                    && SUCCEEDED(enc->Initialize(stream.get(), WICBitmapEncoderNoCache))
+                    && SUCCEEDED(enc->CreateNewFrame(frame.put(), nullptr)) && frame
+                    && SUCCEEDED(frame->Initialize(nullptr))
+                    && SUCCEEDED(frame->SetSize(kQw, kQh))) {
+                    WICPixelFormatGUID pf = GUID_WICPixelFormat32bppBGRA;
+                    frame->SetPixelFormat(&pf);
+                    frame->WriteSource(qbmp.get(), nullptr);
+                    frame->Commit();
+                    enc->Commit();
+                }
+            }
+            std::printf("[PASS] Notch Quick Todo & Quick Note offscreen render & hit-test verified (Dark + Light, Input + Saved)\n");
         }
     }
 
