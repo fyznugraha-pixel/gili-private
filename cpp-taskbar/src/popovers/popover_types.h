@@ -116,6 +116,7 @@ struct CatalogPopoverState {
     int mini_cal_year = 0;
     int mini_cal_month = 0;
     int mini_cal_selected_day = 0;
+    int mini_cal_page = 0;
     int mini_cal_loaded_year = 0;
     int mini_cal_loaded_month = 0;
     std::string mini_cal_country_code = "ID";
@@ -327,6 +328,14 @@ float draw_popover_batch_5(
 
 // Central router + 1-second ticker + default sizes
 void get_catalog_popover_size(const std::string& canonical_id, float& out_w, float& out_h);
+float compute_mini_calendar_popover_height(const CatalogPopoverState& st);
+int mini_calendar_total_pages(const CatalogPopoverState& st);
+void get_catalog_popover_size_for_state(
+    const std::string& canonical_id,
+    const CatalogPopoverState& st,
+    float& out_w,
+    float& out_h
+);
 float draw_catalog_module_popover(
     const std::string& raw_module_id,
     FlyoutDrawCtx& ctx,

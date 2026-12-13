@@ -166,6 +166,7 @@ private:
 
     bool reattach_dcomp_visuals();
     void ensure_surface_and_backdrop();
+    void sync_dynamic_popover_size();
     void apply_backdrop_brushes();
     void render_edge_refraction_mask();
     void render_content();

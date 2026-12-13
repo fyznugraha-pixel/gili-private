@@ -68,6 +68,7 @@ enum class ModuleIconKind {
 struct CatalogModuleTheme {
     const char* id;
     const char* name;
+    const char* name_en;
     const char* default_primary;
     const char* default_secondary;
     const char* default_compact;
@@ -124,6 +125,9 @@ std::string canonicalize_catalog_module_id(const std::string& id);
 
 // Looks up theme & visual metadata for any of the 40 catalog modules (nullptr if unknown).
 const CatalogModuleTheme* find_catalog_module_theme(const std::string& id);
+
+// Returns localized display name (ID or EN) for a catalog module.
+const char* localized_catalog_module_name(const CatalogModuleTheme& t);
 
 // Returns all 40 catalog module definitions in canonical order.
 const std::vector<CatalogModuleTheme>& all_catalog_module_themes();

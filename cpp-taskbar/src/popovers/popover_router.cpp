@@ -18,7 +18,7 @@ void get_catalog_popover_size(const std::string& canonical_id, float& out_w, flo
         out_w = 316.0f; out_h = 318.0f; return;
     }
     if (canonical_id == "kalender_mini") {
-        out_w = 312.0f; out_h = 432.0f; return;
+        out_w = 312.0f; out_h = 344.0f; return;
     }
     if (canonical_id == "waktu_sholat" || canonical_id == "check_in_mood") {
         out_w = 306.0f; out_h = 318.0f; return;
@@ -46,6 +46,19 @@ void get_catalog_popover_size(const std::string& canonical_id, float& out_w, flo
     }
     out_w = 306.0f;
     out_h = 296.0f;
+}
+
+void get_catalog_popover_size_for_state(
+    const std::string& canonical_id,
+    const CatalogPopoverState& st,
+    float& out_w,
+    float& out_h
+) {
+    get_catalog_popover_size(canonical_id, out_w, out_h);
+    if (canonical_id == "kalender_mini") {
+        out_w = 312.0f;
+        out_h = compute_mini_calendar_popover_height(st);
+    }
 }
 
 float draw_catalog_module_popover(

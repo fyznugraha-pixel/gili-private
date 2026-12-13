@@ -23,7 +23,66 @@ int dow_greg(int y, int m, int d) {
     return (h + 6) % 7; // 0=Sun..6=Sat
 }
 
+constexpr int kMiniCalPageSize = 3;
+constexpr float kMiniCalItemH = 29.0f;
+constexpr float kMiniCalItemGap = 5.0f;
+constexpr float kMiniCalItemStride = kMiniCalItemH + kMiniCalItemGap;
+
+void resolve_mini_cal_ym(const CatalogPopoverState& st, int& out_y, int& out_m) {
+    if (st.mini_cal_year >= 1970 && st.mini_cal_month >= 1 && st.mini_cal_month <= 12) {
+        out_y = st.mini_cal_year;
+        out_m = st.mini_cal_month;
+        return;
+    }
+    SYSTEMTIME now{};
+    GetLocalTime(&now);
+    out_y = now.wYear;
+    out_m = now.wMonth;
+}
+
+int count_mini_cal_visible_items(const CatalogPopoverState& st, int y, int m, bool& out_matches) {
+    out_matches = st.mini_cal_loaded && st.mini_cal_loaded_year == y && st.mini_cal_loaded_month == m;
+    if (!out_matches) return 0;
+    int cnt = 0;
+    for (const auto& e : st.mini_cal_entries) {
+        if (st.mini_cal_selected_day > 0 && e.day != st.mini_cal_selected_day) continue;
+        ++cnt;
+    }
+    return cnt;
+}
+
 } // namespace
+
+int mini_calendar_total_pages(const CatalogPopoverState& st) {
+    int y = 0, m = 0;
+    resolve_mini_cal_ym(st, y, m);
+    bool matches = false;
+    int cnt = count_mini_cal_visible_items(st, y, m, matches);
+    if (!matches || cnt <= 0) return 1;
+    return std::max(1, (cnt + kMiniCalPageSize - 1) / kMiniCalPageSize);
+}
+
+float compute_mini_calendar_popover_height(const CatalogPopoverState& st) {
+    int y = 0, m = 0;
+    resolve_mini_cal_ym(st, y, m);
+    int first_dow = dow_greg(y, m, 1);
+    int dim = days_in_month_greg(y, m);
+    int num_rows = (first_dow + dim + 6) / 7;
+    const float list_top = 98.0f + static_cast<float>(num_rows) * 25.0f + 6.0f + 7.0f + 24.0f;
+
+    bool matches = false;
+    int cnt = count_mini_cal_visible_items(st, y, m, matches);
+    if (!matches || cnt == 0) {
+        return list_top + 32.0f + 14.0f;
+    }
+    int total_pages = std::max(1, (cnt + kMiniCalPageSize - 1) / kMiniCalPageSize);
+    int rows_shown = (total_pages > 1) ? kMiniCalPageSize : cnt;
+    float h = list_top + static_cast<float>(rows_shown) * kMiniCalItemStride - kMiniCalItemGap;
+    if (total_pages > 1) {
+        h += 8.0f + 24.0f;
+    }
+    return h + 14.0f;
+}
 
 float draw_popover_batch_1(
     const std::string& mod_id,
@@ -505,11 +564,13 @@ float draw_popover_batch_1(
         ctrls.push_back({ "pop_cal_p", prev_r, false, false, [&st, emit_act]() {
             if (--st.mini_cal_month < 1) { st.mini_cal_month = 12; --st.mini_cal_year; }
             st.mini_cal_selected_day = 0;
+            st.mini_cal_page = 0;
             if (emit_act) emit_act({ "module:kalender_mini", "load_month", std::to_string(st.mini_cal_year), std::to_string(st.mini_cal_month), 0.0, false, 0, 0 });
         }, nullptr, nullptr });
         ctrls.push_back({ "pop_cal_n", next_r, false, false, [&st, emit_act]() {
             if (++st.mini_cal_month > 12) { st.mini_cal_month = 1; ++st.mini_cal_year; }
             st.mini_cal_selected_day = 0;
+            st.mini_cal_page = 0;
             if (emit_act) emit_act({ "module:kalender_mini", "load_month", std::to_string(st.mini_cal_year), std::to_string(st.mini_cal_month), 0.0, false, 0, 0 });
         }, nullptr, nullptr });
 
@@ -601,6 +662,7 @@ float draw_popover_batch_1(
             int day_val = d;
             ctrls.push_back({ did, RectF{ cx, cy, cw, row_h }, false, false, [&st, day_val]() {
                 st.mini_cal_selected_day = (st.mini_cal_selected_day == day_val) ? 0 : day_val;
+                st.mini_cal_page = 0;
             }, nullptr, nullptr });
         }
 
@@ -619,7 +681,7 @@ float draw_popover_batch_1(
             RectF clr_r{ x0, bar_y, 82.0f, 19.0f };
             flyout_draw_chip(ctx, D2D1::RectF(clr_r.x, clr_r.y, clr_r.x + clr_r.width, clr_r.y + clr_r.height), 6.0f, ctx.hovered_id == "pop_cal_clr", true);
             flyout_draw_text(ctx, sel_lbl, D2D1::RectF(clr_r.x + 6.0f, clr_r.y, clr_r.x + clr_r.width - 4.0f, clr_r.y + clr_r.height), 9.8f, DWRITE_FONT_WEIGHT_SEMI_BOLD, ctx.pal.accent_text, DWRITE_TEXT_ALIGNMENT_CENTER);
-            ctrls.push_back({ "pop_cal_clr", clr_r, false, false, [&st]() { st.mini_cal_selected_day = 0; }, nullptr, nullptr });
+            ctrls.push_back({ "pop_cal_clr", clr_r, false, false, [&st]() { st.mini_cal_selected_day = 0; st.mini_cal_page = 0; }, nullptr, nullptr });
         } else {
             std::string region_lbl = st.mini_cal_country_code.empty()
                 ? tr("Hari Libur", "Holidays")
@@ -653,13 +715,9 @@ float draw_popover_batch_1(
         }
 
         float list_top = bar_y + 24.0f;
-        float list_bottom = ctx.height - 10.0f;
-        float list_h = std::max(0.0f, list_bottom - list_top);
-        if (list_h < 20.0f) return 0.0f;
-
         if (!data_matches_view) {
             flyout_draw_text(ctx, tr("Memuat hari libur & agenda...", "Loading holidays & events..."),
-                D2D1::RectF(x0, list_top + 10.0f, x1, list_top + 34.0f), 10.5f, DWRITE_FONT_WEIGHT_REGULAR, ctx.pal.text_muted, DWRITE_TEXT_ALIGNMENT_CENTER);
+                D2D1::RectF(x0, list_top + 4.0f, x1, list_top + 30.0f), 10.4f, DWRITE_FONT_WEIGHT_REGULAR, ctx.pal.text_muted, DWRITE_TEXT_ALIGNMENT_CENTER);
             return 0.0f;
         }
 
@@ -668,38 +726,34 @@ float draw_popover_batch_1(
                 ? tr("Tidak ada libur atau agenda di tanggal ini", "No holidays or events on this date")
                 : tr("Tidak ada hari libur atau acara bulan ini", "No holidays or events this month");
             flyout_draw_text(ctx, empty_msg,
-                D2D1::RectF(x0, list_top + 14.0f, x1, list_top + 42.0f), 10.4f, DWRITE_FONT_WEIGHT_REGULAR, ctx.pal.text_muted, DWRITE_TEXT_ALIGNMENT_CENTER);
+                D2D1::RectF(x0, list_top + 4.0f, x1, list_top + 30.0f), 10.3f, DWRITE_FONT_WEIGHT_REGULAR, ctx.pal.text_muted, DWRITE_TEXT_ALIGNMENT_CENTER);
             return 0.0f;
         }
 
-        constexpr float kItemH = 28.0f;
-        constexpr float kItemGap = 4.0f;
-        constexpr float kStride = kItemH + kItemGap;
-        float total_h = static_cast<float>(visible_items.size()) * kStride - kItemGap;
-        float max_scroll = std::max(0.0f, total_h - list_h);
-        float scroll = std::clamp(ctx.scroll_y, 0.0f, max_scroll);
+        const int total_items = static_cast<int>(visible_items.size());
+        const int total_pages = std::max(1, (total_items + kMiniCalPageSize - 1) / kMiniCalPageSize);
+        st.mini_cal_page = std::clamp(st.mini_cal_page, 0, total_pages - 1);
+        const int start_idx = st.mini_cal_page * kMiniCalPageSize;
+        const int end_idx = std::min(total_items, start_idx + kMiniCalPageSize);
 
-        float list_r = (max_scroll > 0.5f) ? (x1 - 6.0f) : x1;
-        ctx.dc->PushAxisAlignedClip(D2D1::RectF(x0, list_top, x1, list_bottom), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-        for (size_t i = 0; i < visible_items.size(); ++i) {
-            const auto& e = *visible_items[i];
-            float ry = list_top + static_cast<float>(i) * kStride - scroll;
-            if (ry + kItemH < list_top - 2.0f || ry > list_bottom + 2.0f) continue;
+        for (int i = start_idx; i < end_idx; ++i) {
+            const auto& e = *visible_items[static_cast<size_t>(i)];
+            float ry = list_top + static_cast<float>(i - start_idx) * kMiniCalItemStride;
 
-            D2D1_RECT_F card_rc = D2D1::RectF(x0, ry, list_r, ry + kItemH);
+            D2D1_RECT_F card_rc = D2D1::RectF(x0, ry, x1, ry + kMiniCalItemH);
             flyout_draw_card(ctx, card_rc, 8.0f);
 
             D2D1_COLOR_F tag_col = (e.kind == "google") ? blue_col : (e.kind == "local" ? green_col : (e.kind == "national" ? red_col : amber_col));
             winrt::com_ptr<ID2D1SolidColorBrush> bar_br;
             if (SUCCEEDED(ctx.dc->CreateSolidColorBrush(tag_col, bar_br.put())) && bar_br) {
                 ctx.dc->FillRoundedRectangle(
-                    D2D1::RoundedRect(D2D1::RectF(x0 + 6.0f, ry + 6.0f, x0 + 9.0f, ry + kItemH - 6.0f), 1.5f, 1.5f),
+                    D2D1::RoundedRect(D2D1::RectF(x0 + 6.0f, ry + 6.0f, x0 + 9.0f, ry + kMiniCalItemH - 6.0f), 1.5f, 1.5f),
                     bar_br.get()
                 );
             }
 
             std::string date_lbl = std::to_string(e.day) + " " + kShortMon[mon_idx];
-            flyout_draw_text(ctx, date_lbl, D2D1::RectF(x0 + 14.0f, ry, x0 + 56.0f, ry + kItemH), 10.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, tag_col);
+            flyout_draw_text(ctx, date_lbl, D2D1::RectF(x0 + 14.0f, ry, x0 + 56.0f, ry + kMiniCalItemH), 10.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, tag_col);
 
             std::string right_tag;
             if (e.kind == "google" || e.kind == "local") {
@@ -709,26 +763,78 @@ float draw_popover_batch_1(
             } else {
                 right_tag = tr("Global", "Global");
             }
-            flyout_draw_text(ctx, e.title, D2D1::RectF(x0 + 58.0f, ry, list_r - 56.0f, ry + kItemH), 10.6f, DWRITE_FONT_WEIGHT_MEDIUM, ctx.pal.text);
-            flyout_draw_text(ctx, right_tag, D2D1::RectF(list_r - 54.0f, ry, list_r - 8.0f, ry + kItemH), 9.4f, DWRITE_FONT_WEIGHT_MEDIUM, ctx.pal.text_muted, DWRITE_TEXT_ALIGNMENT_TRAILING);
+            flyout_draw_text(ctx, e.title, D2D1::RectF(x0 + 58.0f, ry, x1 - 58.0f, ry + kMiniCalItemH), 10.6f, DWRITE_FONT_WEIGHT_MEDIUM, ctx.pal.text);
+            flyout_draw_text(ctx, right_tag, D2D1::RectF(x1 - 56.0f, ry, x1 - 8.0f, ry + kMiniCalItemH), 9.4f, DWRITE_FONT_WEIGHT_MEDIUM, ctx.pal.text_muted, DWRITE_TEXT_ALIGNMENT_TRAILING);
         }
-        ctx.dc->PopAxisAlignedClip();
 
-        // Subtle scrollbar thumb when more events are available below
-        if (max_scroll > 0.5f && list_h > 24.0f) {
-            float thumb_h = std::clamp(list_h * (list_h / std::max(list_h, total_h)), 18.0f, list_h * 0.75f);
-            float thumb_y = list_top + (list_h - thumb_h) * (scroll / max_scroll);
-            winrt::com_ptr<ID2D1SolidColorBrush> sb_br;
-            D2D1_COLOR_F sb_col = ctx.pal.text_muted;
-            sb_col.a *= 0.48f;
-            if (SUCCEEDED(ctx.dc->CreateSolidColorBrush(sb_col, sb_br.put())) && sb_br) {
-                ctx.dc->FillRoundedRectangle(
-                    D2D1::RoundedRect(D2D1::RectF(x1 - 3.0f, thumb_y, x1, thumb_y + thumb_h), 1.5f, 1.5f),
-                    sb_br.get()
-                );
+        // Pagination slider bar when > 3 events/holidays exist
+        if (total_pages > 1) {
+            const float pg_y = list_top + static_cast<float>(kMiniCalPageSize) * kMiniCalItemStride - kMiniCalItemGap + 8.0f;
+            const float pg_h = 22.0f;
+            const float btn_w = 24.0f;
+            RectF p_prev{ x0, pg_y, btn_w, pg_h };
+            RectF p_next{ x1 - btn_w, pg_y, btn_w, pg_h };
+
+            bool can_prev = (st.mini_cal_page > 0);
+            bool can_next = (st.mini_cal_page + 1 < total_pages);
+
+            flyout_draw_chip(ctx, D2D1::RectF(p_prev.x, p_prev.y, p_prev.x + p_prev.width, p_prev.y + p_prev.height), 7.0f, can_prev && ctx.hovered_id == "pop_cal_pg_prev", false);
+            flyout_draw_chip(ctx, D2D1::RectF(p_next.x, p_next.y, p_next.x + p_next.width, p_next.y + p_next.height), 7.0f, can_next && ctx.hovered_id == "pop_cal_pg_next", false);
+            D2D1_COLOR_F prev_c = can_prev ? ctx.pal.text : ctx.pal.text_muted;
+            D2D1_COLOR_F next_c = can_next ? ctx.pal.text : ctx.pal.text_muted;
+            if (!can_prev) prev_c.a *= 0.40f;
+            if (!can_next) next_c.a *= 0.40f;
+            flyout_draw_chevron_left(ctx, p_prev.x + btn_w * 0.5f, pg_y + pg_h * 0.5f, 8.5f, prev_c);
+            flyout_draw_chevron_right(ctx, p_next.x + btn_w * 0.5f, pg_y + pg_h * 0.5f, 8.5f, next_c);
+
+            if (can_prev) {
+                ctrls.push_back({ "pop_cal_pg_prev", p_prev, false, false, [&st]() {
+                    st.mini_cal_page = std::max(0, st.mini_cal_page - 1);
+                }, nullptr, nullptr });
             }
+            if (can_next) {
+                ctrls.push_back({ "pop_cal_pg_next", p_next, false, false, [&st, total_pages]() {
+                    st.mini_cal_page = std::min(total_pages - 1, st.mini_cal_page + 1);
+                }, nullptr, nullptr });
+            }
+
+            // Interactive pill-slider dots centered between < and >
+            const int max_dots = std::min(total_pages, 6);
+            int win_start = 0;
+            if (total_pages > max_dots) {
+                win_start = std::clamp(st.mini_cal_page - max_dots / 2, 0, total_pages - max_dots);
+            }
+            const float dot_h = 5.0f;
+            const float dot_w = 5.0f;
+            const float active_w = 18.0f;
+            const float dot_gap = 6.0f;
+            float dots_w = active_w + static_cast<float>(max_dots - 1) * dot_w + static_cast<float>(max_dots - 1) * dot_gap;
+            std::string page_lbl = std::to_string(st.mini_cal_page + 1) + "/" + std::to_string(total_pages);
+            const float lbl_w = 28.0f;
+            const float total_mid_w = dots_w + 8.0f + lbl_w;
+            float dx = (x0 + x1 - total_mid_w) * 0.5f;
+            const float dcy = pg_y + pg_h * 0.5f;
+
+            for (int di = 0; di < max_dots; ++di) {
+                int p_idx = win_start + di;
+                bool is_cur = (p_idx == st.mini_cal_page);
+                float dw = is_cur ? active_w : dot_w;
+                D2D1_RECT_F dr = D2D1::RectF(dx, dcy - dot_h * 0.5f, dx + dw, dcy + dot_h * 0.5f);
+                D2D1_COLOR_F dc = is_cur ? acc : ctx.pal.text_muted;
+                if (!is_cur) dc.a *= 0.42f;
+                winrt::com_ptr<ID2D1SolidColorBrush> dbr;
+                if (SUCCEEDED(ctx.dc->CreateSolidColorBrush(dc, dbr.put())) && dbr) {
+                    ctx.dc->FillRoundedRectangle(D2D1::RoundedRect(dr, dot_h * 0.5f, dot_h * 0.5f), dbr.get());
+                }
+                std::string dot_id = "pop_cal_dot_" + std::to_string(p_idx);
+                ctrls.push_back({ dot_id, RectF{ dx - 2.0f, pg_y, dw + 4.0f, pg_h }, false, false, [&st, p_idx]() {
+                    st.mini_cal_page = p_idx;
+                }, nullptr, nullptr });
+                dx += dw + dot_gap;
+            }
+            flyout_draw_text(ctx, page_lbl, D2D1::RectF(dx + 2.0f, pg_y, dx + 2.0f + lbl_w, pg_y + pg_h), 9.6f, DWRITE_FONT_WEIGHT_SEMI_BOLD, ctx.pal.text_muted, DWRITE_TEXT_ALIGNMENT_LEADING);
         }
-        return max_scroll;
+        return 0.0f;
     }
 
     // 8. streak_kebiasaan

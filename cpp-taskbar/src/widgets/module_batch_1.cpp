@@ -9,13 +9,30 @@ namespace gili {
 
 namespace {
 
-void draw_mini_calendar_tile(ModuleDrawCtx& ctx, const D2D1_RECT_F& tile_r, const std::string& month_lbl, const std::string& day_lbl, float day_font_px) {
+void draw_mini_calendar_tile(
+    ModuleDrawCtx& ctx,
+    const D2D1_RECT_F& tile_r,
+    const std::string& month_lbl,
+    const std::string& day_lbl,
+    float day_font_px,
+    float corner_rad = 0.0f
+) {
     const float th = tile_r.bottom - tile_r.top;
-    const float head_h = std::round(th * 0.34f);
+    const float head_h = std::round(th * 0.35f);
 
-    // Top red gradient header strip (#ef4444 -> #dc2626)
+    winrt::com_ptr<ID2D1RoundedRectangleGeometry> clip_geo;
+    bool pushed_layer = false;
+    if (corner_rad > 0.5f && ctx.factory) {
+        if (SUCCEEDED(ctx.factory->CreateRoundedRectangleGeometry(
+                D2D1::RoundedRect(tile_r, corner_rad, corner_rad), clip_geo.put())) && clip_geo) {
+            ctx.dc->PushLayer(D2D1::LayerParameters1(tile_r, clip_geo.get()), nullptr);
+            pushed_layer = true;
+        }
+    }
+
+    // Top crimson-coral gradient header strip (#f43f5e -> #dc2626)
     D2D1_RECT_F head_r = D2D1::RectF(tile_r.left, tile_r.top, tile_r.right, tile_r.top + head_h);
-    D2D1_GRADIENT_STOP rstops[2] = { { 0.0f, mod_rgb(0xef4444) }, { 1.0f, mod_rgb(0xdc2626) } };
+    D2D1_GRADIENT_STOP rstops[2] = { { 0.0f, mod_rgb(0xf43f5e) }, { 1.0f, mod_rgb(0xdc2626) } };
     winrt::com_ptr<ID2D1GradientStopCollection> rgsc;
     if (SUCCEEDED(ctx.dc->CreateGradientStopCollection(rstops, 2, rgsc.put())) && rgsc) {
         winrt::com_ptr<ID2D1LinearGradientBrush> rbr;
@@ -25,15 +42,33 @@ void draw_mini_calendar_tile(ModuleDrawCtx& ctx, const D2D1_RECT_F& tile_r, cons
             ctx.dc->FillRectangle(head_r, rbr.get());
         }
     }
-    mod_draw_text(ctx, month_lbl, head_r, 7.5f, DWRITE_FONT_WEIGHT_EXTRA_BOLD, mod_rgb(0xffffff), DWRITE_TEXT_ALIGNMENT_CENTER);
+    const float mon_fs = (corner_rad > 0.5f) ? 6.5f : 7.5f;
+    mod_draw_text(ctx, month_lbl, head_r, mon_fs, DWRITE_FONT_WEIGHT_EXTRA_BOLD, mod_rgb(0xffffff), DWRITE_TEXT_ALIGNMENT_CENTER);
 
-    // Bottom crisp paper white body (#f8fafc) + giant black day number (#18181b)
+    // Bottom crisp frosted paper body + sharp dark day numeral
     D2D1_RECT_F body_r = D2D1::RectF(tile_r.left, tile_r.top + head_h, tile_r.right, tile_r.bottom);
-    winrt::com_ptr<ID2D1SolidColorBrush> paper_br;
-    if (SUCCEEDED(ctx.dc->CreateSolidColorBrush(mod_rgb(0xf8fafc), paper_br.put())) && paper_br) {
-        ctx.dc->FillRectangle(body_r, paper_br.get());
+    D2D1_GRADIENT_STOP bstops[2] = { { 0.0f, mod_rgb(0xffffff, 0.96f) }, { 1.0f, mod_rgb(0xe2e8f0, 0.94f) } };
+    winrt::com_ptr<ID2D1GradientStopCollection> bgsc;
+    if (SUCCEEDED(ctx.dc->CreateGradientStopCollection(bstops, 2, bgsc.put())) && bgsc) {
+        winrt::com_ptr<ID2D1LinearGradientBrush> bbr;
+        if (SUCCEEDED(ctx.dc->CreateLinearGradientBrush(
+                D2D1::LinearGradientBrushProperties(D2D1::Point2F(0, body_r.top), D2D1::Point2F(0, body_r.bottom)),
+                bgsc.get(), bbr.put())) && bbr) {
+            ctx.dc->FillRectangle(body_r, bbr.get());
+        }
     }
     mod_draw_text(ctx, day_lbl, body_r, day_font_px, DWRITE_FONT_WEIGHT_BLACK, mod_rgb(0x18181b), DWRITE_TEXT_ALIGNMENT_CENTER);
+
+    if (pushed_layer) {
+        ctx.dc->PopLayer();
+        winrt::com_ptr<ID2D1SolidColorBrush> bd_br;
+        D2D1_COLOR_F bd_col = ctx.is_follow_light
+            ? D2D1::ColorF(0.06f, 0.09f, 0.16f, 0.16f)
+            : D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.24f);
+        if (SUCCEEDED(ctx.dc->CreateSolidColorBrush(bd_col, bd_br.put())) && bd_br) {
+            ctx.dc->DrawRoundedRectangle(D2D1::RoundedRect(tile_r, corner_rad, corner_rad), bd_br.get(), 0.9f);
+        }
+    }
 }
 
 void draw_stacked_clipboard_cards(ModuleDrawCtx& ctx, float x, float y, float box_w, float box_h, const std::string& count_lbl, float font_px) {
@@ -276,30 +311,54 @@ bool try_draw_module_batch_1(
         return true;
     }
 
-    // 7. Kalender mini (iOS red-header white-body tear-off calendar)
+    // 7. Kalender mini (iOS inset squircle calendar badge + clean day & event countdown)
     if (id == "kalender_mini") {
         const auto cal = current_local_calendar_labels();
         if (!ctx.is_pill) {
-            draw_mini_calendar_tile(ctx, r, cal.month_short, cal.day_num, ctx.is_dense ? 13.0f : 15.5f);
+            draw_mini_calendar_tile(ctx, r, cal.month_short, cal.day_num, ctx.is_dense ? 13.0f : 15.5f, 0.0f);
         } else {
-            const float tile_w = ctx.is_dense ? 30.0f : 38.0f;
-            draw_mini_calendar_tile(ctx, D2D1::RectF(r.left, r.top, r.left + tile_w, r.bottom), cal.month_short, cal.day_num, ctx.is_dense ? 12.5f : 15.0f);
-            if (ctx.is_follow_light) {
-                winrt::com_ptr<ID2D1SolidColorBrush> sep;
-                if (SUCCEEDED(ctx.dc->CreateSolidColorBrush(D2D1::ColorF(0.06f, 0.09f, 0.16f, 0.12f), sep.put())) && sep) {
-                    ctx.dc->DrawLine(D2D1::Point2F(r.left + tile_w, r.top), D2D1::Point2F(r.left + tile_w, r.bottom), sep.get(), 1.0f);
-                }
+            const float inset_y = ctx.is_dense ? 3.5f : 4.5f;
+            const float inset_l = ctx.is_dense ? 5.0f : 6.0f;
+            const float tile_h = std::max(20.0f, ctx.h - inset_y * 2.0f);
+            const float tile_w = std::round(tile_h * 1.04f);
+            const float tile_rad = ctx.is_dense ? 5.5f : 7.0f;
+            D2D1_RECT_F tile_r = D2D1::RectF(r.left + inset_l, r.top + inset_y, r.left + inset_l + tile_w, r.top + inset_y + tile_h);
+
+            // Subtle elevation shadow under the inset calendar squircle
+            winrt::com_ptr<ID2D1SolidColorBrush> sh_br;
+            if (SUCCEEDED(ctx.dc->CreateSolidColorBrush(D2D1::ColorF(0.0f, 0.0f, 0.0f, ctx.is_follow_light ? 0.14f : 0.28f), sh_br.put())) && sh_br) {
+                ctx.dc->FillRoundedRectangle(
+                    D2D1::RoundedRect(D2D1::RectF(tile_r.left, tile_r.top + 1.0f, tile_r.right, tile_r.bottom + 1.5f), tile_rad, tile_rad),
+                    sh_br.get()
+                );
             }
-            const float tx0 = r.left + tile_w + 10.0f;
+            draw_mini_calendar_tile(ctx, tile_r, cal.month_short, cal.day_num, ctx.is_dense ? 11.0f : 13.0f, tile_rad);
+
+            const float tx0 = tile_r.right + 8.5f;
             const float tx1 = r.right - pad_x;
-            const float top_p = ctx.is_dense ? 2.0f : 4.5f;
-            const float bot_p = ctx.is_dense ? 2.0f : 3.5f;
+            const float top_p = ctx.is_dense ? 2.5f : 5.0f;
+            const float bot_p = ctx.is_dense ? 2.0f : 4.5f;
             const bool has_live_agenda = !snap.secondary_text.empty()
                 && snap.secondary_text.rfind("Week ", 0) != 0
                 && snap.secondary_text.rfind("Minggu ", 0) != 0;
             const std::string& sub_label = has_live_agenda ? snap.secondary_text : cal.secondary_text;
-            mod_draw_text(ctx, cal.primary_text, D2D1::RectF(tx0, r.top + top_p, tx1, cy + 1.0f), 11.5f, DWRITE_FONT_WEIGHT_BOLD, ctx.ink_col);
-            mod_draw_text(ctx, sub_label, D2D1::RectF(tx0, cy - 0.5f, tx1, r.bottom - bot_p), 9.5f, DWRITE_FONT_WEIGHT_REGULAR, ctx.sub_col);
+
+            mod_draw_text(ctx, cal.primary_text, D2D1::RectF(tx0, r.top + top_p, tx1, cy + 0.5f), ctx.is_dense ? 10.8f : 11.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, ctx.ink_col);
+
+            // Small color-coded indicator dot before countdown/event text
+            const bool is_empty_sub = (sub_label == "No events" || sub_label == "Tidak ada acara");
+            const bool has_clock_time = (sub_label.find(':') != std::string::npos);
+            D2D1_COLOR_F dot_c = is_empty_sub
+                ? ctx.sub_col
+                : (has_clock_time ? (ctx.is_follow_light ? mod_rgb(0x2563eb) : mod_rgb(0x60a5fa))
+                                  : (ctx.is_follow_light ? mod_rgb(0xe11d48) : mod_rgb(0xfb7185)));
+            if (is_empty_sub) dot_c.a *= 0.55f;
+            const float sub_cy = (cy + r.bottom - bot_p) * 0.5f;
+            winrt::com_ptr<ID2D1SolidColorBrush> dot_br;
+            if (SUCCEEDED(ctx.dc->CreateSolidColorBrush(dot_c, dot_br.put())) && dot_br) {
+                ctx.dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(tx0 + 2.4f, sub_cy), 2.1f, 2.1f), dot_br.get());
+            }
+            mod_draw_text(ctx, sub_label, D2D1::RectF(tx0 + 8.0f, cy - 0.5f, tx1, r.bottom - bot_p), ctx.is_dense ? 9.0f : 9.6f, DWRITE_FONT_WEIGHT_MEDIUM, ctx.sub_col);
         }
         return true;
     }

@@ -863,6 +863,7 @@ void NativeFlyoutWindow::open(
         popover_state_.mini_cal_year = 0;
         popover_state_.mini_cal_month = 0;
         popover_state_.mini_cal_selected_day = 0;
+        popover_state_.mini_cal_page = 0;
     }
     start_state_.ctx_menu.visible = false;
     search_state_.ctx_menu.visible = false;
@@ -879,7 +880,7 @@ void NativeFlyoutWindow::open(
     float dw = 360.0f;
     float dh = 420.0f;
     if (target == FlyoutTarget::CatalogModule) {
-        get_catalog_popover_size(canonicalize_catalog_module_id(module_id), dw, dh);
+        get_catalog_popover_size_for_state(canonicalize_catalog_module_id(module_id), popover_state_, dw, dh);
     } else {
         get_flyout_default_size(target, module_id, qs_state_.has_media, dw, dh);
     }
@@ -1130,6 +1131,34 @@ void NativeFlyoutWindow::ensure_surface_and_backdrop() {
         apply_backdrop_brushes();
     } catch (...) {
     }
+}
+
+void NativeFlyoutWindow::sync_dynamic_popover_size() {
+    if (!hwnd_ || !visible_ || closing_ || active_target_ != FlyoutTarget::CatalogModule) return;
+    float dw = placement_.log_w;
+    float dh = placement_.log_h;
+    get_catalog_popover_size_for_state(canonicalize_catalog_module_id(active_module_id_), popover_state_, dw, dh);
+    if (std::abs(dw - placement_.log_w) <= 0.5f && std::abs(dh - placement_.log_h) <= 0.5f) return;
+
+    const float dpr = std::max(1.0f, active_mon_.dpi_scale);
+    RectF work_css{
+        static_cast<float>(active_mon_.work_area.left) / dpr,
+        static_cast<float>(active_mon_.work_area.top) / dpr,
+        static_cast<float>(active_mon_.work_area.width()) / dpr,
+        static_cast<float>(active_mon_.work_area.height()) / dpr,
+    };
+    placement_ = compute_flyout_placement(
+        cfg_.position, dw, dh, work_css,
+        has_last_trigger_ ? &last_trigger_css_ : nullptr,
+        dpr
+    );
+    SetWindowPos(
+        hwnd_, HWND_TOPMOST,
+        placement_.phys_x, placement_.phys_y,
+        placement_.phys_w, placement_.phys_h,
+        SWP_NOACTIVATE
+    );
+    ensure_surface_and_backdrop();
 }
 
 void NativeFlyoutWindow::render_content() {
@@ -1713,7 +1742,10 @@ LRESULT NativeFlyoutWindow::handle_message(HWND hwnd, UINT msg, WPARAM wp, LPARA
                 auto cb = controls_[static_cast<size_t>(idx)].on_click;
                 if (cb) cb();
             }
-            if (visible_ && !closing_) render_content();
+            if (visible_ && !closing_) {
+                sync_dynamic_popover_size();
+                render_content();
+            }
             return 0;
         }
 
@@ -1730,8 +1762,20 @@ LRESULT NativeFlyoutWindow::handle_message(HWND hwnd, UINT msg, WPARAM wp, LPARA
         }
 
         case WM_MOUSEWHEEL: {
+            short delta = GET_WHEEL_DELTA_WPARAM(wp);
+            if (active_target_ == FlyoutTarget::CatalogModule
+                && canonicalize_catalog_module_id(active_module_id_) == "kalender_mini") {
+                int total_pages = mini_calendar_total_pages(popover_state_);
+                if (total_pages > 1 && delta != 0) {
+                    int next_p = std::clamp(popover_state_.mini_cal_page + (delta < 0 ? 1 : -1), 0, total_pages - 1);
+                    if (next_p != popover_state_.mini_cal_page) {
+                        popover_state_.mini_cal_page = next_p;
+                        render_content();
+                    }
+                }
+                return 0;
+            }
             if (max_scroll_y_ > 0.5f) {
-                short delta = GET_WHEEL_DELTA_WPARAM(wp);
                 scroll_y_ = std::clamp(scroll_y_ - (static_cast<float>(delta) / 120.0f) * 34.0f, 0.0f, max_scroll_y_);
                 render_content();
             }

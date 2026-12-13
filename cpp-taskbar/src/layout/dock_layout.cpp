@@ -1,7 +1,9 @@
 #include "layout/dock_layout.h"
+#include "core/i18n.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace gili {
 
@@ -310,25 +312,25 @@ DockLayoutResult compute_dock_layout(
 
     auto append_builtin_slot = [&](const std::string& id, int grp, const std::string& fwz, int slot_idx, bool& apps_emitted) {
         if (id == "startSearch") {
-            entries.push_back({ DockElementKind::StartButton, "start", slot_sz, slot_sz, -1, slot_idx, false, "Start", false, grp, fwz });
-            entries.push_back({ DockElementKind::SearchButton, "search", slot_sz, slot_sz, -1, slot_idx, false, "Search", false, grp, fwz });
+            entries.push_back({ DockElementKind::StartButton, "start", slot_sz, slot_sz, -1, slot_idx, false, tr("Mulai", "Start"), false, grp, fwz });
+            entries.push_back({ DockElementKind::SearchButton, "search", slot_sz, slot_sz, -1, slot_idx, false, tr("Cari", "Search"), false, grp, fwz });
         } else if (id == "pinnedApps" || id == "runningApps") {
             if (!apps_emitted) {
                 apps_emitted = true;
                 append_apps_entries(grp, fwz, slot_idx);
             }
         } else if (id == "hiddenTray") {
-            entries.push_back({ DockElementKind::HiddenTrayButton, "hiddenTray", is_vert ? slot_sz : 28.0f, is_vert ? 28.0f : slot_sz, -1, slot_idx, false, "Hidden icons", false, grp, fwz });
+            entries.push_back({ DockElementKind::HiddenTrayButton, "hiddenTray", is_vert ? slot_sz : 28.0f, is_vert ? 28.0f : slot_sz, -1, slot_idx, false, tr("Ikon tersembunyi", "Hidden icons"), false, grp, fwz });
         } else if (id == "systemIcons") {
-            entries.push_back({ DockElementKind::WifiButton, "wifi", is_vert ? slot_sz : 24.0f, is_vert ? 24.0f : slot_sz, -1, slot_idx, false, "Quick Settings", false, grp, fwz });
+            entries.push_back({ DockElementKind::WifiButton, "wifi", is_vert ? slot_sz : 24.0f, is_vert ? 24.0f : slot_sz, -1, slot_idx, false, tr("Pengaturan Cepat", "Quick Settings"), false, grp, fwz });
             entries.push_back({ DockElementKind::VolumeButton, "volume", is_vert ? slot_sz : 24.0f, is_vert ? 24.0f : slot_sz, -1, slot_idx, false, "Volume", false, grp, fwz });
             float bat_main = is_vert ? (telemetry.battery_present ? 34.0f : 28.0f) : (telemetry.battery_present ? 58.0f : 44.0f);
-            entries.push_back({ DockElementKind::BatteryButton, "battery", bat_main, slot_sz, -1, slot_idx, false, "Power & Battery", false, grp, fwz });
+            entries.push_back({ DockElementKind::BatteryButton, "battery", bat_main, slot_sz, -1, slot_idx, false, tr("Daya & Baterai", "Power & Battery"), false, grp, fwz });
         } else if (id == "notifications") {
-            entries.push_back({ DockElementKind::NotificationsButton, "notifications", is_vert ? slot_sz : 28.0f, is_vert ? 28.0f : slot_sz, -1, slot_idx, false, "Notifications", telemetry.unread_notifs > 0, grp, fwz });
+            entries.push_back({ DockElementKind::NotificationsButton, "notifications", is_vert ? slot_sz : 28.0f, is_vert ? 28.0f : slot_sz, -1, slot_idx, false, tr("Notifikasi", "Notifications"), telemetry.unread_notifs > 0, grp, fwz });
         } else if (id == "clockDate") {
             float clk_main = is_vert ? 38.0f : (cfg.clock_24h ? 62.0f : 74.0f);
-            entries.push_back({ DockElementKind::ClockDateButton, "clockDate", clk_main, slot_sz, -1, slot_idx, false, "Clock & Calendar", false, grp, fwz });
+            entries.push_back({ DockElementKind::ClockDateButton, "clockDate", clk_main, slot_sz, -1, slot_idx, false, tr("Jam & Kalender", "Clock & Calendar"), false, grp, fwz });
         }
     };
 
@@ -358,9 +360,22 @@ DockLayoutResult compute_dock_layout(
             const auto* theme = find_catalog_module_theme(cid);
             const bool is_pill = (!is_vert && m.view == "full");
             const float main_span = measure_catalog_module_width(cid, is_pill, mod_sz, is_vert, snap);
-            std::string tip = (snap && !snap->tooltip.empty())
-                ? snap->tooltip
-                : (theme ? std::string(theme->name) : cid);
+            std::string tip;
+            if (snap && !snap->tooltip.empty() && cid != "pomodoro") {
+                tip = tr_live_text(snap->tooltip);
+                if (theme && !is_id_ui() && tip.rfind(theme->name, 0) == 0) {
+                    tip.replace(0, std::strlen(theme->name), theme->name_en);
+                } else if (theme && is_id_ui() && tip.rfind(theme->name_en, 0) == 0) {
+                    tip.replace(0, std::strlen(theme->name_en), theme->name);
+                }
+            } else if (theme) {
+                tip = localized_catalog_module_name(*theme);
+                if (cid == "pomodoro" && snap && !snap->primary_text.empty()) {
+                    tip += ": " + snap->primary_text;
+                }
+            } else {
+                tip = cid;
+            }
             bool active = snap ? snap->active : false;
             entries.push_back({
                 DockElementKind::CatalogModule,

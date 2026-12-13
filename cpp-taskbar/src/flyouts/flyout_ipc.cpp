@@ -327,7 +327,9 @@ void NativeFlyoutWindow::apply_flyout_data_json(const std::string& target_str, c
                     }
                 }
             }
+            popover_state_.mini_cal_page = 0;
             if (visible_ && active_target_ == FlyoutTarget::CatalogModule) {
+                sync_dynamic_popover_size();
                 render_content();
             }
         }
