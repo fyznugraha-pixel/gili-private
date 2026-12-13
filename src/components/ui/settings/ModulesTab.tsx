@@ -1,4 +1,6 @@
 import React, { useState, useEffect } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { Volume2, ClipboardList, Timer, ScanText } from "lucide-react";
 import { SettingRow } from "./SettingRow";
 import { IosSwitch } from "../../ios/IosSwitch";
@@ -46,9 +48,30 @@ export const ModulesTab: React.FC<ModulesTabProps> = ({
   });
 
   useEffect(() => {
-    return listenCrossWindowEvent("gili_pomodoro_settings_updated", () => {
+    const unsubLocal = listenCrossWindowEvent("gili_pomodoro_settings_updated", () => {
       setPomodoroIdle(loadPomodoroSettings().showIdleTimer);
     });
+    const unlistenNative = listen<{ section?: string; payload?: { showIdleTimer?: boolean; show_idle_timer?: boolean } }>(
+      "notch-sidecar-action",
+      (event) => {
+        if (event.payload?.section !== "pomodoro") return;
+        const p = event.payload.payload;
+        const nextVal =
+          typeof p?.showIdleTimer === "boolean"
+            ? p.showIdleTimer
+            : typeof p?.show_idle_timer === "boolean"
+            ? p.show_idle_timer
+            : null;
+        if (nextVal !== null) {
+          setPomodoroIdle(nextVal);
+          savePomodoroSettings({ ...loadPomodoroSettings(), showIdleTimer: nextVal });
+        }
+      }
+    );
+    return () => {
+      unsubLocal();
+      unlistenNative.then((fn) => fn()).catch(() => {});
+    };
   }, []);
 
   const handleTogglePomodoroIdle = () => {
@@ -57,6 +80,9 @@ export const ModulesTab: React.FC<ModulesTabProps> = ({
     const curr = loadPomodoroSettings();
     savePomodoroSettings({ ...curr, showIdleTimer: next });
     emitCrossWindowEvent("gili_pomodoro_settings_updated");
+    invoke("broadcast_settings_sync", {
+      payload: { type: "pomodoro_settings", data: { showIdleTimer: next } },
+    }).catch(() => {});
   };
 
   return (

@@ -11,12 +11,38 @@ static WEATHER_FORCE_REFRESH: AtomicBool = AtomicBool::new(false);
 static SHORTCUTS_SUSPENDED: AtomicBool = AtomicBool::new(false);
 static SHORTCUT_STATUSES: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
 static CACHED_GEO: OnceLock<Mutex<Option<(String, (String, f64, f64))>>> = OnceLock::new();
+static CACHED_GEO_COUNTRY: OnceLock<Mutex<Option<(String, String)>>> = OnceLock::new();
 static CACHED_WEATHER_SNAP: OnceLock<Mutex<Option<Value>>> = OnceLock::new();
 
 pub fn invalidate_geo_cache() {
     if let Some(slot) = CACHED_GEO.get() {
         *slot.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
+    if let Some(slot) = CACHED_GEO_COUNTRY.get() {
+        *slot.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+}
+
+pub fn get_cached_geo_country() -> (String, String) {
+    CACHED_GEO_COUNTRY
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+        .unwrap_or_else(|| ("ID".to_string(), "Indonesia".to_string()))
+}
+
+pub fn resolve_geo_country_now() -> (String, String) {
+    if let Some(cached) = CACHED_GEO_COUNTRY
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+    {
+        return cached;
+    }
+    let _ = resolve_geo_location();
+    get_cached_geo_country()
 }
 
 pub fn get_cached_weather_for_standby() -> Value {
@@ -45,6 +71,27 @@ pub fn get_prayer_snapshot_for_standby(completed_mask: u8) -> Value {
         .as_ref()
         .map(|(_, coords)| coords.clone())
         .unwrap_or_else(|| ("Jakarta".to_string(), -6.2088, 106.8456));
+    let stores = crate::native_stores::get_stores_snapshot();
+    let pr_store = &stores.prayer;
+    let custom_city_enabled = pr_store
+        .get("isCustomCity")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let custom_city_name = pr_store
+        .get("cityName")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| s.trim().to_string());
+    let city_offset_min = if custom_city_enabled {
+        pr_store.get("cityOffsetMin").and_then(|v| v.as_i64()).unwrap_or(0) as i32
+    } else {
+        0
+    };
+    let effective_city = if custom_city_enabled {
+        custom_city_name.as_deref().unwrap_or(&geo.0)
+    } else {
+        &geo.0
+    };
     let st = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
     let empty_holidays = std::path::PathBuf::new();
     let hijri = gili_widgets::providers::prayer_calc::build_hijri_holiday_snapshot(
@@ -55,7 +102,7 @@ pub fn get_prayer_snapshot_for_standby(completed_mask: u8) -> Value {
         &empty_holidays,
     );
     let snap = gili_widgets::providers::prayer_calc::build_prayer_snapshot(
-        &geo.0,
+        effective_city,
         geo.1,
         geo.2,
         local_tz_offset_hours(),
@@ -71,11 +118,11 @@ pub fn get_prayer_snapshot_for_standby(completed_mask: u8) -> Value {
         "hijriDate": hijri.hijri_formatted,
         "completedMask": completed_mask,
         "timings": {
-            "Fajr": snap.times.subuh,
-            "Dhuhr": snap.times.dzuhur,
-            "Asr": snap.times.ashar,
-            "Maghrib": snap.times.maghrib,
-            "Isha": snap.times.isya,
+            "Fajr": apply_hhmm_offset(&snap.times.subuh, city_offset_min),
+            "Dhuhr": apply_hhmm_offset(&snap.times.dzuhur, city_offset_min),
+            "Asr": apply_hhmm_offset(&snap.times.ashar, city_offset_min),
+            "Maghrib": apply_hhmm_offset(&snap.times.maghrib, city_offset_min),
+            "Isha": apply_hhmm_offset(&snap.times.isya, city_offset_min),
         }
     })
 }
@@ -557,6 +604,24 @@ fn resolve_geo_location() -> (String, f64, f64) {
                         let name = first.get("name").and_then(|x| x.as_str()).unwrap_or(custom_city.trim()).to_string();
                         let lat = first.get("latitude").and_then(|x| x.as_f64()).unwrap_or(-6.2088);
                         let lon = first.get("longitude").and_then(|x| x.as_f64()).unwrap_or(106.8456);
+                        let cc = first
+                            .get("country_code")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("ID")
+                            .trim()
+                            .to_ascii_uppercase();
+                        let cname = first
+                            .get("country")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or(&cc)
+                            .trim()
+                            .to_string();
+                        if cc.len() == 2 {
+                            *CACHED_GEO_COUNTRY
+                                .get_or_init(|| Mutex::new(None))
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner()) = Some((cc, cname));
+                        }
                         let resolved = (name, lat, lon);
                         *slot.lock().unwrap_or_else(|e| e.into_inner()) =
                             Some((cache_key, resolved.clone()));
@@ -568,6 +633,7 @@ fn resolve_geo_location() -> (String, f64, f64) {
         }
     }
 
+    let mut resolved_country: Option<(String, String)> = None;
     let resolved = ureq::get("https://get.geojs.io/v1/ip/geo.json")
         .timeout(Duration::from_secs(5))
         .call()
@@ -578,9 +644,28 @@ fn resolve_geo_location() -> (String, f64, f64) {
             let city = v.get("city").and_then(|x| x.as_str()).unwrap_or("Jakarta").to_string();
             let lat = v.get("latitude").and_then(|x| x.as_str()).and_then(|s| s.parse::<f64>().ok())?;
             let lon = v.get("longitude").and_then(|x| x.as_str()).and_then(|s| s.parse::<f64>().ok())?;
+            if let Some(cc_raw) = v.get("country_code").and_then(|x| x.as_str()) {
+                let cc = cc_raw.trim().to_ascii_uppercase();
+                if cc.len() == 2 {
+                    let cname = v
+                        .get("country")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or(&cc)
+                        .trim()
+                        .to_string();
+                    resolved_country = Some((cc, cname));
+                }
+            }
             Some((city, lat, lon))
         })
         .unwrap_or_else(|| ("Jakarta".to_string(), -6.2088, 106.8456));
+
+    if let Some(country) = resolved_country {
+        *CACHED_GEO_COUNTRY
+            .get_or_init(|| Mutex::new(None))
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(country);
+    }
 
     *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some((cache_key, resolved.clone()));
     crate::desktop_widgets_bridge::sync_native_geo_to_widgets(&resolved.0, resolved.1, resolved.2);
@@ -658,6 +743,7 @@ fn fetch_and_push_weather(city: &str, lat: f64, lon: f64) -> bool {
         "badgeText": city,
         "activeIndex": code
     })]);
+    crate::standby_window::native_bridge::push_native_standby_data_now();
     true
 }
 
@@ -1011,7 +1097,7 @@ fn sync_prayer_and_check_alerts(
                     "isPrayerTime": false,
                     "prayerIndex": idx,
                     "minutesLeft": diff,
-                    "durationMs": 7000,
+                    "durationMs": 15000,
                 }));
                 play_system_cue("reminder");
             }
@@ -1023,7 +1109,7 @@ fn sync_prayer_and_check_alerts(
                     "isPrayerTime": true,
                     "prayerIndex": idx,
                     "minutesLeft": 0,
-                    "durationMs": 12000,
+                    "durationMs": 180000,
                 }));
                 if adzan_vol > 0.0 {
                     crate::native_audio::play_cue("adzan", Some(adzan_vol));

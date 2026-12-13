@@ -6,7 +6,8 @@ use std::time::Duration;
 
 pub const ICAL_CRED_TARGET: &str = "GiliNotch/DesktopWidget/ical_url";
 const MAX_ICS_BYTES: u64 = 4 * 1024 * 1024;
-const MAX_EVENTS_OUT: usize = 128;
+const MAX_EVENTS_OUT: usize = 256;
+const MAX_MULTIDAY_SPAN: i64 = 14;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct IcalFeedSnapshot {
@@ -241,7 +242,26 @@ fn parse_tzid_utc_offset_mins(params_upper: &str) -> Option<i32> {
             return Some(sign * (hh * 60 + mm));
         }
     }
-    None
+    // Common IANA timezone identifiers used by Google Calendar / Apple iCloud / Outlook
+    match raw {
+        "ASIA/JAKARTA" | "ASIA/PONTIANAK" | "ASIA/BANGKOK" | "ASIA/HO_CHI_MINH" | "ASIA/SAIGON" => Some(420),
+        "ASIA/MAKASSAR" | "ASIA/SINGAPORE" | "ASIA/KUALA_LUMPUR" | "ASIA/MANILA" | "ASIA/SHANGHAI" | "ASIA/HONG_KONG" | "ASIA/TAIPEI" | "AUSTRALIA/PERTH" => Some(480),
+        "ASIA/JAYAPURA" | "ASIA/TOKYO" | "ASIA/SEOUL" => Some(540),
+        "ASIA/KOLKATA" | "ASIA/CALCUTTA" => Some(330),
+        "ASIA/DUBAI" | "ASIA/MUSCAT" => Some(240),
+        "ASIA/RIYADH" | "ASIA/QATAR" | "EUROPE/ISTANBUL" | "EUROPE/MOSCOW" => Some(180),
+        "EUROPE/LONDON" => Some(0),
+        "EUROPE/PARIS" | "EUROPE/BERLIN" | "EUROPE/AMSTERDAM" | "EUROPE/MADRID" | "EUROPE/ROME" | "EUROPE/ZURICH" => Some(60),
+        "EUROPE/ATHENS" | "EUROPE/HELSINKI" | "AFRICA/CAIRO" => Some(120),
+        "AMERICA/NEW_YORK" | "AMERICA/TORONTO" => Some(-300),
+        "AMERICA/CHICAGO" | "AMERICA/MEXICO_CITY" => Some(-360),
+        "AMERICA/DENVER" => Some(-420),
+        "AMERICA/LOS_ANGELES" | "AMERICA/VANCOUVER" => Some(-480),
+        "AMERICA/SAO_PAULO" => Some(-180),
+        "AUSTRALIA/SYDNEY" | "AUSTRALIA/MELBOURNE" | "AUSTRALIA/BRISBANE" => Some(600),
+        "PACIFIC/AUCKLAND" => Some(720),
+        _ => None,
+    }
 }
 
 fn split_ics_line_quote_aware(line: &str) -> Option<(&str, &str)> {
@@ -350,10 +370,16 @@ fn parse_byday_code(code: &str) -> Option<u8> {
 
 #[derive(Default)]
 struct RawVEvent {
+    uid: String,
     summary: String,
     dtstart_params: String,
     dtstart_val: String,
+    dtend_params: String,
+    dtend_val: String,
+    recurrence_id_params: String,
+    recurrence_id_val: String,
     rrule: Option<String>,
+    rdates: Vec<(String, String)>,
     exdates: Vec<(String, String)>,
     cancelled: bool,
 }
@@ -549,16 +575,33 @@ fn expand_rrule_days(
     days
 }
 
-/// Parses an RFC 5545 `.ics` calendar string into sorted `AgendaItem`s around `today_ymd`.
+/// Parses an RFC 5545 `.ics` calendar string into sorted `AgendaItem`s around `today_ymd`
+/// (from 7 days prior through 120 days ahead so both current and upcoming months are covered).
 pub fn parse_ics_events(
     ics_text: &str,
     today_ymd: (i32, u32, u32),
     tz_offset_mins: i32,
 ) -> Vec<AgendaItem> {
     let today_serial = days_from_civil(today_ymd.0, today_ymd.1, today_ymd.2);
-    let win_start = today_serial - 3;
-    let win_end = today_serial + 45;
+    parse_ics_events_in_window(
+        ics_text,
+        today_serial - 3,
+        today_serial + 120,
+        tz_offset_mins,
+        MAX_EVENTS_OUT,
+    )
+}
 
+/// Parses an RFC 5545 `.ics` calendar string into sorted `AgendaItem`s strictly within
+/// `[win_start, win_end]` (inclusive civil day serials), expanding RRULE, RDATE, multi-day
+/// DTEND spans, and RECURRENCE-ID overrides.
+pub fn parse_ics_events_in_window(
+    ics_text: &str,
+    win_start: i64,
+    win_end: i64,
+    tz_offset_mins: i32,
+    max_events: usize,
+) -> Vec<AgendaItem> {
     let mut raw_events: Vec<RawVEvent> = Vec::new();
     let mut current: Option<RawVEvent> = None;
     let mut in_valarm = false;
@@ -572,7 +615,7 @@ pub fn parse_ics_events(
         if line.eq_ignore_ascii_case("END:VEVENT") {
             in_valarm = false;
             if let Some(ev) = current.take() {
-                if !ev.cancelled && !ev.summary.is_empty() && !ev.dtstart_val.is_empty() {
+                if !ev.dtstart_val.is_empty() && (!ev.summary.is_empty() || !ev.recurrence_id_val.is_empty()) {
                     raw_events.push(ev);
                 }
             }
@@ -600,12 +643,22 @@ pub fn parse_ics_events(
         let params_upper = params_raw.to_ascii_uppercase();
 
         match name.as_str() {
+            "UID" => ev.uid = val.trim().to_string(),
             "SUMMARY" => ev.summary = unescape_ics_text(val),
             "DTSTART" => {
                 ev.dtstart_params = params_upper;
                 ev.dtstart_val = val.trim().to_string();
             }
+            "DTEND" => {
+                ev.dtend_params = params_upper;
+                ev.dtend_val = val.trim().to_string();
+            }
+            "RECURRENCE-ID" => {
+                ev.recurrence_id_params = params_upper;
+                ev.recurrence_id_val = val.trim().to_string();
+            }
             "RRULE" => ev.rrule = Some(val.trim().to_string()),
+            "RDATE" => ev.rdates.push((params_upper, val.trim().to_string())),
             "EXDATE" => ev.exdates.push((params_upper, val.trim().to_string())),
             "STATUS" => {
                 if val.trim().eq_ignore_ascii_case("CANCELLED") {
@@ -616,14 +669,49 @@ pub fn parse_ics_events(
         }
     }
 
+    // Track (UID, original_day_serial) overridden or cancelled by a RECURRENCE-ID VEVENT
+    let mut overridden_instances: HashSet<(String, i64)> = HashSet::new();
+    for ev in &raw_events {
+        if !ev.uid.is_empty() && !ev.recurrence_id_val.is_empty() {
+            if let Some(rec_dt) =
+                parse_ics_datetime(&ev.recurrence_id_params, &ev.recurrence_id_val, tz_offset_mins)
+            {
+                overridden_instances.insert((ev.uid.clone(), rec_dt.day_serial));
+            }
+        }
+    }
+
     // Tuple: (date_key, sort_time, display_time, title)
     let mut collected: BTreeSet<(String, String, String, String)> = BTreeSet::new();
 
     for ev in raw_events {
+        if ev.cancelled || ev.summary.is_empty() {
+            continue;
+        }
         let Some(dtstart) = parse_ics_datetime(&ev.dtstart_params, &ev.dtstart_val, tz_offset_mins)
         else {
             continue;
         };
+
+        // Compute multi-day span in days (RFC 5545 DTEND is exclusive for VALUE=DATE and midnight endings)
+        let span_days: i64 = if !ev.dtend_val.is_empty() {
+            if let Some(dtend) = parse_ics_datetime(&ev.dtend_params, &ev.dtend_val, tz_offset_mins)
+            {
+                let raw_diff = dtend.day_serial - dtstart.day_serial;
+                if raw_diff <= 0 {
+                    1
+                } else {
+                    let exclusive_end = dtend.hhmm.is_none() || dtend.hhmm == Some((0, 0));
+                    let inclusive_days = if exclusive_end { raw_diff } else { raw_diff + 1 };
+                    inclusive_days.clamp(1, MAX_MULTIDAY_SPAN)
+                }
+            } else {
+                1
+            }
+        } else {
+            1
+        };
+
         let mut excluded_days: HashSet<i64> = HashSet::new();
         for (ex_params, ex_vals) in &ev.exdates {
             for item in ex_vals.split(',') {
@@ -633,9 +721,9 @@ pub fn parse_ics_events(
             }
         }
 
-        let occ_days = if let Some(ref rrule) = ev.rrule {
-            // If UTC/TZID conversion shifted DTSTART across midnight into a different local weekday,
-            // shift WEEKLY BYDAY offsets by the same day delta so recurring occurrences stay aligned.
+        // Expand search window backwards by (span_days - 1) so multi-day events starting just before win_start still appear
+        let eff_win_start = win_start - (span_days - 1);
+        let mut occ_days: Vec<i64> = if let Some(ref rrule) = ev.rrule {
             let raw_src_day = parse_ics_datetime(&ev.dtstart_params, &ev.dtstart_val, 0)
                 .map(|d| d.day_serial);
             let shifted_by_tz = ev.dtstart_val.ends_with('Z')
@@ -649,7 +737,6 @@ pub fn parse_ics_events(
                 0
             };
             if day_delta != 0 {
-                // Expand in original calendar day space, then shift each occurrence by day_delta
                 let src_start = ParsedIcsDt {
                     day_serial: dtstart.day_serial - day_delta,
                     ymd: civil_from_days(dtstart.day_serial - day_delta),
@@ -659,21 +746,32 @@ pub fn parse_ics_events(
                     src_start,
                     rrule,
                     tz_offset_mins,
-                    win_start - day_delta,
+                    eff_win_start - day_delta,
                     win_end - day_delta,
                 )
                 .into_iter()
                 .map(|d| d + day_delta)
                 .collect()
             } else {
-                expand_rrule_days(dtstart, rrule, tz_offset_mins, win_start, win_end)
+                expand_rrule_days(dtstart, rrule, tz_offset_mins, eff_win_start, win_end)
             }
-        } else if dtstart.day_serial >= win_start && dtstart.day_serial <= win_end {
+        } else if dtstart.day_serial >= eff_win_start && dtstart.day_serial <= win_end {
             vec![dtstart.day_serial]
         } else {
             Vec::new()
         };
 
+        for (r_params, r_vals) in &ev.rdates {
+            for item in r_vals.split(',') {
+                if let Some(rd) = parse_ics_datetime(r_params, item, tz_offset_mins) {
+                    if rd.day_serial >= eff_win_start && rd.day_serial <= win_end {
+                        occ_days.push(rd.day_serial);
+                    }
+                }
+            }
+        }
+
+        let is_master_series = ev.recurrence_id_val.is_empty() && !ev.uid.is_empty();
         let (sort_time, display_time) = match dtstart.hhmm {
             Some((hh, mm)) => {
                 let t = format!("{hh:02}:{mm:02}");
@@ -682,19 +780,33 @@ pub fn parse_ics_events(
             None => ("00:00_ALLDAY".to_string(), "all_day".to_string()),
         };
 
-        for day_serial in occ_days {
-            if excluded_days.contains(&day_serial) {
+        for start_day in occ_days {
+            if excluded_days.contains(&start_day) {
                 continue;
             }
-            let (y, m, d) = civil_from_days(day_serial);
-            let date_key = format!("{y:04}-{m:02}-{d:02}");
-            collected.insert((date_key, sort_time.clone(), display_time.clone(), ev.summary.clone()));
+            if is_master_series && overridden_instances.contains(&(ev.uid.clone(), start_day)) {
+                continue;
+            }
+            for offset in 0..span_days {
+                let day_serial = start_day + offset;
+                if day_serial < win_start || day_serial > win_end {
+                    continue;
+                }
+                let (y, m, d) = civil_from_days(day_serial);
+                let date_key = format!("{y:04}-{m:02}-{d:02}");
+                let (s_time, d_time) = if offset == 0 {
+                    (sort_time.clone(), display_time.clone())
+                } else {
+                    ("00:00_ALLDAY".to_string(), "all_day".to_string())
+                };
+                collected.insert((date_key, s_time, d_time, ev.summary.clone()));
+            }
         }
     }
 
     collected
         .into_iter()
-        .take(MAX_EVENTS_OUT)
+        .take(max_events.max(1))
         .enumerate()
         .map(|(i, (date_key, _, time, title))| AgendaItem {
             id: format!("ical_{i}"),
@@ -826,5 +938,56 @@ mod tests {
         assert_eq!(standups.len(), 1);
         assert_eq!(standups[0].date_key.as_deref(), Some("2026-11-21"));
         assert_eq!(standups[0].time, "09:30");
+    }
+
+    #[test]
+    fn ics_parser_handles_multiday_recurrence_override_and_next_month_horizon() {
+        let sample = concat!(
+            "BEGIN:VCALENDAR\r\n",
+            "VERSION:2.0\r\n",
+            "BEGIN:VEVENT\r\n",
+            "UID:trip-1\r\n",
+            "SUMMARY:Company Retreat\r\n",
+            "DTSTART;VALUE=DATE:20270110\r\n",
+            "DTEND;VALUE=DATE:20270113\r\n",
+            "END:VEVENT\r\n",
+            "BEGIN:VEVENT\r\n",
+            "UID:sync-1\r\n",
+            "SUMMARY:Design Review\r\n",
+            "DTSTART;TZID=Asia/Tokyo:20270105T100000\r\n",
+            "RRULE:FREQ=WEEKLY;COUNT=2\r\n",
+            "END:VEVENT\r\n",
+            "BEGIN:VEVENT\r\n",
+            "UID:sync-1\r\n",
+            "RECURRENCE-ID;TZID=Asia/Tokyo:20270112T100000\r\n",
+            "SUMMARY:Design Review Moved\r\n",
+            "DTSTART;TZID=Asia/Tokyo:20270113T110000\r\n",
+            "END:VEVENT\r\n",
+            "END:VCALENDAR\r\n",
+        );
+
+        // Today is Dec 13, 2026 (UTC+7); events are in Jan 2027 (+30..+45+ days)
+        let events = parse_ics_events(sample, (2026, 12, 13), 420);
+        let retreat_days: Vec<_> = events
+            .iter()
+            .filter(|e| e.title == "Company Retreat")
+            .filter_map(|e| e.date_key.as_deref())
+            .collect();
+        assert_eq!(retreat_days, vec!["2027-01-10", "2027-01-11", "2027-01-12"]);
+
+        // Tokyo (UTC+9) 10:00 -> Jakarta (UTC+7) 08:00; Jan 12 overridden to Jan 13 09:00
+        assert!(events.iter().any(|e| {
+            e.title == "Design Review"
+                && e.date_key.as_deref() == Some("2027-01-05")
+                && e.time == "08:00"
+        }));
+        assert!(!events.iter().any(|e| {
+            e.title == "Design Review" && e.date_key.as_deref() == Some("2027-01-12")
+        }));
+        assert!(events.iter().any(|e| {
+            e.title == "Design Review Moved"
+                && e.date_key.as_deref() == Some("2027-01-13")
+                && e.time == "09:00"
+        }));
     }
 }

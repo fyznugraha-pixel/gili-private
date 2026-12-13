@@ -22,6 +22,7 @@ struct NotchSettingsState {
     int tab_size_idx = 1;             // 0:Compact, 1:Default, 2:Large
     int font_size_idx = 1;            // 0:Small, 1:Default, 2:Large
     bool follow_system_text_scale = true;
+    float system_text_scale = 1.0f;
 
     // Custom Color Pickers (AppearanceTab.tsx -> CustomColorPicker.tsx)
     NotchColorPickerState surface_picker{};
@@ -33,6 +34,7 @@ struct NotchSettingsState {
     bool auto_compact_maximized = false;
     bool sound_fx = true;
     bool clipboard_enabled = true;
+    bool ocr_enabled = false;
     bool media_enabled = true;
 
     // Weather Location (WeatherLocationSetting.tsx)

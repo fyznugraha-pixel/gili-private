@@ -120,13 +120,13 @@ NotchSurfaceMetrics compute_notch_surface_metrics(
 
 SpringParams notch_spring_params_for_speed(NotchAnimSpeed speed) {
     // Smooth: critically damped glide (0% overshoot)
-    // Normal: natural Dynamic Island feel with subtle gentle bounce (~3.8% overshoot)
-    // Bouncy: expressive playful spring (~13.5% overshoot)
+    // Normal: crisp Dynamic Island spring with subtle gentle bounce (~2% overshoot)
+    // Bouncy: expressive playful spring (~10% overshoot)
     switch (speed) {
         case NotchAnimSpeed::Smooth: return SpringParams{ 310.0f, 31.0f, 0.78f };
-        case NotchAnimSpeed::Bouncy: return SpringParams{ 295.0f, 16.5f, 0.80f };
+        case NotchAnimSpeed::Bouncy: return SpringParams{ 295.0f, 18.0f, 0.80f };
         case NotchAnimSpeed::Normal:
-        default:                     return SpringParams{ 305.0f, 22.0f, 0.76f };
+        default:                     return SpringParams{ 315.0f, 24.5f, 0.78f };
     }
 }
 

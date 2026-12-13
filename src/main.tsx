@@ -9,10 +9,25 @@ import "./App.css";
 import "./index.css";
 import { getLanguage } from "./services/languageStore";
 import { initStandbyDeepEcoGuard } from "./utils/standbyDeepEcoGuard";
+import { runLegacyLocalStorageMigration } from "./services/legacyLocalStorageMigrator";
+
+const isLegacyMigratorWindow =
+  typeof window !== "undefined" &&
+  ((window as any).__IS_LEGACY_MIGRATOR__ === true ||
+    (window as any).__TAURI_INTERNALS__?.metadata?.currentWindow?.label === "legacy_migrator" ||
+    window.location.search.includes("window=legacy_migrator"));
+
+const settingsWindowModulePromise =
+  typeof window !== "undefined" &&
+  ((window as any).__IS_SETTINGS_WINDOW__ === true ||
+    (window as any).__TAURI_INTERNALS__?.metadata?.currentWindow?.label === "settings" ||
+    window.location.search.includes("window=settings"))
+    ? import("./components/settingsWindow/SettingsWindowApp")
+    : null;
 
 const App = lazy(() => import("./App"));
 const SettingsWindowApp = lazy(() =>
-  import("./components/settingsWindow/SettingsWindowApp").then((m) => ({
+  (settingsWindowModulePromise ?? import("./components/settingsWindow/SettingsWindowApp")).then((m) => ({
     default: m.SettingsWindowApp,
   }))
 );
@@ -215,8 +230,12 @@ const isAiChatWindow = (() => {
   );
 })();
 
-if (!isStandbyWindow) {
-  initStandbyDeepEcoGuard();
+if (isLegacyMigratorWindow) {
+  runLegacyLocalStorageMigration();
+} else {
+  if (!isStandbyWindow) {
+    initStandbyDeepEcoGuard();
+  }
 }
 
 interface Props {
@@ -255,22 +274,24 @@ class RootErrorBoundary extends Component<Props, State> {
   }
 }
 
-ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
-  <RootErrorBoundary>
-    <Suspense fallback={null}>
-      {isRemovedLegacyTaskbarWindow ? null : isSettingsWindow ? (
-        <SettingsWindowApp />
-      ) : isMiniPlayerWindow ? (
-        <MiniPlayerApp />
-      ) : isLyricsShareWindow ? (
-        <LyricsShareWindowApp />
-      ) : isStandbyWindow ? (
-        <StandbyApp />
-      ) : isAiChatWindow ? (
-        <AiChatWindowApp />
-      ) : (
-        <App isSecondaryWindow={isSecondaryWindow} />
-      )}
-    </Suspense>
-  </RootErrorBoundary>
-);
+if (!isLegacyMigratorWindow) {
+  ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
+    <RootErrorBoundary>
+      <Suspense fallback={null}>
+        {isRemovedLegacyTaskbarWindow ? null : isSettingsWindow ? (
+          <SettingsWindowApp />
+        ) : isMiniPlayerWindow ? (
+          <MiniPlayerApp />
+        ) : isLyricsShareWindow ? (
+          <LyricsShareWindowApp />
+        ) : isStandbyWindow ? (
+          <StandbyApp />
+        ) : isAiChatWindow ? (
+          <AiChatWindowApp />
+        ) : (
+          <App isSecondaryWindow={isSecondaryWindow} />
+        )}
+      </Suspense>
+    </RootErrorBoundary>
+  );
+}

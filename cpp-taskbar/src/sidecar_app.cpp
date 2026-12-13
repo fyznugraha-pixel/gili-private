@@ -1262,6 +1262,19 @@ private:
         return controller_hwnd_ != nullptr;
     }
 
+    bool should_use_gili_flyout(FlyoutTarget ft) const {
+        if (!pipe_.is_connected()) return is_core_native_flyout(ft);
+        switch (ft) {
+            case FlyoutTarget::Start: return current_cfg_.use_gili_start;
+            case FlyoutTarget::Search: return current_cfg_.use_gili_search;
+            case FlyoutTarget::QuickSettings: return current_cfg_.use_gili_quick_settings;
+            case FlyoutTarget::Volume: return current_cfg_.use_gili_volume_output;
+            case FlyoutTarget::NotificationsCalendar: return current_cfg_.use_gili_notifications_calendar;
+            case FlyoutTarget::Tray: return current_cfg_.use_gili_tray;
+            default: return false;
+        }
+    }
+
     static bool is_core_native_flyout(FlyoutTarget ft) {
         return ft == FlyoutTarget::Start
             || ft == FlyoutTarget::Search
@@ -1368,7 +1381,7 @@ private:
                 std::string mod_id;
                 FlyoutTarget ft = parse_flyout_target(target, &mod_id);
                 const MonitorDescriptor live_mon = find_live_monitor(mon_id, mon_copy);
-                if (is_core_native_flyout(ft)) {
+                if (should_use_gili_flyout(ft)) {
                     if (!pipe_.is_connected()) {
                         flyout_.populate_standalone_demo_data(ft);
                     } else if (ft == FlyoutTarget::Start) {
@@ -1386,6 +1399,7 @@ private:
                         pipe_.send_line(build_flyout_request_data_message(target));
                     }
                 } else if (pipe_.is_connected()) {
+                    if (flyout_.is_visible()) flyout_.close(false);
                     pipe_.send_line(build_flyout_trigger_message(target, mon_id, trigger_rect, current_cfg_.position));
                 }
             };
@@ -1422,6 +1436,8 @@ private:
                             pipe_.send_line(build_flyout_request_data_message("module:kuota_ai"));
                         } else if (cid == "privasi_kamera_mic") {
                             pipe_.send_line(build_flyout_request_data_message("module:privasi_kamera_mic"));
+                        } else if (cid == "kalender_mini") {
+                            pipe_.send_line(build_flyout_request_data_message("module:kalender_mini"));
                         }
                     }
                     return;
@@ -1626,9 +1642,17 @@ private:
                     flyout_.apply_popover_store_json(parsed->flyout_data);
                     break;
                 case IncomingMsgType::NotchConfigSync: {
-                    last_notch_config_payload_ = parsed->notch_payload;
+                    const auto* cfg_obj = parsed->notch_payload.get("config");
+                    bool has_real_cfg = (cfg_obj && cfg_obj->is_object() && !cfg_obj->as_object().empty());
+                    if (has_real_cfg || !last_notch_config_payload_.is_object()) {
+                        last_notch_config_payload_ = parsed->notch_payload;
+                    } else if (const auto* stores_obj = parsed->notch_payload.get("stores"); stores_obj && stores_obj->is_object()) {
+                        JsonObject merged = last_notch_config_payload_.as_object();
+                        merged["stores"] = *stores_obj;
+                        last_notch_config_payload_ = JsonValue(std::move(merged));
+                    }
                     std::string next_target = active_notch_target_mon_;
-                    if (const auto* cfg_obj = parsed->notch_payload.get("config"); cfg_obj && cfg_obj->is_object()) {
+                    if (has_real_cfg) {
                         std::string tm = cfg_obj->get_string("targetMonitor", "");
                         if (!tm.empty()) next_target = tm;
                     }

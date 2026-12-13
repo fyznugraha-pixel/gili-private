@@ -295,6 +295,42 @@ void NativeFlyoutWindow::apply_flyout_data_json(const std::string& target_str, c
         if (mic_updated && visible_ && (active_target_ == FlyoutTarget::CatalogModule || active_target_ == FlyoutTarget::Volume)) {
             render_content();
         }
+        if (const auto* mc = data.get("miniCalendar"); mc && mc->is_object()) {
+            int mc_y = static_cast<int>(mc->get_number("year", 0.0));
+            int mc_m = static_cast<int>(mc->get_number("month", 0.0));
+            if (mc_y >= 1970 && mc_m >= 1 && mc_m <= 12) {
+                popover_state_.mini_cal_loaded_year = mc_y;
+                popover_state_.mini_cal_loaded_month = mc_m;
+                if (popover_state_.mini_cal_year == 0) {
+                    popover_state_.mini_cal_year = mc_y;
+                    popover_state_.mini_cal_month = mc_m;
+                }
+            }
+            popover_state_.mini_cal_country_code = mc->get_string("countryCode", popover_state_.mini_cal_country_code);
+            popover_state_.mini_cal_country_name = mc->get_string("countryName", popover_state_.mini_cal_country_name);
+            popover_state_.mini_cal_google_connected = mc->get_bool("googleConnected", false);
+            popover_state_.mini_cal_loaded = true;
+            if (const auto* arr = mc->get("entries"); arr && arr->is_array()) {
+                popover_state_.mini_cal_entries.clear();
+                for (const auto& item : arr->as_array()) {
+                    if (!item.is_object()) continue;
+                    PopoverCalendarEntry e{};
+                    e.year = static_cast<int>(item.get_number("year", 0.0));
+                    e.month = static_cast<int>(item.get_number("month", 0.0));
+                    e.day = static_cast<int>(item.get_number("day", 0.0));
+                    e.date = item.get_string("date", "");
+                    e.title = item.get_string("title", "");
+                    e.kind = item.get_string("kind", "national");
+                    e.time = item.get_string("time", "");
+                    if (!e.title.empty() && e.day >= 1 && e.day <= 31) {
+                        popover_state_.mini_cal_entries.push_back(std::move(e));
+                    }
+                }
+            }
+            if (visible_ && active_target_ == FlyoutTarget::CatalogModule) {
+                render_content();
+            }
+        }
         return;
     }
 

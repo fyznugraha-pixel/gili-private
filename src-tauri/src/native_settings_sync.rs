@@ -64,6 +64,10 @@ fn cache() -> &'static Mutex<Map<String, Value>> {
     SETTINGS_CACHE.get_or_init(|| Mutex::new(load_map_from_disk(&settings_json_path())))
 }
 
+pub fn get_cached_settings_snapshot() -> Map<String, Value> {
+    cache().lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
 pub fn reload_settings_from_disk() -> Map<String, Value> {
     let loaded = load_map_from_disk(&settings_json_path());
     let mut guard = cache().lock().unwrap_or_else(|e| e.into_inner());
@@ -136,11 +140,11 @@ pub fn is_ocr_enabled() -> bool {
 }
 
 pub fn is_auto_compact_enabled() -> bool {
-    get_setting_bool("opt_auto_compact", false)
+    get_setting_bool("opt_auto_compact", true)
 }
 
 pub fn is_auto_compact_maximized_only() -> bool {
-    get_setting_str("opt_auto_compact_mode", "maximized").eq_ignore_ascii_case("maximized")
+    get_setting_str("opt_auto_compact_mode", "browser").eq_ignore_ascii_case("maximized")
 }
 
 pub fn notif_sound_choice() -> String {
@@ -305,10 +309,10 @@ pub fn build_notch_config_from_settings(
         }
     }
     if settings.contains_key("opt_auto_compact") || !out.contains_key("autoCompact") {
-        out.insert("autoCompact".into(), Value::Bool(bool_or("opt_auto_compact", false)));
+        out.insert("autoCompact".into(), Value::Bool(bool_or("opt_auto_compact", true)));
     }
     if settings.contains_key("opt_auto_compact_mode") || !out.contains_key("autoCompactMaximized") {
-        let max_only = str_or("opt_auto_compact_mode", "maximized").eq_ignore_ascii_case("maximized");
+        let max_only = str_or("opt_auto_compact_mode", "browser").eq_ignore_ascii_case("maximized");
         out.insert("autoCompactMaximized".into(), Value::Bool(max_only));
     }
     if settings.contains_key("opt_language") || !out.contains_key("language") {
@@ -331,12 +335,12 @@ pub fn build_notch_config_from_settings(
             }
         }
     }
-    if settings.contains_key("opt_temp_unit") {
+    {
         let f = str_or("opt_temp_unit", "celsius");
         let is_f = f.eq_ignore_ascii_case("fahrenheit") || f.eq_ignore_ascii_case("f");
         out.insert("weatherTempFahrenheit".into(), Value::Bool(is_f));
     }
-    if settings.contains_key("opt_sys_temp_unit") {
+    {
         let f = str_or("opt_sys_temp_unit", "celsius");
         let is_f = f.eq_ignore_ascii_case("fahrenheit") || f.eq_ignore_ascii_case("f");
         out.insert("systemTempFahrenheit".into(), Value::Bool(is_f));
@@ -347,16 +351,66 @@ pub fn build_notch_config_from_settings(
         }
     }
     out.insert("clipboardEnabled".into(), Value::Bool(bool_or("opt_clipboard", true)));
+    out.insert("ocrEnabled".into(), Value::Bool(bool_or("opt_ocr", false)));
     out.insert("mediaEnabled".into(), Value::Bool(bool_or("opt_media", true)));
-    if settings.contains_key("opt_weather_custom_city") {
-        out.insert(
-            "weatherCustomCity".into(),
-            Value::String(str_or("opt_weather_custom_city", "")),
-        );
-    }
+    let follow_scale = bool_or("opt_follow_system_text_scale", true);
+    out.insert("followSystemTextScale".into(), Value::Bool(follow_scale));
+    // Always transmit real OS TextScaleFactor so toggling followSystemTextScale ON inside Notch scales immediately
+    out.insert("systemTextScale".into(), json!(crate::get_system_text_scale()));
+    out.insert(
+        "weatherCustomCity".into(),
+        Value::String(str_or("opt_weather_custom_city", "")),
+    );
     out.insert("soundFx".into(), Value::Bool(is_sound_fx_enabled()));
+    apply_tab_preferences(settings.get("opt_tabs_preferences"), &mut out);
 
     Value::Object(out)
+}
+
+/// Ordered, enabled tab ids from the Settings > Tabs screen, plus dock options the native notch honors.
+fn apply_tab_preferences(prefs: Option<&Value>, out: &mut Map<String, Value>) {
+    let Some(prefs) = prefs.and_then(|v| v.as_object()) else {
+        let default_order: Vec<Value> = [
+            "media_expanded",
+            "quick_control",
+            "todo",
+            "mini_note",
+            "drop_shelf",
+            "pomodoro",
+            "water_reminder",
+            "prayer_reminder",
+            "sys_monitor",
+        ]
+        .iter()
+        .map(|s| Value::String((*s).to_string()))
+        .collect();
+        out.insert("tabOrder".into(), Value::Array(default_order));
+        out.insert("showPageDots".into(), Value::Bool(true));
+        out.insert("settingsInDock".into(), Value::Bool(true));
+        out.insert("preventAutoOpenMedia".into(), Value::Bool(true));
+        out.insert("defaultOpenBehavior".into(), Value::String("remember_last".into()));
+        return;
+    };
+    if let Some(items) = prefs.get("items").and_then(|v| v.as_array()) {
+        let order: Vec<Value> = items
+            .iter()
+            .filter(|item| item.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true))
+            .filter_map(|item| item.get("id").cloned())
+            .collect();
+        out.insert("tabOrder".into(), Value::Array(order));
+    }
+    if let Some(show) = prefs.get("showPageDots").and_then(|v| v.as_bool()) {
+        out.insert("showPageDots".into(), Value::Bool(show));
+    }
+    if let Some(v) = prefs.get("includeSettingsInDock").and_then(|v| v.as_bool()) {
+        out.insert("settingsInDock".into(), Value::Bool(v));
+    }
+    if let Some(v) = prefs.get("preventAutoOpenMediaWhilePlaying").and_then(|v| v.as_bool()) {
+        out.insert("preventAutoOpenMedia".into(), Value::Bool(v));
+    }
+    if let Some(v) = prefs.get("defaultOpenBehavior").and_then(|v| v.as_str()) {
+        out.insert("defaultOpenBehavior".into(), Value::String(v.to_string()));
+    }
 }
 
 pub fn get_navbar_config_with_language() -> Option<Value> {
@@ -406,6 +460,7 @@ fn propagate_language_change(lang: &str) {
         crate::taskbar_sidecar::push_taskbar_sidecar_config(nav_cfg);
     }
     crate::native_background_services::trigger_weather_refresh();
+    crate::standby_window::native_bridge::push_native_standby_data_now();
 }
 
 pub fn bootstrap_native_settings() {
@@ -523,9 +578,13 @@ pub fn mirror_native_notch_config_to_settings(payload: &Value) {
         ("idleSize", "opt_idle_size"),
         ("tabSize", "opt_tab_size"),
         ("fontSize", "opt_font_size"),
+        ("followSystemTextScale", "opt_follow_system_text_scale"),
         ("earsEnabled", "opt_ears"),
         ("autoCompact", "opt_auto_compact"),
         ("soundFx", "opt_sound_fx"),
+        ("clipboardEnabled", "opt_clipboard"),
+        ("ocrEnabled", "opt_ocr"),
+        ("mediaEnabled", "opt_media"),
         ("language", "opt_language"),
     ] {
         if let Some(v) = obj.get(src) {
@@ -634,6 +693,7 @@ pub fn mirror_native_notch_config_to_settings(payload: &Value) {
             propagate_language_change(&lang);
         } else if units_changed {
             crate::desktop_widgets_bridge::sync_native_settings_to_widgets();
+            crate::native_background_services::trigger_weather_refresh();
         }
         if theme_changed {
             sync_notch_theme_to_taskbar();
@@ -648,6 +708,13 @@ pub fn mirror_native_notch_config_to_settings(payload: &Value) {
                     "gili-settings-sync",
                     json!({ "type": "setting_key", "key": key, "value": value }),
                 );
+                if key == "opt_follow_system_text_scale" {
+                    if let Some(follow) = value.as_bool() {
+                        crate::miniplayer_window::update_follow_system_text_scale_flag(follow);
+                        let scale = if follow { crate::get_system_text_scale() } else { 1.0 };
+                        let _ = app.emit("system:text-scale-changed", scale);
+                    }
+                }
             }
         }
     }
@@ -679,6 +746,35 @@ pub fn handle_broadcast_settings_sync(app: &AppHandle, payload: &Value) {
         let _ = crate::native_background_services::sync_native_global_shortcuts(app);
         crate::native_background_services::invalidate_geo_cache();
         crate::native_background_services::trigger_weather_refresh();
+        return;
+    }
+
+    if msg_type == "pomodoro_settings" {
+        if let Some(show_idle) = payload
+            .get("data")
+            .and_then(|d| d.get("showIdleTimer"))
+            .and_then(|v| v.as_bool())
+        {
+            let mut pomo = crate::native_stores::get_stores_snapshot().pomodoro;
+            pomo.show_idle_timer = show_idle;
+            if let Ok(val) = serde_json::to_value(&pomo) {
+                let _ = crate::native_stores::update_store_section("pomodoro", val);
+            }
+            if crate::taskbar_sidecar_notch::is_cpp_notch_mode() {
+                push_current_notch_config_to_sidecar();
+                crate::taskbar_sidecar_notch::push_notch_sidecar_stores_now();
+            }
+        }
+        return;
+    }
+
+    if msg_type == "tabs_preferences" {
+        if let Some(data) = payload.get("data").cloned() {
+            set_setting_in_cache("opt_tabs_preferences", data, true);
+            if crate::taskbar_sidecar_notch::is_cpp_notch_mode() {
+                push_current_notch_config_to_sidecar();
+            }
+        }
         return;
     }
 

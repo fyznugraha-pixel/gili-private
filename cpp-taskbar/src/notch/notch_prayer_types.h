@@ -147,14 +147,16 @@ void draw_notch_prayer_panel(
     bool has_next,
     int unread_notifs,
     bool is_light,
-    float alpha
+    float alpha,
+    bool show_settings_button = true
 );
 
 NotchPrayerHitResult hit_test_notch_prayer_panel(
     const D2D1_RECT_F& content_rect,
     const NotchPrayerState& state,
     float x_dip,
-    float y_dip
+    float y_dip,
+    bool show_settings_button = true
 );
 
 // Sub-views (in notch_prayer_subviews.cpp)

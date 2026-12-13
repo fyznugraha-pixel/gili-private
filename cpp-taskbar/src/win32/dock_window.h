@@ -113,6 +113,8 @@ private:
     int win_screen_y_ = 0;
     int win_w_px_ = 0;
     int win_h_px_ = 0;
+    int surface_base_ox_px_ = 0;
+    int surface_base_oy_px_ = 0;
     float body_w_css_ = 560.0f;
     float body_h_css_ = 48.0f;
     float surface_w_css_ = 560.0f;
@@ -131,6 +133,7 @@ private:
     bool capture_safe_active_ = false;
     bool mag_anim_active_ = false;
     bool headroom_region_expanded_ = false;
+    bool sliding_region_unclipped_ = false;
     bool hidden_clickthrough_ = false;
     bool has_sampled_luma_ = false;
     bool adaptive_light_backdrop_ = false;

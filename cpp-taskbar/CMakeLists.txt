@@ -114,6 +114,7 @@ add_library(gili_ui_runtime STATIC
     src/notch/notch_clipboard_panel.cpp
     src/notch/notch_water_panel.cpp
     src/notch/notch_water_subviews.cpp
+    src/notch/notch_prayer_celestial.cpp
     src/notch/notch_prayer_panel.cpp
     src/notch/notch_prayer_subviews.cpp
     src/notch/notch_settings_color_picker.cpp
@@ -213,6 +214,9 @@ add_executable(gili_module_autotest
     src/notch/notch_idle_toasts.cpp
     src/notch/notch_lucide_icons.cpp
     src/notch/notch_notif_banner.cpp
+    src/notch/notch_prayer_celestial.cpp
+    src/notch/notch_prayer_panel.cpp
+    src/notch/notch_prayer_subviews.cpp
     src/notch/notch_quick_capture.cpp
     src/popovers/popover_common.cpp
     src/popovers/popover_batch_1.cpp

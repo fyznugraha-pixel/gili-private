@@ -8,6 +8,7 @@
 #include "notch/notch_quick_capture.h"
 #include "notch/notch_lucide_icons.h"
 #include "notch/notch_notif_banner.h"
+#include "notch/notch_prayer_types.h"
 #include "popovers/popover_types.h"
 #include "render/icon_cache.h"
 #include "widgets/module_batch_1.h"
@@ -1163,6 +1164,106 @@ void run_d2d_offscreen_render_tests() {
                 }
             }
             std::printf("[PASS] Notch Quick Todo & Quick Note offscreen render & hit-test verified (Dark + Light, Input + Saved)\n");
+        }
+    }
+
+    // Prayer Tab Redesign offscreen render + hit-test (Dark Main + Light Main + Dark Reminders + Dark Location)
+    {
+        const UINT kPw = 1408, kPh = 560;
+        winrt::com_ptr<IWICBitmap> pbmp;
+        winrt::com_ptr<ID2D1RenderTarget> prt;
+        D2D1_RENDER_TARGET_PROPERTIES prtp = D2D1::RenderTargetProperties(
+            D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+            96.0f, 96.0f
+        );
+        if (SUCCEEDED(wic->CreateBitmap(kPw, kPh, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnDemand, pbmp.put()))
+            && SUCCEEDED(d2d_factory->CreateWicBitmapRenderTarget(pbmp.get(), prtp, prt.put()))) {
+            winrt::com_ptr<ID2D1DeviceContext> pdc = prt.try_as<ID2D1DeviceContext>();
+            if (!pdc) fail_msg("Prayer Tab ID2D1DeviceContext query failed");
+            pdc->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+
+            gili::NotchPrayerState pmain{};
+            gili::populate_demo_prayer_state(pmain);
+            pmain.completed = { true, true, false, false, false };
+            pmain.settings.pre_reminder_enabled = true;
+            pmain.settings.pre_reminder_minutes = 5;
+            pmain.settings.also_at_adzan = true;
+
+            gili::NotchPrayerState prem = pmain;
+            prem.sub_view = gili::NotchPrayerSubView::Reminders;
+            gili::NotchPrayerState ploc = pmain;
+            ploc.sub_view = gili::NotchPrayerSubView::Location;
+            gili::NotchPrayerInteraction pinter{};
+
+            D2D1_RECT_F s_dark = D2D1::RectF(24.0f, 20.0f, 24.0f + 668.0f, 20.0f + 244.0f);
+            D2D1_RECT_F s_light = D2D1::RectF(716.0f, 20.0f, 716.0f + 668.0f, 20.0f + 244.0f);
+            D2D1_RECT_F s_rem = D2D1::RectF(24.0f, 288.0f, 24.0f + 668.0f, 288.0f + 244.0f);
+            D2D1_RECT_F s_loc = D2D1::RectF(716.0f, 288.0f, 716.0f + 668.0f, 288.0f + 244.0f);
+            auto to_cr = [](const D2D1_RECT_F& r) {
+                return D2D1::RectF(r.left + 12.0f, r.top + 14.0f, r.right - 12.0f, r.bottom - 12.0f);
+            };
+            D2D1_RECT_F cr_dark = to_cr(s_dark);
+            D2D1_RECT_F cr_light = to_cr(s_light);
+            D2D1_RECT_F cr_rem = to_cr(s_rem);
+            D2D1_RECT_F cr_loc = to_cr(s_loc);
+
+            auto h_rem = gili::hit_test_notch_prayer_panel(cr_dark, pmain, cr_dark.right - 135.0f, cr_dark.top + 18.0f, true);
+            if (h_rem.zone != gili::NotchPrayerHitZone::HeaderRemindersPill) fail_msg("Prayer HeaderRemindersPill hit-test mismatch");
+            auto h_loc = gili::hit_test_notch_prayer_panel(cr_dark, pmain, cr_dark.left + 140.0f, cr_dark.top + 18.0f, true);
+            if (h_loc.zone != gili::NotchPrayerHitZone::HeaderLocationPill) fail_msg("Prayer HeaderLocationPill hit-test mismatch");
+            // Tile 0 (Fajr): bottom-right checkmark & top-right bell inside the 5-tile horizontal dock
+            auto h_chk = gili::hit_test_notch_prayer_panel(cr_dark, pmain, cr_dark.left + 60.0f, cr_dark.bottom - 24.0f, true);
+            if (h_chk.zone != gili::NotchPrayerHitZone::PrayerRowCompleteBtn || h_chk.index != 0) fail_msg("Prayer Tile 0 CompleteBtn hit-test mismatch");
+            auto h_bell = gili::hit_test_notch_prayer_panel(cr_dark, pmain, cr_dark.right - 26.0f, cr_dark.top + 154.0f, true);
+            if (h_bell.zone != gili::NotchPrayerHitZone::PrayerRowNotifBtn || h_bell.index != 4) fail_msg("Prayer Tile 4 NotifBtn hit-test mismatch");
+
+            pdc->BeginDraw();
+            pdc->Clear(D2D1::ColorF(0.10f, 0.11f, 0.13f, 1.0f));
+            winrt::com_ptr<ID2D1SolidColorBrush> dsh, lsh, dbd, lbd;
+            pdc->CreateSolidColorBrush(D2D1::ColorF(0.039f, 0.043f, 0.055f, 1.0f), dsh.put());
+            pdc->CreateSolidColorBrush(D2D1::ColorF(0.965f, 0.969f, 0.976f, 1.0f), lsh.put());
+            pdc->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 0.10f), dbd.put());
+            pdc->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 0.10f), lbd.put());
+
+            auto draw_pshell = [&](const D2D1_RECT_F& rc, bool light) {
+                pdc->FillRoundedRectangle(D2D1::RoundedRect(rc, 26.0f, 26.0f), light ? lsh.get() : dsh.get());
+                pdc->DrawRoundedRectangle(D2D1::RoundedRect(rc, 26.0f, 26.0f), light ? lbd.get() : dbd.get(), 1.0f);
+            };
+            draw_pshell(s_dark, false);
+            gili::draw_notch_prayer_panel(pdc.get(), dw_factory.get(), cr_dark, pmain, pinter, true, false, 1, false, 1.0f, true);
+            draw_pshell(s_light, true);
+            gili::draw_notch_prayer_panel(pdc.get(), dw_factory.get(), cr_light, pmain, pinter, true, false, 1, true, 1.0f, true);
+            draw_pshell(s_rem, false);
+            gili::draw_notch_prayer_panel(pdc.get(), dw_factory.get(), cr_rem, prem, pinter, true, false, 0, false, 1.0f, true);
+            draw_pshell(s_loc, false);
+            gili::draw_notch_prayer_panel(pdc.get(), dw_factory.get(), cr_loc, ploc, pinter, true, false, 0, false, 1.0f, true);
+
+            if (FAILED(pdc->EndDraw())) {
+                fail_msg("Prayer Tab D2D offscreen render failed");
+            }
+            gili::notch_clear_lucide_icon_cache();
+
+            wchar_t p_out[MAX_PATH]{};
+            if (GetEnvironmentVariableW(L"GILI_EXPORT_PRAYER_TAB_PREVIEW", p_out, MAX_PATH) > 0) {
+                winrt::com_ptr<IWICStream> stream;
+                winrt::com_ptr<IWICBitmapEncoder> enc;
+                winrt::com_ptr<IWICBitmapFrameEncode> frame;
+                if (SUCCEEDED(wic->CreateStream(stream.put())) && stream
+                    && SUCCEEDED(stream->InitializeFromFilename(p_out, GENERIC_WRITE))
+                    && SUCCEEDED(wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, enc.put())) && enc
+                    && SUCCEEDED(enc->Initialize(stream.get(), WICBitmapEncoderNoCache))
+                    && SUCCEEDED(enc->CreateNewFrame(frame.put(), nullptr)) && frame
+                    && SUCCEEDED(frame->Initialize(nullptr))
+                    && SUCCEEDED(frame->SetSize(kPw, kPh))) {
+                    WICPixelFormatGUID pf = GUID_WICPixelFormat32bppBGRA;
+                    frame->SetPixelFormat(&pf);
+                    frame->WriteSource(pbmp.get(), nullptr);
+                    frame->Commit();
+                    enc->Commit();
+                }
+            }
+            std::printf("[PASS] Notch Prayer Tab offscreen render & hit-test verified (Dark + Light + Reminders + Location)\n");
         }
     }
 

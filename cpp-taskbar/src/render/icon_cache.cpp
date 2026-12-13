@@ -7,7 +7,9 @@
 #include <shellapi.h>
 #include <shobjidl.h>
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <vector>
 
@@ -683,6 +685,144 @@ void IconCache::draw_themed_app_icon(
 
 namespace {
 
+std::filesystem::path find_macos_icons_dir() {
+    static bool searched = false;
+    static std::filesystem::path cached;
+    if (searched) return cached;
+    searched = true;
+
+    auto check_base = [](const std::filesystem::path& base) -> std::filesystem::path {
+        std::error_code ec;
+        const std::filesystem::path candidates[] = {
+            base / "public" / "icons" / "macos",
+            base / "dist" / "icons" / "macos",
+            base / "icons" / "macos",
+            base / "resources" / "icons" / "macos",
+        };
+        for (const auto& p : candidates) {
+            if (std::filesystem::exists(p / "finder.webp", ec)) {
+                return p;
+            }
+        }
+        return {};
+    };
+
+    wchar_t exe_buf[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, exe_buf, MAX_PATH);
+    std::filesystem::path cur = std::filesystem::path(exe_buf).parent_path();
+    for (int i = 0; i < 6 && !cur.empty(); ++i) {
+        auto found = check_base(cur);
+        if (!found.empty()) {
+            cached = found;
+            return cached;
+        }
+        auto parent = cur.parent_path();
+        if (parent == cur) break;
+        cur = parent;
+    }
+
+    std::error_code ec;
+    auto cwd = std::filesystem::current_path(ec);
+    if (!ec) {
+        auto found = check_base(cwd);
+        if (!found.empty()) cached = found;
+    }
+    return cached;
+}
+
+bool contains_word_ci(const std::string& hay, const char* needle) {
+    const size_t nlen = std::strlen(needle);
+    if (nlen == 0 || hay.size() < nlen) return false;
+    size_t pos = 0;
+    while ((pos = hay.find(needle, pos)) != std::string::npos) {
+        bool left_ok = (pos == 0) || !std::isalnum(static_cast<unsigned char>(hay[pos - 1]));
+        size_t end = pos + nlen;
+        bool right_ok = (end == hay.size()) || !std::isalnum(static_cast<unsigned char>(hay[end]));
+        if (left_ok && right_ok) return true;
+        pos += 1;
+    }
+    return false;
+}
+
+std::string resolve_macos_icon_slug_native(
+    const std::string& app_id,
+    const std::string& app_name,
+    const std::string& target_path
+) {
+    auto normalize = [](const std::string& raw) {
+        std::string out;
+        out.reserve(raw.size());
+        for (char c : raw) {
+            unsigned char uc = static_cast<unsigned char>(c);
+            if (c == '_' || c == '-' || c == '\\' || c == '/') out.push_back(' ');
+            else out.push_back(static_cast<char>(std::tolower(uc)));
+        }
+        return out;
+    };
+
+    std::string exe_part;
+    if (!target_path.empty()) {
+        size_t slash = target_path.find_last_of("\\/");
+        exe_part = (slash != std::string::npos) ? target_path.substr(slash + 1) : target_path;
+    }
+
+    auto match_text = [](const std::string& t) -> std::string {
+        if (t.empty()) return {};
+        if (contains_word_ci(t, "antigravity")) return "antigravity";
+        if (contains_word_ci(t, "claude")) return "claude";
+        if (contains_word_ci(t, "chatgpt") || contains_word_ci(t, "openai")) return "openai";
+        if (contains_word_ci(t, "netflix")) return "netflix";
+        if (t.find("youtube music") != std::string::npos || t.find("yt music") != std::string::npos || contains_word_ci(t, "ytm")) return "youtubemusic";
+        if (contains_word_ci(t, "youtube")) return "youtube";
+        if (contains_word_ci(t, "spotify")) return "spotify";
+        if (contains_word_ci(t, "discord")) return "discord";
+        if (contains_word_ci(t, "whatsapp")) return "whatsapp";
+        if (contains_word_ci(t, "telegram")) return "telegram";
+        if (contains_word_ci(t, "instagram")) return "instagram";
+        if (contains_word_ci(t, "reddit")) return "reddit";
+        if (contains_word_ci(t, "notion")) return "notion";
+        if (contains_word_ci(t, "obsidian")) return "obsidian";
+        if (contains_word_ci(t, "figma")) return "figma";
+        if (contains_word_ci(t, "slack")) return "slack";
+        if (contains_word_ci(t, "zoom")) return "zoom";
+        if (t.find("teams") != std::string::npos) return "teams";
+        if (t.find("obs studio") != std::string::npos || contains_word_ci(t, "obs64") || contains_word_ci(t, "obs32")) return "obs";
+        if (contains_word_ci(t, "vlc")) return "vlc";
+        if (contains_word_ci(t, "steam")) return "steam";
+        if (contains_word_ci(t, "docker")) return "docker";
+        if (contains_word_ci(t, "postman")) return "postman";
+        if (contains_word_ci(t, "github")) return "github";
+        if (t.find("android studio") != std::string::npos || contains_word_ci(t, "studio64")) return "androidstudio";
+        if (contains_word_ci(t, "bitwarden")) return "bitwarden";
+        if (contains_word_ci(t, "qbittorrent")) return "qbittorrent";
+        if (contains_word_ci(t, "calc") || contains_word_ci(t, "calculator") || contains_word_ci(t, "calculatorapp") || contains_word_ci(t, "kalkulator")) return "calculator";
+        if (contains_word_ci(t, "calendar") || contains_word_ci(t, "kalender")) return "calendar";
+        if (contains_word_ci(t, "notepad") || contains_word_ci(t, "notes") || contains_word_ci(t, "catatan")) return "notes";
+        if (contains_word_ci(t, "outlook") || contains_word_ci(t, "thunderbird") || contains_word_ci(t, "gmail") || contains_word_ci(t, "mail")) return "mail";
+        if (contains_word_ci(t, "vscode") || t.find("visual studio code") != std::string::npos || t.find("code.exe") != std::string::npos) return "vscode";
+        if (contains_word_ci(t, "terminal") || contains_word_ci(t, "windowsterminal") || contains_word_ci(t, "powershell") || contains_word_ci(t, "pwsh") || t.find("cmd.exe") != std::string::npos || t.find("wt.exe") != std::string::npos) return "terminal";
+        if (contains_word_ci(t, "systemsettings") || contains_word_ci(t, "settings") || contains_word_ci(t, "pengaturan") || contains_word_ci(t, "setelan") || t.find("control panel") != std::string::npos) return "settings";
+        if (contains_word_ci(t, "explorer") || t.find("file explorer") != std::string::npos || contains_word_ci(t, "finder")) return "finder";
+        if (contains_word_ci(t, "brave")) return "brave";
+        if (contains_word_ci(t, "msedge") || contains_word_ci(t, "edge")) return "edge";
+        if (contains_word_ci(t, "firefox")) return "firefox";
+        if (contains_word_ci(t, "opera")) return "opera";
+        if (contains_word_ci(t, "vivaldi")) return "vivaldi";
+        if (contains_word_ci(t, "chrome")) return "chrome";
+        return {};
+    };
+
+    std::string direct = normalize(app_id + " " + app_name);
+    std::string slug = match_text(direct);
+    if (!slug.empty()) return slug;
+
+    if (!exe_part.empty()) {
+        slug = match_text(normalize(exe_part));
+        if (!slug.empty()) return slug;
+    }
+    return {};
+}
+
 std::filesystem::path find_ai_assets_dir() {
     static bool searched = false;
     static std::filesystem::path cached;
@@ -827,6 +967,88 @@ ID2D1Bitmap1* get_or_load_ai_logo(
 }
 
 } // namespace
+
+ID2D1Bitmap* IconCache::get_or_load_macos_curated_icon(
+    ID2D1DeviceContext* dc,
+    const std::string& app_id,
+    const std::string& app_name,
+    const std::string& target_path
+) {
+    if (!dc) return nullptr;
+    if (!wic_factory_ && !initialize()) return nullptr;
+
+    winrt::com_ptr<ID2D1Device> dev;
+    dc->GetDevice(dev.put());
+    if (dev.get() != owner_device_) {
+        bitmaps_.clear();
+        failed_keys_ms_.clear();
+        owner_device_ = dev.get();
+    }
+
+    const std::string slug = resolve_macos_icon_slug_native(app_id, app_name, target_path);
+    if (slug.empty()) return nullptr;
+
+    const std::string cache_key = "macos_curated:" + slug;
+    if (auto it = bitmaps_.find(cache_key); it != bitmaps_.end()) {
+        return it->second.get();
+    }
+    if (failed_keys_ms_.find(cache_key) != failed_keys_ms_.end()) {
+        return nullptr;
+    }
+
+    const std::filesystem::path dir = find_macos_icons_dir();
+    if (dir.empty()) {
+        failed_keys_ms_[cache_key] = GetTickCount64();
+        return nullptr;
+    }
+    const std::filesystem::path file_path = dir / (slug + ".webp");
+    std::error_code ec;
+    if (!std::filesystem::exists(file_path, ec)) {
+        failed_keys_ms_[cache_key] = GetTickCount64();
+        return nullptr;
+    }
+
+    winrt::com_ptr<IWICBitmapDecoder> decoder;
+    if (FAILED(wic_factory_->CreateDecoderFromFilename(
+            file_path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnLoad, decoder.put())) || !decoder) {
+        failed_keys_ms_[cache_key] = GetTickCount64();
+        return nullptr;
+    }
+    winrt::com_ptr<IWICBitmapFrameDecode> frame;
+    if (FAILED(decoder->GetFrame(0, frame.put())) || !frame) {
+        failed_keys_ms_[cache_key] = GetTickCount64();
+        return nullptr;
+    }
+    winrt::com_ptr<IWICFormatConverter> conv;
+    if (FAILED(wic_factory_->CreateFormatConverter(conv.put())) || !conv) {
+        failed_keys_ms_[cache_key] = GetTickCount64();
+        return nullptr;
+    }
+    if (FAILED(conv->Initialize(
+            frame.get(), GUID_WICPixelFormat32bppPBGRA,
+            WICBitmapDitherTypeNone, nullptr, 0.0f, WICBitmapPaletteTypeCustom))) {
+        failed_keys_ms_[cache_key] = GetTickCount64();
+        return nullptr;
+    }
+
+    D2D1_BITMAP_PROPERTIES1 props = D2D1::BitmapProperties1(
+        D2D1_BITMAP_OPTIONS_NONE,
+        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED)
+    );
+    winrt::com_ptr<ID2D1Bitmap1> bmp1;
+    if (FAILED(dc->CreateBitmapFromWicBitmap(conv.get(), &props, bmp1.put())) || !bmp1) {
+        failed_keys_ms_[cache_key] = GetTickCount64();
+        return nullptr;
+    }
+
+    winrt::com_ptr<ID2D1Bitmap> base_bmp;
+    if (FAILED(bmp1->QueryInterface(__uuidof(ID2D1Bitmap), base_bmp.put_void())) || !base_bmp) {
+        failed_keys_ms_[cache_key] = GetTickCount64();
+        return nullptr;
+    }
+    bitmaps_[cache_key] = base_bmp;
+    return base_bmp.get();
+}
 
 bool draw_ai_brand_logo(
     ID2D1DeviceContext* dc,

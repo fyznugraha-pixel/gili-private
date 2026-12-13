@@ -107,6 +107,10 @@ const SETTINGS_STORE_KEYS: readonly string[] = [
   "opt_idle_style",
   "opt_tab_size",
   "opt_font_size",
+  "opt_follow_system_text_scale",
+  "opt_weather_custom_city",
+  "opt_temp_unit",
+  "opt_sys_temp_unit",
   "shortcuts",
   "shortcuts_enabled",
 ];

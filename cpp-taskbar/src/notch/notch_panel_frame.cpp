@@ -2,6 +2,7 @@
 #include "core/i18n.h"
 #include "notch/notch_idle_glyphs.h"
 #include "notch/notch_lucide_icons.h"
+#include "notch/notch_tab_order.h"
 
 #include <winrt/base.h>
 
@@ -35,6 +36,25 @@ struct HeaderRects {
     D2D1_RECT_F bottom_pill{};
 };
 
+int dock_tab_count(const PanelFrameState& frame) {
+    int base = frame.tab_order.empty() ? std::max(0, frame.total_tabs) : static_cast<int>(frame.tab_order.size());
+    return base + ((frame.show_settings_button || frame.settings_active) ? 1 : 0);
+}
+
+int dock_tab_id_at(const PanelFrameState& frame, int pos) {
+    int base = frame.tab_order.empty() ? std::max(0, frame.total_tabs) : static_cast<int>(frame.tab_order.size());
+    if (pos == base && (frame.show_settings_button || frame.settings_active)) {
+        return kNotchSettingsTabId;
+    }
+    return pos >= 0 && pos < static_cast<int>(frame.tab_order.size()) ? frame.tab_order[pos] : pos;
+}
+
+bool is_dock_tab_active(const PanelFrameState& frame, int tab_id) {
+    if (frame.settings_active) return tab_id == kNotchSettingsTabId;
+    if (frame.notif_active) return tab_id == kNotchNotifTabId;
+    return tab_id == frame.current_tab_idx;
+}
+
 HeaderRects compute_header_rects(const D2D1_RECT_F& body_rect, const PanelFrameState& frame) {
     HeaderRects r{};
     float px = 24.0f;
@@ -49,9 +69,10 @@ HeaderRects compute_header_rects(const D2D1_RECT_F& body_rect, const PanelFrameS
     r.btn_settings = D2D1::RectF(r.btn_next.left - 40.0f, ty, r.btn_next.left - 8.0f, ty + 32.0f);
 
     // Bottom morphing dots/navbar pill — slim 20px bezel at rest, expands downward with notch when hovered
+    int count = dock_tab_count(frame);
     float m = std::clamp(frame.bottom_nav_morph, 0.0f, 1.0f);
-    float dots_w = 16.0f + std::max(0, frame.total_tabs - 1) * 11.0f + 24.0f;
-    float nav_w = static_cast<float>(frame.total_tabs) * 32.0f + 16.0f;
+    float dots_w = 16.0f + std::max(0, count - 1) * 11.0f + 24.0f;
+    float nav_w = static_cast<float>(count) * 32.0f + 16.0f;
     float pill_w = dots_w + (nav_w - dots_w) * m;
     float pill_h = 14.0f + (34.0f - 14.0f) * m;
     float cx = (body_rect.left + body_rect.right) * 0.5f;
@@ -92,14 +113,18 @@ void draw_tab_glyph(ID2D1DeviceContext* dc, int idx, const D2D1_RECT_F& rc, D2D1
         LucideIcon::FolderDown,
         LucideIcon::Activity,
         LucideIcon::Volume2,
-        LucideIcon::StickyNote,
+        LucideIcon::FileText,
         LucideIcon::ClipboardList,
         LucideIcon::Droplet,
-        LucideIcon::Moon
+        LucideIcon::Moon,
+        LucideIcon::Settings,
+        LucideIcon::Bell
     };
+    constexpr int kCount = static_cast<int>(sizeof(kIcons) / sizeof(kIcons[0]));
+    int safe = (idx >= 0 && idx < kCount) ? idx : 0;
     float cx = (rc.left + rc.right) * 0.5f;
     float cy = (rc.top + rc.bottom) * 0.5f;
-    draw_lucide_icon(dc, kIcons[idx % (sizeof(kIcons) / sizeof(kIcons[0]))], cx, cy, 13.5f, col, 2.2f);
+    draw_lucide_icon(dc, kIcons[safe], cx, cy, 13.5f, col, 2.2f);
 }
 
 } // namespace
@@ -229,10 +254,12 @@ void draw_notch_panel_nav_header(
     draw_notch_text(dc, dwrite, title_w, L"Segoe UI", 18.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD,
         D2D1::RectF(r.btn_notif.right + 12.0f, r.title_row.top, r.btn_settings.left - 12.0f, r.title_row.bottom), fg);
 
-    draw_nav_circle_bg(dc, r.btn_settings, true, frame.settings_active, frame.hovered_zone == PanelFrameHitZone::Settings, is_light, alpha);
-    draw_lucide_icon(dc, frame.settings_active ? LucideIcon::House : LucideIcon::Settings,
-        (r.btn_settings.left + r.btn_settings.right) * 0.5f, (r.btn_settings.top + r.btn_settings.bottom) * 0.5f,
-        15.0f, frame.settings_active ? D2D1::ColorF(1, 1, 1, alpha) : fg, 2.0f);
+    if (frame.show_settings_button || frame.settings_active) {
+        draw_nav_circle_bg(dc, r.btn_settings, true, frame.settings_active, frame.hovered_zone == PanelFrameHitZone::Settings, is_light, alpha);
+        draw_lucide_icon(dc, frame.settings_active ? LucideIcon::House : LucideIcon::Settings,
+            (r.btn_settings.left + r.btn_settings.right) * 0.5f, (r.btn_settings.top + r.btn_settings.bottom) * 0.5f,
+            15.0f, frame.settings_active ? D2D1::ColorF(1, 1, 1, alpha) : fg, 2.0f);
+    }
 
     draw_nav_circle_bg(dc, r.btn_next, frame.has_next, false, frame.hovered_zone == PanelFrameHitZone::NextTab, is_light, alpha);
     draw_lucide_icon(dc, LucideIcon::ChevronRight, (r.btn_next.left + r.btn_next.right) * 0.5f, (r.btn_next.top + r.btn_next.bottom) * 0.5f, 16.0f, frame.has_next ? fg : dis, 2.0f);
@@ -246,7 +273,8 @@ void draw_notch_panel_page_dots(
     bool is_light,
     float alpha
 ) {
-    if (!dc || !dwrite || alpha <= 0.02f || frame.total_tabs <= 0 || frame.hide_page_dots) return;
+    int count = dock_tab_count(frame);
+    if (!dc || !dwrite || alpha <= 0.02f || count <= 0 || frame.hide_page_dots) return;
     HeaderRects r = compute_header_rects(body_rect, frame);
     float m = std::clamp(frame.bottom_nav_morph, 0.0f, 1.0f);
     float pill_h = r.bottom_pill.bottom - r.bottom_pill.top;
@@ -254,15 +282,35 @@ void draw_notch_panel_page_dots(
     float cy = (r.bottom_pill.top + r.bottom_pill.bottom) * 0.5f;
     D2D1_ROUNDED_RECT rr{ r.bottom_pill, pill_h * 0.5f, pill_h * 0.5f };
 
-    // Frosted glass pill backdrop fades and blooms smoothly from bottom-center
+    // Clear liquid-glass capsule (no opaque background slab — subtle glass tint, crisp top highlight, luminous rim)
     if (m > 0.02f) {
         float bg_t = std::clamp(m * 1.15f, 0.0f, 1.0f);
-        winrt::com_ptr<ID2D1SolidColorBrush> bg, brd, sheen;
-        dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.08f * bg_t * alpha) : D2D1::ColorF(0.11f, 0.12f, 0.15f, 0.90f * bg_t * alpha), bg.put());
-        dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.14f * bg_t * alpha) : D2D1::ColorF(1, 1, 1, 0.20f * bg_t * alpha), brd.put());
-        dc->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 0.07f * bg_t * alpha), sheen.put());
-        if (bg) dc->FillRoundedRectangle(rr, bg.get());
-        if (sheen) dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(r.bottom_pill.left + 1.0f, r.bottom_pill.top + 1.0f, r.bottom_pill.right - 1.0f, cy), pill_h * 0.45f, pill_h * 0.45f), sheen.get());
+        winrt::com_ptr<ID2D1SolidColorBrush> tint, brd, sheen;
+        dc->CreateSolidColorBrush(
+            is_light ? D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.14f * bg_t * alpha)
+                     : D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.045f * bg_t * alpha),
+            tint.put()
+        );
+        dc->CreateSolidColorBrush(
+            is_light ? D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.15f * bg_t * alpha)
+                     : D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.22f * bg_t * alpha),
+            brd.put()
+        );
+        dc->CreateSolidColorBrush(
+            is_light ? D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.28f * bg_t * alpha)
+                     : D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.09f * bg_t * alpha),
+            sheen.put()
+        );
+        if (tint) dc->FillRoundedRectangle(rr, tint.get());
+        if (sheen) {
+            D2D1_RECT_F top_hl = D2D1::RectF(
+                r.bottom_pill.left + 1.5f,
+                r.bottom_pill.top + 1.0f,
+                r.bottom_pill.right - 1.5f,
+                r.bottom_pill.top + pill_h * 0.44f
+            );
+            dc->FillRoundedRectangle(D2D1::RoundedRect(top_hl, pill_h * 0.42f, pill_h * 0.42f), sheen.get());
+        }
         if (brd) dc->DrawRoundedRectangle(rr, brd.get(), 1.0f);
     }
 
@@ -271,14 +319,14 @@ void draw_notch_panel_page_dots(
         float dot_t = std::clamp(1.0f - (m / 0.36f), 0.0f, 1.0f);
         float dot_a = dot_t * dot_t * alpha;
         float dot_scale = 0.86f + 0.14f * dot_t;
-        float total_w = 16.0f + std::max(0, frame.total_tabs - 1) * 11.0f;
+        float total_w = 16.0f + std::max(0, count - 1) * 11.0f;
         float x = cx - (total_w * dot_scale) * 0.5f;
         float dot_cy = body_rect.bottom - 10.0f;
         winrt::com_ptr<ID2D1SolidColorBrush> act_br, inact_br;
         dc->CreateSolidColorBrush(D2D1::ColorF(0.22f, 0.51f, 0.96f, dot_a), act_br.put());
         dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.25f * dot_a) : D2D1::ColorF(1, 1, 1, 0.48f * dot_a), inact_br.put());
-        for (int i = 0; i < frame.total_tabs; ++i) {
-            bool cur = (i == frame.current_tab_idx);
+        for (int i = 0; i < count; ++i) {
+            bool cur = is_dock_tab_active(frame, dock_tab_id_at(frame, i));
             float dw = (cur ? 16.0f : 5.0f) * dot_scale;
             float dh = 5.0f * dot_scale;
             auto* b = cur ? act_br.get() : inact_br.get();
@@ -310,11 +358,12 @@ void draw_notch_panel_page_dots(
         D2D1::Matrix3x2F bloom_xf = D2D1::Matrix3x2F::Scale(icon_scale, icon_scale, D2D1::Point2F(cx, r.bottom_pill.bottom - 8.0f));
         dc->SetTransform(bloom_xf * prev_xf);
 
-        float full_nav_w = static_cast<float>(frame.total_tabs) * 32.0f + 16.0f;
+        float full_nav_w = static_cast<float>(count) * 32.0f + 16.0f;
         float x = cx - full_nav_w * 0.5f + 8.0f;
-        for (int i = 0; i < frame.total_tabs; ++i) {
-            bool cur = (i == frame.current_tab_idx);
-            bool hov = (frame.hovered_nav_tab == i);
+        for (int i = 0; i < count; ++i) {
+            int tab_id = dock_tab_id_at(frame, i);
+            bool cur = is_dock_tab_active(frame, tab_id);
+            bool hov = (frame.hovered_nav_tab == tab_id);
             D2D1_RECT_F btn = D2D1::RectF(x, cy - 14.0f, x + 28.0f, cy + 14.0f);
             if (cur || hov) {
                 winrt::com_ptr<ID2D1SolidColorBrush> b;
@@ -327,8 +376,8 @@ void draw_notch_panel_page_dots(
             }
             D2D1_COLOR_F ic_col = cur
                 ? D2D1::ColorF(1, 1, 1, nav_a)
-                : (is_light ? D2D1::ColorF(0.25f, 0.27f, 0.33f, nav_a) : D2D1::ColorF(1, 1, 1, 0.80f * nav_a));
-            draw_tab_glyph(dc, i, btn, ic_col);
+                : (is_light ? D2D1::ColorF(0.18f, 0.20f, 0.26f, 0.90f * nav_a) : D2D1::ColorF(1, 1, 1, 0.88f * nav_a));
+            draw_tab_glyph(dc, tab_id, btn, ic_col);
             x += 32.0f;
         }
 
@@ -349,14 +398,16 @@ PanelFrameHitResult hit_test_notch_panel_frame(
     if (!frame.hide_title_bar) {
         if (pt_in_r(r.btn_prev, x_dip, y_dip)) { res.zone = PanelFrameHitZone::PrevTab; return res; }
         if (pt_in_r(r.btn_notif, x_dip, y_dip)) { res.zone = PanelFrameHitZone::Notifications; return res; }
-        if (pt_in_r(r.btn_settings, x_dip, y_dip)) { res.zone = PanelFrameHitZone::Settings; return res; }
+        if ((frame.show_settings_button || frame.settings_active) && pt_in_r(r.btn_settings, x_dip, y_dip)) { res.zone = PanelFrameHitZone::Settings; return res; }
         if (pt_in_r(r.btn_next, x_dip, y_dip)) { res.zone = PanelFrameHitZone::NextTab; return res; }
         if (pt_in_r(r.title_row, x_dip, y_dip)) { res.zone = PanelFrameHitZone::TitleBar; return res; }
     }
 
     if (frame.hide_page_dots) return res;
+    int count = dock_tab_count(frame);
+    if (count <= 0) return res;
     float cx = (body_rect.left + body_rect.right) * 0.5f;
-    float full_nav_w = static_cast<float>(frame.total_tabs) * 32.0f + 16.0f;
+    float full_nav_w = static_cast<float>(count) * 32.0f + 16.0f;
     float m = std::clamp(frame.bottom_nav_morph, 0.0f, 1.0f);
     float nav_top_y = body_rect.bottom - (22.0f + kNotchNavbarExpandHeight * m);
     D2D1_RECT_F nav_hit = frame.bottom_nav_hovered
@@ -366,10 +417,10 @@ PanelFrameHitResult hit_test_notch_panel_frame(
         res.zone = PanelFrameHitZone::BottomNavbar;
         if (frame.bottom_nav_morph > 0.35f) {
             float x = cx - full_nav_w * 0.5f + 8.0f;
-            for (int i = 0; i < frame.total_tabs; ++i) {
+            for (int i = 0; i < count; ++i) {
                 if (x_dip >= x - 2.0f && x_dip <= x + 30.0f) {
                     res.zone = PanelFrameHitZone::BottomNavTab;
-                    res.tab_index = i;
+                    res.tab_index = dock_tab_id_at(frame, i);
                     return res;
                 }
                 x += 32.0f;

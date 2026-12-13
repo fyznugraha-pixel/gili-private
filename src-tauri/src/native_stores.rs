@@ -242,6 +242,22 @@ pub fn get_stores_snapshot() -> NativeUnifiedStores {
     guard.clone()
 }
 
+pub fn mutate_stores_and_save<F>(f: F) -> Result<NativeUnifiedStores, String>
+where
+    F: FnOnce(&mut NativeUnifiedStores) -> bool,
+{
+    let (changed, snapshot) = {
+        let mut guard = store_mutex().lock().unwrap_or_else(|e| e.into_inner());
+        guard.schema_version = 1;
+        let dirty = f(&mut guard);
+        (dirty, guard.clone())
+    };
+    if changed {
+        save_stores_to_path(&default_stores_path(), &snapshot)?;
+    }
+    Ok(snapshot)
+}
+
 pub fn update_store_section(section: &str, payload: Value) -> Result<NativeUnifiedStores, String> {
     let snapshot = {
         let mut guard = store_mutex().lock().unwrap_or_else(|e| e.into_inner());
@@ -311,8 +327,11 @@ pub fn update_store_section(section: &str, payload: Value) -> Result<NativeUnifi
         guard.clone()
     };
     save_stores_to_path(&default_stores_path(), &snapshot)?;
-    if matches!(section, "todos" | "notes" | "shelf" | "habit") {
+    if matches!(section, "todos" | "notes" | "shelf" | "habit" | "prayer") {
         crate::desktop_widgets_bridge::sync_native_stores_to_widgets();
+    }
+    if matches!(section, "todos" | "pomodoro" | "water" | "prayer") {
+        crate::standby_window::native_bridge::push_native_standby_data_now();
     }
     Ok(snapshot)
 }
@@ -333,6 +352,7 @@ pub fn apply_pomodoro_command(cmd: &str) -> Result<PomodoroState, String> {
         (guard.pomodoro.clone(), guard.clone())
     };
     let _ = save_stores_to_path(&default_stores_path(), &snapshot);
+    crate::standby_window::native_bridge::push_native_standby_data_now();
     Ok(pomo)
 }
 

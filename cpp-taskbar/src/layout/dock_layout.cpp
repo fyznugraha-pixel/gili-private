@@ -62,7 +62,7 @@ float measure_catalog_module_width(
     if (canonical_id == "catat_cepat") return std::round(std::clamp((primary.size() * 6.2f + 56.0f) * scale, 114.0f, 162.0f));
     if (canonical_id == "clipboard") return std::round(std::clamp((primary.size() * 6.5f + 56.0f) * scale, 116.0f, 170.0f));
     if (canonical_id == "water_tracker") return std::round(std::clamp((primary.size() * 7.0f + 50.0f) * scale, 108.0f, 144.0f));
-    if (canonical_id == "kalender_mini") return std::round(std::clamp((text_w + 62.0f) * scale, 128.0f, 174.0f));
+    if (canonical_id == "kalender_mini") return std::round(std::clamp((text_w + 62.0f) * scale, 134.0f, 188.0f));
     if (canonical_id == "streak_kebiasaan") return std::round(112.0f * scale);
     if (canonical_id == "tangkap_layar") return std::round(std::clamp((primary.size() * 6.4f + 46.0f) * scale, 102.0f, 140.0f));
     if (canonical_id == "peluncur_cepat") return std::round(std::clamp((primary.size() * 6.4f + 94.0f) * scale, 134.0f, 174.0f));

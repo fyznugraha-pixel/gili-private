@@ -244,6 +244,39 @@ export async function getWidgetIcalSnapshot(
   });
 }
 
+export interface WidgetFootballStatus {
+  provider: string;
+  league: string;
+  favorite_team: string;
+  has_api_key: boolean;
+  configured: boolean;
+  match_count: number;
+  updated_label: string;
+  error: string | null;
+}
+
+export async function getWidgetFootballStatus(): Promise<WidgetFootballStatus> {
+  return invoke<WidgetFootballStatus>("get_widget_football_status");
+}
+
+export async function saveWidgetFootballConfig(
+  provider: string,
+  league: string,
+  favoriteTeam: string,
+  apiKey: string | null
+): Promise<WidgetFootballStatus> {
+  return invoke<WidgetFootballStatus>("save_widget_football_config", {
+    provider,
+    league,
+    favoriteTeam,
+    apiKey,
+  });
+}
+
+export async function clearWidgetFootballApiKey(): Promise<WidgetFootballStatus> {
+  return invoke<WidgetFootballStatus>("clear_widget_football_api_key");
+}
+
 export async function takePendingWidgetProvider(): Promise<string | null> {
   return invoke<string | null>("take_pending_widget_provider");
 }

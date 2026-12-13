@@ -166,8 +166,8 @@ struct IconCtx {
         arc(12.0f, 19.2f, 2.0f, 20.0f, 160.0f, true);
     }
     void draw_speaker_cone() const {
-        const float spk[] = { 2.4f, 8.6f, 6.8f, 8.6f, 11.8f, 4.4f, 11.8f, 19.6f, 6.8f, 15.4f, 2.4f, 15.4f };
-        rounded_polyline(spk, 6, 1.2f, true, true);
+        const float spk[] = { 2.4f, 9.0f, 6.4f, 9.0f, 11.2f, 5.0f, 11.2f, 19.0f, 6.4f, 15.0f, 2.4f, 15.0f };
+        rounded_polyline(spk, 6, 1.15f, true, false);
     }
 };
 
@@ -253,19 +253,17 @@ void draw_lucide_icon(
             break;
         }
         case LucideIcon::Music2: {
-            // Double eighth note with angled top beam and rounded heads
-            g.circle(7.2f, 18.2f, 2.6f, true);
-            g.circle(16.8f, 16.4f, 2.6f, true);
-            g.line(9.5f, 18.0f, 9.5f, 6.2f);
-            g.line(19.1f, 16.2f, 19.1f, 4.4f);
-            const float beam[] = { 9.5f, 6.2f, 19.1f, 4.4f, 19.1f, 7.6f, 9.5f, 9.4f };
-            g.polyline(beam, 4, true, true);
+            // Exact Lucide Music2: hollow circle head (8,18 r=4) + vertical stem (12,18->12,2) + flag (12,2->19,6)
+            g.circle(8.2f, 17.8f, 3.8f);
+            const float stem[] = { 12.0f, 17.8f, 12.0f, 2.5f, 19.0f, 6.2f };
+            g.polyline(stem, 3);
             break;
         }
         case LucideIcon::Sliders: {
-            g.line(5.0f, 21.0f, 5.0f, 16.0f); g.line(5.0f, 12.0f, 5.0f, 3.0f); g.circle(5.0f, 14.0f, 2.0f);
-            g.line(12.0f, 21.0f, 12.0f, 10.0f); g.line(12.0f, 6.0f, 12.0f, 3.0f); g.circle(12.0f, 8.0f, 2.0f);
-            g.line(19.0f, 21.0f, 19.0f, 18.0f); g.line(19.0f, 14.0f, 19.0f, 3.0f); g.circle(19.0f, 16.0f, 2.0f);
+            // Exact Lucide Sliders: vertical rails with horizontal slider tick bars
+            g.line(4.5f, 21.0f, 4.5f, 14.0f); g.line(4.5f, 10.0f, 4.5f, 3.0f); g.line(2.0f, 14.0f, 7.0f, 14.0f);
+            g.line(12.0f, 21.0f, 12.0f, 12.0f); g.line(12.0f, 8.0f, 12.0f, 3.0f); g.line(9.5f, 8.0f, 14.5f, 8.0f);
+            g.line(19.5f, 21.0f, 19.5f, 16.0f); g.line(19.5f, 12.0f, 19.5f, 3.0f); g.line(17.0f, 16.0f, 22.0f, 16.0f);
             break;
         }
         case LucideIcon::ListTodo: {
@@ -278,13 +276,10 @@ void draw_lucide_icon(
             break;
         }
         case LucideIcon::Timer: {
-            // Stopwatch with crown bar, connecting neck, and side pusher
-            g.line(9.5f, 2.8f, 14.5f, 2.8f);
-            g.line(12.0f, 2.8f, 12.0f, 6.2f);
-            g.line(17.6f, 7.6f, 19.4f, 5.8f);
-            g.circle(12.0f, 13.8f, 7.4f);
-            g.line(12.0f, 13.8f, 15.2f, 10.6f);
-            g.circle(12.0f, 13.8f, 0.9f, true);
+            // Exact Lucide Timer: top bar + circle face + 1:30 hand
+            g.line(10.0f, 2.5f, 14.0f, 2.5f);
+            g.circle(12.0f, 14.0f, 7.8f);
+            g.line(12.0f, 14.0f, 15.0f, 11.0f);
             break;
         }
         case LucideIcon::FolderDown: {
@@ -366,8 +361,8 @@ void draw_lucide_icon(
         }
         case LucideIcon::Volume2: {
             g.draw_speaker_cone();
-            g.arc(12.2f, 12.0f, 4.2f, -44.0f, 44.0f, true);
-            g.arc(12.2f, 12.0f, 7.8f, -48.0f, 48.0f, true);
+            g.arc(12.2f, 12.0f, 3.8f, -40.0f, 40.0f, true);
+            g.arc(12.2f, 12.0f, 7.2f, -45.0f, 45.0f, true);
             break;
         }
         case LucideIcon::Wifi: {
@@ -438,21 +433,29 @@ void draw_lucide_icon(
             break;
         }
         case LucideIcon::Moon: {
-            // Exact geometric crescent (zero gap!) via circle-exclude
+            // Exact Lucide Moon: M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z
             if (g.factory) {
-                winrt::com_ptr<ID2D1EllipseGeometry> outer, cut;
-                g.factory->CreateEllipseGeometry(D2D1::Ellipse(g.p(11.6f, 12.2f), 8.2f * g.s, 8.2f * g.s), outer.put());
-                g.factory->CreateEllipseGeometry(D2D1::Ellipse(g.p(15.2f, 9.6f), 6.9f * g.s, 6.9f * g.s), cut.put());
-                winrt::com_ptr<ID2D1PathGeometry> crescent;
-                if (outer && cut && SUCCEEDED(g.factory->CreatePathGeometry(crescent.put())) && crescent) {
-                    winrt::com_ptr<ID2D1GeometrySink> sink;
-                    if (SUCCEEDED(crescent->Open(sink.put())) && sink) {
-                        HRESULT hr = outer->CombineWithGeometry(cut.get(), D2D1_COMBINE_MODE_EXCLUDE, nullptr, sink.get());
-                        sink->Close();
-                        if (SUCCEEDED(hr)) {
-                            g.dc->DrawGeometry(crescent.get(), g.brush, g.sw, g.stroke);
-                        }
-                    }
+                winrt::com_ptr<ID2D1PathGeometry> geo;
+                winrt::com_ptr<ID2D1GeometrySink> sink;
+                if (SUCCEEDED(g.factory->CreatePathGeometry(geo.put())) && SUCCEEDED(geo->Open(sink.put()))) {
+                    sink->BeginFigure(g.p(12.0f, 3.0f), D2D1_FIGURE_BEGIN_HOLLOW);
+                    D2D1_ARC_SEGMENT inner_arc{};
+                    inner_arc.point = g.p(21.0f, 12.0f);
+                    inner_arc.size = D2D1::SizeF(6.4f * g.s, 6.4f * g.s);
+                    inner_arc.sweepDirection = D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE;
+                    inner_arc.arcSize = D2D1_ARC_SIZE_SMALL;
+                    sink->AddArc(inner_arc);
+
+                    D2D1_ARC_SEGMENT outer_arc{};
+                    outer_arc.point = g.p(12.0f, 3.0f);
+                    outer_arc.size = D2D1::SizeF(9.0f * g.s, 9.0f * g.s);
+                    outer_arc.sweepDirection = D2D1_SWEEP_DIRECTION_CLOCKWISE;
+                    outer_arc.arcSize = D2D1_ARC_SIZE_LARGE;
+                    sink->AddArc(outer_arc);
+
+                    sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+                    sink->Close();
+                    g.dc->DrawGeometry(geo.get(), g.brush, g.sw, g.stroke);
                 }
             }
             break;
@@ -473,8 +476,10 @@ void draw_lucide_icon(
             g.rrect(8.5f, 2.5f, 7.0f, 3.5f, 1.3f);
             const float board[] = { 8.5f, 4.2f, 5.0f, 4.2f, 5.0f, 21.0f, 19.0f, 21.0f, 19.0f, 4.2f, 15.5f, 4.2f };
             g.rounded_polyline(board, 6, 1.8f);
-            g.line(9, 11, 15.5f, 11);
-            g.line(9, 15.5f, 15.5f, 15.5f);
+            g.circle(8.4f, 11.2f, 0.85f, true);
+            g.circle(8.4f, 16.0f, 0.85f, true);
+            g.line(11.6f, 11.2f, 16.0f, 11.2f);
+            g.line(11.6f, 16.0f, 16.0f, 16.0f);
             break;
         }
         case LucideIcon::Folder: {
@@ -582,12 +587,13 @@ void draw_lucide_icon(
             break;
         }
         case LucideIcon::FileText: {
-            const float doc[] = { 14, 2.5f, 6, 2.5f, 4.5f, 4.0f, 4.5f, 20.0f, 6, 21.5f, 18, 21.5f, 19.5f, 20.0f, 19.5f, 8 };
-            g.polyline(doc, 8, true);
-            const float fold[] = { 14, 2.5f, 14, 8, 19.5f, 8 };
+            const float doc[] = { 14.5f, 2.5f, 5.5f, 2.5f, 5.5f, 21.5f, 18.5f, 21.5f, 18.5f, 7.5f };
+            g.rounded_polyline(doc, 5, 1.6f, true);
+            const float fold[] = { 14.5f, 2.5f, 14.5f, 7.5f, 18.5f, 7.5f };
             g.polyline(fold, 3);
-            g.line(8, 13, 16, 13);
-            g.line(8, 17, 14, 17);
+            g.line(8.5f, 9.5f, 10.5f, 9.5f);
+            g.line(8.5f, 13.5f, 15.5f, 13.5f);
+            g.line(8.5f, 17.5f, 15.5f, 17.5f);
             break;
         }
         case LucideIcon::Image: {

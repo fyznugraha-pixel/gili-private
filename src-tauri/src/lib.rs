@@ -39,9 +39,12 @@ pub mod taskbar_sidecar_notch;
 pub mod taskbar_sidecar_store;
 pub mod inproc_ui_host;
 pub mod native_stores;
+pub mod legacy_store_migration;
 pub mod native_settings_sync;
 pub mod native_audio;
+pub mod volume_watcher;
 pub mod ai_quota_monitor;
+pub mod calendar_holidays;
 pub mod taskbar_native_feeder;
 pub mod native_background_services;
 pub mod composition_backdrop;
@@ -829,6 +832,10 @@ async fn extract_clipboard_text(app: tauri::AppHandle) -> Result<String, String>
     } else {
         Err("No image in clipboard".to_string())
     }
+}
+
+pub(crate) async fn run_clipboard_image_ocr(app: tauri::AppHandle) -> Result<String, String> {
+    extract_clipboard_text(app).await
 }
 
 static LAST_ACTIVE_SMTC: std::sync::Mutex<(String, String)> = std::sync::Mutex::new((String::new(), String::new()));
@@ -3406,25 +3413,7 @@ fn get_privacy_debug_info() -> privacy::PrivacyDebugReport {
 
 #[tauri::command]
 fn set_master_volume(level: f32) {
-    tauri::async_runtime::spawn_blocking(move || {
-        use windows::Win32::Media::Audio::{eRender, eMultimedia, IMMDeviceEnumerator, MMDeviceEnumerator};
-        use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
-        use windows::Win32::System::Com::{CoCreateInstance, COINIT_MULTITHREADED, CLSCTX_ALL};
-        let _com = ComGuard::init(COINIT_MULTITHREADED);
-        unsafe {
-            if let Ok(enumerator) = CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL) {
-                if let Ok(device) = enumerator.GetDefaultAudioEndpoint(eRender, eMultimedia) {
-                    if let Ok(volume_ctrl) = device.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) {
-                        let level = level.clamp(0.0, 1.0);
-                        let _ = volume_ctrl.SetMasterVolumeLevelScalar(level, std::ptr::null());
-                        if level > 0.0 {
-                            let _ = volume_ctrl.SetMute(windows::Win32::Foundation::BOOL::from(false), std::ptr::null());
-                        }
-                    }
-                }
-            }
-        }
-    });
+    volume_watcher::set_master_volume_serialized(level);
 }
 
 #[tauri::command]
@@ -4983,46 +4972,98 @@ fn take_pending_settings_section() -> Option<String> {
     }
 }
 
+static SETTINGS_IDLE_DESTROY_GEN: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+static SETTINGS_WINDOW_CREATING: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+const SETTINGS_IDLE_DESTROY_SECS: u64 = 180;
+
+fn reveal_settings_window(app: &tauri::AppHandle, w: &tauri::WebviewWindow) {
+    let _ = w.set_min_size(Some(tauri::LogicalSize::new(680.0, 480.0)));
+    let was_visible = w.is_visible().unwrap_or(false);
+    let was_minimized = was_visible && w.is_minimized().unwrap_or(false);
+    if was_minimized {
+        #[cfg(windows)]
+        if let Ok(hwnd) = w.hwnd() {
+            navbar_window::restore_hwnd_with_dock_anchor(app, hwnd.0 as isize, None);
+        } else {
+            let _ = w.unminimize();
+        }
+    } else {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+        #[cfg(windows)]
+        if let Ok(hwnd) = w.hwnd() {
+            use windows::Win32::Foundation::HWND;
+            use windows::Win32::UI::WindowsAndMessaging::{SetForegroundWindow, ShowWindow, SW_RESTORE};
+            unsafe {
+                let h = HWND(hwnd.0);
+                let _ = ShowWindow(h, SW_RESTORE);
+                let _ = SetForegroundWindow(h);
+            }
+        }
+    }
+}
+
+fn hide_settings_window_with_idle_ttl(app: &tauri::AppHandle) {
+    let gen = SETTINGS_IDLE_DESTROY_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+    if let Some(w) = app.get_webview_window("settings") {
+        let _ = w.hide();
+    }
+    crate::memory_optimizer::schedule_working_set_trim(1200);
+    let app_ttl = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(SETTINGS_IDLE_DESTROY_SECS));
+        if SETTINGS_IDLE_DESTROY_GEN.load(std::sync::atomic::Ordering::SeqCst) != gen {
+            return;
+        }
+        if let Some(w) = app_ttl.get_webview_window("settings") {
+            if !w.is_visible().unwrap_or(true) {
+                let _ = w.destroy();
+            }
+        }
+    });
+}
+
 pub(crate) fn show_or_create_settings_window(app: &tauri::AppHandle, section: Option<String>) {
     if let Ok(mut guard) = PENDING_SETTINGS_SECTION.lock() {
         *guard = section.clone();
     }
+    let open_gen = SETTINGS_IDLE_DESTROY_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
     let app_handle = app.clone();
     // Must spawn on a background thread on Windows to avoid WebView2 CreateCoreWebView2Controller UI-thread deadlock
     std::thread::spawn(move || {
         use tauri::Emitter;
         if let Some(w) = app_handle.get_webview_window("settings") {
-            let _ = w.set_min_size(Some(tauri::LogicalSize::new(680.0, 480.0)));
-            let was_minimized = w.is_minimized().unwrap_or(false);
-            if was_minimized {
-                #[cfg(windows)]
-                if let Ok(hwnd) = w.hwnd() {
-                    navbar_window::restore_hwnd_with_dock_anchor(&app_handle, hwnd.0 as isize, None);
-                } else {
-                    let _ = w.unminimize();
-                }
-            } else {
-                let _ = w.unminimize();
-                let _ = w.show();
-                let _ = w.set_focus();
-                #[cfg(windows)]
-                if let Ok(hwnd) = w.hwnd() {
-                    use windows::Win32::Foundation::HWND;
-                    use windows::Win32::UI::WindowsAndMessaging::{SetForegroundWindow, ShowWindow, SW_RESTORE};
-                    unsafe {
-                        let h = HWND(hwnd.0);
-                        let _ = ShowWindow(h, SW_RESTORE);
-                        let _ = SetForegroundWindow(h);
-                    }
-                }
-            }
+            reveal_settings_window(&app_handle, &w);
             if let Some(sec) = section {
                 let _ = w.emit("settings-navigate", sec);
             }
             return;
         }
 
-        match tauri::WebviewWindowBuilder::new(
+        if SETTINGS_WINDOW_CREATING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
+
+        let (_, is_light, _, _) = native_settings_sync::get_notch_theme_snapshot();
+        let bg_color = if is_light {
+            tauri::window::Color(246, 247, 250, 255)
+        } else {
+            tauri::window::Color(11, 12, 16, 255)
+        };
+        let bg_css = if is_light { "#F6F7FA" } else { "#0B0C10" };
+        let initial_sec_js = match section.as_deref() {
+            Some(sec) => serde_json::to_string(sec).unwrap_or_else(|_| "null".to_string()),
+            None => "null".to_string(),
+        };
+        let init_script = format!(
+            "window.__IS_SETTINGS_WINDOW__ = true; window.__INITIAL_SETTINGS_SECTION__ = {}; document.documentElement.style.background = '{}';",
+            initial_sec_js, bg_css
+        );
+
+        let build_res = tauri::WebviewWindowBuilder::new(
             &app_handle,
             "settings",
             tauri::WebviewUrl::App("index.html".into()),
@@ -5034,23 +5075,34 @@ pub(crate) fn show_or_create_settings_window(app: &tauri::AppHandle, section: Op
         .resizable(true)
         .decorations(false)
         .transparent(false)
+        .background_color(bg_color)
         .shadow(true)
         .center()
-        .visible(true)
+        .visible(false)
         .focused(true)
         .skip_taskbar(false)
-        .initialization_script("window.__IS_SETTINGS_WINDOW__ = true;")
+        .initialization_script(&init_script)
         .additional_browser_args(WEBVIEW_BROWSER_ARGS)
-        .build()
-        {
+        .build();
+
+        SETTINGS_WINDOW_CREATING.store(false, std::sync::atomic::Ordering::SeqCst);
+
+        match build_res {
             Ok(win) => {
                 if let Some(icon) = app_handle.default_window_icon() {
                     let _ = win.set_icon(icon.clone());
                 }
-                win.on_window_event(|event| {
-                    if matches!(event, tauri::WindowEvent::Destroyed) {
+                let app_ev = app_handle.clone();
+                win.on_window_event(move |event| match event {
+                    tauri::WindowEvent::CloseRequested { api, .. } => {
+                        api.prevent_close();
+                        hide_settings_window_with_idle_ttl(&app_ev);
+                    }
+                    tauri::WindowEvent::Destroyed => {
+                        SETTINGS_WINDOW_CREATING.store(false, std::sync::atomic::Ordering::SeqCst);
                         crate::memory_optimizer::schedule_working_set_trim(900);
                     }
+                    _ => {}
                 });
 
                 #[cfg(windows)]
@@ -5080,6 +5132,20 @@ pub(crate) fn show_or_create_settings_window(app: &tauri::AppHandle, section: Op
                         }
                     }
                 }
+
+                // Fallback reveal guard in case frontend first-paint signal is delayed
+                let app_fb = app_handle.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(1400));
+                    if SETTINGS_IDLE_DESTROY_GEN.load(std::sync::atomic::Ordering::SeqCst) != open_gen {
+                        return;
+                    }
+                    if let Some(w) = app_fb.get_webview_window("settings") {
+                        if !w.is_visible().unwrap_or(false) {
+                            reveal_settings_window(&app_fb, &w);
+                        }
+                    }
+                });
             }
             Err(e) => {
                 eprintln!("Failed to create settings window: {:?}", e);
@@ -5231,6 +5297,20 @@ async fn open_settings_window(
         window_dock_anim::record_last_dock_anchor(anchor);
     }
     show_or_create_settings_window(&app, section);
+}
+
+#[tauri::command]
+fn hide_settings_window(app: tauri::AppHandle) {
+    hide_settings_window_with_idle_ttl(&app);
+}
+
+#[tauri::command]
+fn settings_window_ready(app: tauri::AppHandle) {
+    if let Some(w) = app.get_webview_window("settings") {
+        if !w.is_visible().unwrap_or(false) {
+            reveal_settings_window(&app, &w);
+        }
+    }
 }
 
 #[tauri::command]
@@ -5485,6 +5565,8 @@ pub fn run() {
             native_osd::set_native_osd_hidden,
             native_osd::get_native_osd_hidden,
             open_settings_window,
+            hide_settings_window,
+            settings_window_ready,
             take_pending_settings_section,
             broadcast_settings_sync,
             trigger_notch_action,
@@ -5582,6 +5664,8 @@ pub fn run() {
             native_stores::get_native_unified_stores,
             native_stores::sync_native_unified_store_section,
             native_stores::get_notch_renderer_mode,
+            legacy_store_migration::has_completed_legacy_migration,
+            legacy_store_migration::import_legacy_localstorage_stores,
             native_audio::save_native_custom_sound,
             native_audio::delete_native_custom_sound,
             ai_quota_monitor::get_ai_quota_snapshot,
@@ -5648,6 +5732,9 @@ pub fn run() {
             desktop_widgets_bridge::clear_widget_ical_url,
             desktop_widgets_bridge::get_widget_ical_status,
             desktop_widgets_bridge::get_widget_ical_snapshot,
+            desktop_widgets_bridge::get_widget_football_status,
+            desktop_widgets_bridge::save_widget_football_config,
+            desktop_widgets_bridge::clear_widget_football_api_key,
             desktop_widgets_bridge::take_pending_widget_provider,
             desktop_widgets_bridge::take_pending_widget_gallery_monitor,
             desktop_widgets_bridge::take_pending_widget_customizer_slot,
@@ -6402,8 +6489,6 @@ pub fn run() {
                 let mut thumbnail_cache_seq: u64 = 0;
                 let mut last_is_charging = false;
                 let mut last_battery_percent = 255;
-                let mut last_volume = -1.0;
-                let mut last_muted = false;
                 let mut last_progress_emit = std::time::Instant::now();
                 let mut last_position = -1.0;
                 let mut last_duration = -1.0;
@@ -6415,6 +6500,7 @@ pub fn run() {
                 let mut last_mic_muted: Option<bool> = None;
 
                 spawn_brightness_event_watcher(app_handle.clone());
+                volume_watcher::spawn_volume_watcher(app_handle.clone());
                 
                 // Audio Device Initialization
                 use windows::Win32::Media::Audio::{eCapture, eRender, eMultimedia, IMMDeviceEnumerator, MMDeviceEnumerator};
@@ -6544,35 +6630,7 @@ pub fn run() {
                         );
                     }
                     
-                    // Volume & Mute Check using cached COM interface (zero per-100ms COM activation overhead)
-                    if let Some(volume_ctrl) = &cached_volume_ctrl {
-                        if let Ok(level) = unsafe { volume_ctrl.GetMasterVolumeLevelScalar() } {
-                            let cur_mute = unsafe { volume_ctrl.GetMute().map(|m| m.as_bool()).unwrap_or(false) };
-                            if ((level - last_volume).abs() > 0.01 || cur_mute != last_muted) && last_volume != -1.0 {
-                                native_osd::notify_osd_activity();
-                                native_background_services::push_volume_hud_to_notch(
-                                    (level * 100.0).round().clamp(0.0, 100.0) as u32,
-                                    cur_mute,
-                                );
-                                #[derive(serde::Serialize, Clone)]
-                                struct VolumePayload { level: f32, muted: bool }
-                                let _ = app_handle.emit("volume-update", VolumePayload { level, muted: cur_mute });
-                            }
-                            if (level - last_volume).abs() > 0.005 || cur_mute != last_muted || last_volume == -1.0 {
-                                #[derive(serde::Serialize, Clone)]
-                                struct VolumeUpdatePayload {
-                                    volume: f32,
-                                    muted: bool,
-                                }
-                                let _ = app_handle.emit("master-volume-changed", VolumeUpdatePayload {
-                                    volume: level,
-                                    muted: cur_mute,
-                                });
-                            }
-                            last_volume = level;
-                            last_muted = cur_mute;
-                        }
-                    }
+                    // Volume & Mute changes are handled event-driven by volume_watcher::spawn_volume_watcher
 
                     // Microphone Hardware/OS Mute Check (every 200ms, cached COM interface)
                     if counter % 2 == 0 && !standby_window::is_deep_eco_active() {
@@ -7462,6 +7520,7 @@ pub fn run() {
                     let _ = taskbar_sidecar::start_taskbar_sidecar(&app_notch);
                     taskbar_native_feeder::ensure_native_taskbar_feeder_started();
                     native_background_services::ensure_native_background_services_started(&app_notch);
+                    legacy_store_migration::maybe_spawn_legacy_migrator(&app_notch);
                 });
             }
 

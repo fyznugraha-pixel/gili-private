@@ -59,6 +59,10 @@ public:
     void trigger_hud(NotchHudKind kind, int level, bool muted, const std::string& label, uint32_t duration_ms = 2200);
     void set_expanded(bool expanded);
     void set_active_tab(int tab_idx);
+    int neighbor_tab(int step) const;
+    void apply_default_open_tab();
+    void refresh_tab_layout();
+    void set_active_tab_flags_only();
     void set_control_preview_overlay(const std::string& kind);
     void start_live_media();
     bool is_expanded() const { return expanded_; }
@@ -241,6 +245,7 @@ private:
     bool click_outside_timer_active_ = false;
     bool outside_mouse_was_down_ = false;
     uint64_t expanded_opened_at_ms_ = 0;
+    uint64_t collapsed_at_ms_ = 0;
     bool auto_compact_triggered_ = false;
     bool host_compact_override_ = false;
     bool compact_hover_timer_active_ = false;

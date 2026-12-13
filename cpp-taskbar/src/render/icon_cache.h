@@ -27,6 +27,15 @@ public:
         int64_t fallback_hwnd = 0
     );
 
+    // Loads curated 3D macOS Sequoia .webp icons directly from public/icons/macos/<slug>.webp
+    // so the macOS ("ios") icon theme works natively in Zero-WebView2 mode.
+    ID2D1Bitmap* get_or_load_macos_curated_icon(
+        ID2D1DeviceContext* dc,
+        const std::string& app_id,
+        const std::string& app_name,
+        const std::string& target_path
+    );
+
     void draw_themed_app_icon(
         ID2D1DeviceContext* dc,
         ID2D1Bitmap* bmp,

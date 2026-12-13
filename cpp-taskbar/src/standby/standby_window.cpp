@@ -283,7 +283,8 @@ void StandbyWindow::apply_config(const StandbyConfig& cfg, const StandbyLaunchCo
     if (night_mode_changed) night_override_ = -1;
     if (ctx) ctx_ = *ctx;
     if (hwnd_) {
-        HWND insert_after = cfg_.always_on_top ? HWND_TOPMOST : HWND_NOTOPMOST;
+        bool force_top = (ctx_.trigger != "secondary_permanent");
+        HWND insert_after = (force_top || cfg_.always_on_top) ? HWND_TOPMOST : HWND_NOTOPMOST;
         SetWindowPos(hwnd_, insert_after, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         if (cfg_.burn_in_protection) {
             SetTimer(hwnd_, kBurnInTimerId, 60000, nullptr);
@@ -329,10 +330,15 @@ void StandbyWindow::apply_external_media(const NotchMediaState& media) {
 }
 
 void StandbyWindow::apply_telemetry(const SystemTrayTelemetry& tel) {
+    bool changed = (data_.battery_present != tel.battery_present)
+        || (tel.battery_present && (data_.battery_percent != tel.battery_percent || data_.battery_charging != tel.battery_charging));
+    data_.battery_present = tel.battery_present;
     if (tel.battery_present) {
-        data_.battery_present = true;
         data_.battery_percent = tel.battery_percent;
         data_.battery_charging = tel.battery_charging;
+    }
+    if (changed && hwnd_) {
+        render_frame();
     }
 }
 
@@ -637,14 +643,18 @@ void StandbyWindow::render_to_dc(ID2D1DeviceContext* dc, float stage_a, POINT at
                 }
             }
 
-            float stage_w = std::min(width_dip_ * 0.92f, 1560.0f);
-            float stage_l = (width_dip_ - stage_w) * 0.5f + 24.0f;
-            float stage_r = (width_dip_ + stage_w) * 0.5f - 24.0f;
-            float gap = (width_dip_ >= 1200.0f) ? 48.0f : 32.0f;
+            float pad_x = std::clamp(width_dip_ * 0.062f, 44.0f, 96.0f);
+            float stage_l = pad_x;
+            float stage_r = std::max(stage_l + 480.0f, width_dip_ - pad_x);
+            float gap = std::clamp(width_dip_ * 0.042f, 36.0f, 72.0f);
             float col_w = (stage_r - stage_l - gap) * 0.5f;
-            float slot_h = std::clamp(height_dip_ * 0.60f, 320.0f, 580.0f);
-            float slot_t = (height_dip_ - slot_h) * 0.5f;
-            float slot_b = slot_t + slot_h;
+            float slot_t = std::max(84.0f, height_dip_ * 0.115f);
+            float slot_b = height_dip_ - std::max(68.0f, height_dip_ * 0.095f);
+            if (slot_b < slot_t + 300.0f) {
+                float slot_h = std::max(300.0f, height_dip_ * 0.78f);
+                slot_t = (height_dip_ - slot_h) * 0.5f;
+                slot_b = slot_t + slot_h;
+            }
 
             bool show_rails = !ctx_.close_on_activity && hud_alpha_ > 0.02f;
             D2D1_RECT_F left_rc = D2D1::RectF(stage_l, slot_t, stage_l + col_w, slot_b);
@@ -986,7 +996,7 @@ void StandbyWindow::handle_wheel(float x_dip, float y_dip, int delta) {
             int step = right_wheel_.consume(0.0f, dy, now);
             if (step != 0) cycle_right_widget(step);
         }
-    } else if (cfg_.active_screen == StandbyScreen::Media && x_dip > width_dip_ * 0.42f) {
+    } else if (cfg_.active_screen == StandbyScreen::Media && x_dip > width_dip_ * 0.40f) {
         lyrics_motion_.scroll_y.target = std::max(0.0f, lyrics_motion_.scroll_y.target + dy * 0.75f);
         user_scroll_until_ms_ = GetTickCount64() + 2600;
         sync_timer_cadence();

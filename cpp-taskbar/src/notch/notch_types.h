@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace gili {
 
@@ -92,6 +93,12 @@ struct NotchConfig {
     NotchSizePreset idle_size_preset = NotchSizePreset::Default;
     NotchSizePreset tab_size_preset = NotchSizePreset::Default;
 
+    std::vector<int> tab_order;
+    bool show_page_dots = true;
+    bool settings_in_dock = true;
+    bool prevent_auto_open_media = true;
+    std::string default_open_behavior = "remember_last";
+
     bool ears_enabled = true;
     bool optical_refraction = true;
     float island_top_offset = 10.0f;
@@ -139,6 +146,7 @@ struct NotchHudState {
     bool muted = false;
     std::string label = "Volume";
     uint64_t active_until_ms = 0;
+    float display_level = 65.0f; // smooth VSync-interpolated bar value (0..100)
 };
 
 struct NotchSurfaceMetrics {

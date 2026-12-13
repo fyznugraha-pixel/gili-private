@@ -1,8 +1,13 @@
 #include "core/dock_modules.h"
 #include "core/i18n.h"
 
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <Windows.h>
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
 #include <unordered_map>
 
 namespace gili {
@@ -123,7 +128,88 @@ const std::vector<CatalogModuleTheme>& catalog_table() {
     return kThemes;
 }
 
+int gregorian_to_jdn(int y, int m, int d) {
+    int a = (14 - m) / 12;
+    int y2 = y + 4800 - a;
+    int m2 = m + 12 * a - 3;
+    return d + (153 * m2 + 2) / 5 + 365 * y2 + y2 / 4 - y2 / 100 + y2 / 400 - 32045;
+}
+
+std::string next_holiday_countdown_label(int year, int month, int day, bool id_ui) {
+    struct FixedHoliday {
+        int month;
+        int day;
+        const char* name_en;
+        const char* name_id;
+    };
+    static const FixedHoliday kHolidays[] = {
+        { 1,  1, "New Year",         "Tahun Baru"     },
+        { 5,  1, "Labor Day",        "Hari Buruh"     },
+        { 6,  1, "Pancasila Day",    "Hari Pancasila" },
+        { 8, 17, "Independence Day", "Hari Merdeka"   },
+        { 12, 25, "Christmas",       "Natal"          },
+    };
+    const int today_jdn = gregorian_to_jdn(year, month, day);
+    int best_days = 9999;
+    const FixedHoliday* best = nullptr;
+    for (const auto& h : kHolidays) {
+        int target_jdn = gregorian_to_jdn(year, h.month, h.day);
+        if (target_jdn < today_jdn) {
+            target_jdn = gregorian_to_jdn(year + 1, h.month, h.day);
+        }
+        int diff = target_jdn - today_jdn;
+        if (diff < best_days) {
+            best_days = diff;
+            best = &h;
+        }
+    }
+    if (!best || best_days > 60) {
+        return id_ui ? "Tidak ada acara" : "No events";
+    }
+    const char* name = id_ui ? best->name_id : best->name_en;
+    char buf[64]{};
+    if (best_days == 0) {
+        std::snprintf(buf, sizeof(buf), id_ui ? "Hari ini \xC2\xB7 %s" : "Today \xC2\xB7 %s", name);
+    } else if (best_days == 1) {
+        std::snprintf(buf, sizeof(buf), id_ui ? "Besok \xC2\xB7 %s" : "Tomorrow \xC2\xB7 %s", name);
+    } else {
+        std::snprintf(buf, sizeof(buf), id_ui ? "%dh ke %s" : "%dd to %s", best_days, name);
+    }
+    return buf;
+}
+
 } // namespace
+
+LocalCalendarLabels current_local_calendar_labels() {
+    static const char* kMonthsUpperId[12] = {
+        "JAN", "FEB", "MAR", "APR", "MEI", "JUN",
+        "JUL", "AGU", "SEP", "OKT", "NOV", "DES"
+    };
+    static const char* kMonthsUpperEn[12] = {
+        "JAN", "FEB", "MAR", "APR", "MAY", "JUN",
+        "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"
+    };
+    static const char* kDaysFullId[7] = { "Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu" };
+    static const char* kDaysFullEn[7] = { "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" };
+
+    SYSTEMTIME st{};
+    GetLocalTime(&st);
+    const int m = std::clamp<int>(st.wMonth - 1, 0, 11);
+    const int dow = std::clamp<int>(st.wDayOfWeek, 0, 6);
+    const int day = static_cast<int>(st.wDay);
+    const bool id_ui = is_id_ui();
+
+    LocalCalendarLabels out;
+    out.month_short = id_ui ? kMonthsUpperId[m] : kMonthsUpperEn[m];
+
+    char day_buf[8]{};
+    std::snprintf(day_buf, sizeof(day_buf), "%02d", day);
+    out.day_num = day_buf;
+
+    out.primary_text = id_ui ? kDaysFullId[dow] : kDaysFullEn[dow];
+    out.secondary_text = next_holiday_countdown_label(static_cast<int>(st.wYear), static_cast<int>(st.wMonth), day, id_ui);
+    return out;
+}
 
 bool is_builtin_dock_module_id(const std::string& id) {
     return id == "startSearch"
@@ -197,7 +283,13 @@ ModuleSnapshot make_default_module_snapshot(const std::string& id) {
     s.compact_text = tr_live_text(t->default_compact);
     s.tooltip = std::string(t->name) + ": " + s.primary_text;
 
-    if (!is_id_ui()) {
+    if (canonical == "kalender_mini") {
+        const auto cal = current_local_calendar_labels();
+        s.primary_text = cal.primary_text;
+        s.secondary_text = cal.secondary_text;
+        s.compact_text = cal.day_num;
+        s.tooltip = std::string(tr_live_text(t->name)) + ": " + s.primary_text;
+    } else if (!is_id_ui()) {
         if (canonical == "acara_berikutnya") { s.primary_text = "Team sync"; s.secondary_text = "14:00 · 25m"; }
         else if (canonical == "to_do_fokus") { s.primary_text = "Focus task"; s.secondary_text = "3 tasks"; }
         else if (canonical == "pomodoro") { s.secondary_text = "Focus 2/4"; }
@@ -210,7 +302,6 @@ ModuleSnapshot make_default_module_snapshot(const std::string& id) {
         else if (canonical == "sedang_diputar") { s.primary_text = "Now Playing"; s.secondary_text = "Play music"; }
         else if (canonical == "cuaca") { s.secondary_text = "Clear"; }
         else if (canonical == "jam_dunia") { s.secondary_text = "Tokyo (+2h)"; }
-        else if (canonical == "kalender_mini") { s.primary_text = "Fri, Dec 4"; s.secondary_text = "Week 49"; }
         else if (canonical == "streak_kebiasaan") { s.primary_text = "12 Days"; s.secondary_text = "Active streak"; }
         else if (canonical == "tangkap_layar") { s.primary_text = "Screen Snip"; }
         else if (canonical == "peluncur_cepat") { s.primary_text = "Launcher"; s.secondary_text = "4 apps"; }

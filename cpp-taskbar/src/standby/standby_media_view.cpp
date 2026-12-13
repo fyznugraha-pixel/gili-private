@@ -69,6 +69,44 @@ uint64_t hash_lyrics_content(const NotchMediaState& media) {
     return h;
 }
 
+struct MediaStageLayout {
+    float stage_l = 0.0f;
+    float stage_r = 0.0f;
+    float left_l = 0.0f;
+    float left_w = 0.0f;
+    float right_l = 0.0f;
+    float right_r = 0.0f;
+    float lyr_top = 0.0f;
+    float lyr_bot = 0.0f;
+    float lyr_avail_w = 0.0f;
+    float lyr_fs = 28.0f;
+    float row_gap = 22.0f;
+};
+
+MediaStageLayout compute_media_stage_layout(float width_dip, float height_dip) {
+    MediaStageLayout lo{};
+    float pad_x = std::clamp(width_dip * 0.068f, 48.0f, 112.0f);
+    lo.stage_l = pad_x;
+    lo.stage_r = std::max(lo.stage_l + 420.0f, width_dip - pad_x);
+    float inner_w = lo.stage_r - lo.stage_l;
+    float col_gap = std::clamp(inner_w * 0.056f, 44.0f, 84.0f);
+    lo.left_l = lo.stage_l;
+    lo.left_w = std::clamp(inner_w * 0.39f, 270.0f, 560.0f);
+    lo.right_l = lo.left_l + lo.left_w + col_gap;
+    lo.right_r = lo.stage_r;
+    lo.lyr_top = std::max(84.0f, height_dip * 0.115f);
+    lo.lyr_bot = height_dip - std::max(72.0f, height_dip * 0.095f);
+    if (lo.lyr_bot < lo.lyr_top + 200.0f) {
+        lo.lyr_top = height_dip * 0.12f;
+        lo.lyr_bot = height_dip * 0.88f;
+    }
+    // Leave small right headroom for the 1.032x active-line scale transform
+    lo.lyr_avail_w = std::max(180.0f, (lo.right_r - lo.right_l - 12.0f) / 1.035f);
+    lo.lyr_fs = std::clamp(std::min(lo.lyr_avail_w * 0.044f, height_dip * 0.041f), 22.0f, 39.0f);
+    lo.row_gap = std::clamp(lo.lyr_fs * 0.64f, 18.0f, 26.0f);
+    return lo;
+}
+
 const CachedStandbyLyricsLayout& ensure_lyrics_layout(
     IDWriteFactory* dwrite,
     float width_dip,
@@ -76,15 +114,9 @@ const CachedStandbyLyricsLayout& ensure_lyrics_layout(
     const NotchMediaState& media
 ) {
     auto& c = sb_lyrics_layout_cache();
-    float stage_w = std::min(width_dip * 0.92f, 1540.0f);
-    float stage_l = (width_dip - stage_w) * 0.5f + 36.0f;
-    float stage_r = (width_dip + stage_w) * 0.5f - 36.0f;
-    float inner_w = stage_r - stage_l;
-    float left_w = inner_w * (5.0f / 12.0f) - 20.0f;
-    float right_l = stage_l + left_w + 48.0f;
-    float right_r = stage_r;
-    float avail_w = std::max(160.0f, right_r - right_l - 16.0f);
-    float lyr_fs = std::clamp(std::min(width_dip * 0.023f, height_dip * 0.038f), 20.0f, 36.0f);
+    MediaStageLayout lo = compute_media_stage_layout(width_dip, height_dip);
+    float avail_w = lo.lyr_avail_w;
+    float lyr_fs = lo.lyr_fs;
     int avail_q = static_cast<int>(std::round(avail_w));
     int fs_q = static_cast<int>(std::round(lyr_fs * 2.0f));
     uint64_t sig = hash_lyrics_content(media);
@@ -119,7 +151,7 @@ const CachedStandbyLyricsLayout& ensure_lyrics_layout(
         fmt_nowrap->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
     }
 
-    const float row_gap = 20.0f;
+    const float row_gap = lo.row_gap;
     const float space_w = lyr_fs * 0.28f;
     float acc_y = 0.0f;
     c.rows.resize(media.lyrics.size());
@@ -339,22 +371,34 @@ void draw_standby_media_screen(
         }
     }
 
-    // 2. Main 12-column grid (5 left / 7 right)
-    float stage_w = std::min(in.width * 0.92f, 1540.0f);
-    float stage_l = (in.width - stage_w) * 0.5f + 36.0f;
-    float stage_r = (in.width + stage_w) * 0.5f - 36.0f;
-    float inner_w = stage_r - stage_l;
-    float left_w = inner_w * (5.0f / 12.0f) - 20.0f;
-    float right_l = stage_l + left_w + 48.0f;
-    float right_r = stage_r;
-    float cy = in.height * 0.5f;
+    // 2. Balanced full-stage two-column layout with comfortable breathing room
+    MediaStageLayout lo = compute_media_stage_layout(in.width, in.height);
+    float safe_top = std::max(84.0f, in.height * 0.115f);
+    float safe_bot = in.height - std::max(72.0f, in.height * 0.095f);
+    float safe_h = std::max(280.0f, safe_bot - safe_top);
+    float stage_cy = (safe_top + safe_bot) * 0.5f;
 
     // Left Column: Cover Art + Metadata + Transport
-    float art_sz = std::clamp(std::min(in.width * 0.25f, in.height * 0.38f), 190.0f, 380.0f);
-    float ctrl_w = std::max(240.0f, art_sz);
-    float col_cx = stage_l + left_w * 0.5f;
-    float block_h = art_sz + 22.0f + 166.0f;
-    float art_top = cy - block_h * 0.5f;
+    float art_gap = std::clamp(in.height * 0.024f, 18.0f, 24.0f);
+    float meta_ctrl_est = std::clamp(in.height * 0.22f, 168.0f, 198.0f);
+    float max_art_h = std::min(in.height * 0.45f, std::max(200.0f, safe_h - meta_ctrl_est - art_gap - 12.0f));
+    float max_art_w = lo.left_w * 0.84f;
+    float art_sz = std::clamp(std::min(max_art_w, max_art_h), 205.0f, 420.0f);
+    float art_rad = std::clamp(art_sz * 0.068f, 22.0f, 32.0f);
+
+    float title_fs = std::clamp(art_sz * 0.068f, 21.0f, 28.0f);
+    float artist_fs = std::clamp(art_sz * 0.043f, 15.0f, 18.5f);
+    float play_r = std::clamp(art_sz * 0.072f, 25.0f, 30.0f);
+    float title_row_h = title_fs * 1.28f;
+    float artist_row_h = artist_fs * 1.40f;
+    float bar_off_from_my = 18.0f + title_row_h + artist_row_h + 13.0f;
+    float ctrl_off_from_bar = 32.0f + play_r;
+    float meta_ctrl_h = bar_off_from_my + ctrl_off_from_bar + play_r;
+
+    float ctrl_w = std::clamp(art_sz, 260.0f, lo.left_w * 0.92f);
+    float col_cx = lo.left_l + lo.left_w * 0.5f;
+    float block_h = art_sz + art_gap + meta_ctrl_h;
+    float art_top = std::max(safe_top, stage_cy - block_h * 0.5f);
     float draw_art_sz = media.is_playing ? art_sz : (art_sz * 0.96f);
     D2D1_RECT_F art_rc = D2D1::RectF(
         col_cx - draw_art_sz * 0.5f,
@@ -362,6 +406,11 @@ void draw_standby_media_screen(
         col_cx + draw_art_sz * 0.5f,
         art_top + (art_sz + draw_art_sz) * 0.5f
     );
+
+    if (!pal.night) {
+        D2D1_RECT_F sh_rc = D2D1::RectF(art_rc.left + 4.0f, art_rc.top + 14.0f, art_rc.right + 4.0f, art_rc.bottom + 18.0f);
+        sb_fill_round_rect(dc, sh_rc, art_rad + 2.0f, D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.32f * a));
+    }
 
     if (cover_bmp) {
         D2D1_SIZE_F bmp_sz = cover_bmp->GetSize();
@@ -380,22 +429,22 @@ void draw_standby_media_screen(
                 ) * D2D1::Matrix3x2F::Translation(art_rc.left, art_rc.top)
             );
             if (SUCCEEDED(dc->CreateBitmapBrush(cover_bmp, &bbp, &bp, bbr.put())) && bbr) {
-                dc->FillRoundedRectangle(D2D1::RoundedRect(art_rc, 32.0f, 32.0f), bbr.get());
+                dc->FillRoundedRectangle(D2D1::RoundedRect(art_rc, art_rad, art_rad), bbr.get());
                 if (pal.night) {
-                    sb_fill_round_rect(dc, art_rc, 32.0f, D2D1::ColorF(0.65f, 0.08f, 0.06f, 0.44f * a));
+                    sb_fill_round_rect(dc, art_rc, art_rad, D2D1::ColorF(0.65f, 0.08f, 0.06f, 0.44f * a));
                 }
             }
         }
     } else {
-        sb_fill_round_rect(dc, art_rc, 32.0f, sb_with_alpha(pal.muted_chip_bg, a));
-        sb_draw_icon(dc, StandbyIcon::Music, col_cx, art_top + art_sz * 0.5f, 72.0f, sb_with_alpha(pal.text_secondary, a), 2.0f);
+        sb_fill_round_rect(dc, art_rc, art_rad, sb_with_alpha(pal.muted_chip_bg, a));
+        sb_draw_icon(dc, StandbyIcon::Music, col_cx, art_top + art_sz * 0.5f, std::clamp(art_sz * 0.20f, 64.0f, 96.0f), sb_with_alpha(pal.text_secondary, a), 2.0f);
     }
-    sb_stroke_round_rect(dc, art_rc, 32.0f,
+    sb_stroke_round_rect(dc, art_rc, art_rad,
         sb_with_alpha(pal.night ? pal.card_border : D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.24f), a), 1.0f);
 
     float meta_l = col_cx - ctrl_w * 0.5f;
     float meta_r = col_cx + ctrl_w * 0.5f;
-    float my = art_top + art_sz + 22.0f;
+    float my = art_top + art_sz + art_gap;
 
     float eq_off = 0.0f;
     if (media.is_playing && !in.deep_eco) {
@@ -403,16 +452,18 @@ void draw_standby_media_screen(
         eq_off = 22.0f;
     }
     sb_draw_text(dc, dwrite, sb_utf8_to_wide(media.is_playing ? (is_id ? "SEDANG DIPUTAR" : "NOW PLAYING") : (is_id ? "DIJEDA" : "PAUSED")),
-        L"Segoe UI", 11.0f, DWRITE_FONT_WEIGHT_BOLD,
+        L"Segoe UI", 11.5f, DWRITE_FONT_WEIGHT_BOLD,
         D2D1::RectF(meta_l + eq_off, my, meta_r, my + 16.0f), sb_with_alpha(pal.text_secondary, a));
 
-    sb_draw_text(dc, dwrite, sb_utf8_to_wide(media.title), L"Segoe UI", 26.0f, DWRITE_FONT_WEIGHT_BOLD,
-        D2D1::RectF(meta_l, my + 18.0f, meta_r, my + 52.0f), sb_with_alpha(pal.text_primary, a));
-    sb_draw_text(dc, dwrite, sb_utf8_to_wide(media.artist), L"Segoe UI", 16.0f, DWRITE_FONT_WEIGHT_MEDIUM,
-        D2D1::RectF(meta_l, my + 52.0f, meta_r, my + 76.0f), sb_with_alpha(pal.text_secondary, a));
+    float title_y = my + 18.0f;
+    sb_draw_text(dc, dwrite, sb_utf8_to_wide(media.title), L"Segoe UI", title_fs, DWRITE_FONT_WEIGHT_BOLD,
+        D2D1::RectF(meta_l, title_y, meta_r, title_y + title_row_h), sb_with_alpha(pal.text_primary, a));
+    float artist_y = title_y + title_row_h;
+    sb_draw_text(dc, dwrite, sb_utf8_to_wide(media.artist), L"Segoe UI", artist_fs, DWRITE_FONT_WEIGHT_MEDIUM,
+        D2D1::RectF(meta_l, artist_y, meta_r, artist_y + artist_row_h), sb_with_alpha(pal.text_secondary, a));
 
     // Seekbar (8px tall)
-    float bar_y = my + 86.0f;
+    float bar_y = my + bar_off_from_my;
     D2D1_RECT_F seek_rc = D2D1::RectF(meta_l, bar_y, meta_r, bar_y + 8.0f);
     float ratio = (media.duration_sec > 0.5) ? static_cast<float>(std::clamp(media.position_sec / media.duration_sec, 0.0, 1.0)) : 0.0f;
     D2D1_COLOR_F trk = pal.night ? pal.muted_chip_bg : D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.18f);
@@ -421,39 +472,41 @@ void draw_standby_media_screen(
     sb_fill_round_rect(dc, D2D1::RectF(seek_rc.left, seek_rc.top, seek_rc.left + (seek_rc.right - seek_rc.left) * ratio, seek_rc.bottom), 4.0f, sb_with_alpha(fl, a));
     hits.push_back(StandbyHitZone{ D2D1::RectF(seek_rc.left, bar_y - 10.0f, seek_rc.right, bar_y + 18.0f), StandbyHitKind::MediaSeekBar, 0, "", 0.0 });
 
-    sb_draw_text(dc, dwrite, sb_utf8_to_wide(format_media_mmss(media.position_sec)), L"Segoe UI", 12.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        D2D1::RectF(meta_l, bar_y + 12.0f, meta_l + 64.0f, bar_y + 28.0f), sb_with_alpha(pal.text_secondary, a));
-    sb_draw_text(dc, dwrite, sb_utf8_to_wide(format_media_mmss(media.duration_sec)), L"Segoe UI", 12.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        D2D1::RectF(meta_r - 64.0f, bar_y + 12.0f, meta_r, bar_y + 28.0f), sb_with_alpha(pal.text_secondary, a), DWRITE_TEXT_ALIGNMENT_TRAILING);
+    sb_draw_text(dc, dwrite, sb_utf8_to_wide(format_media_mmss(media.position_sec)), L"Segoe UI", 12.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+        D2D1::RectF(meta_l, bar_y + 13.0f, meta_l + 68.0f, bar_y + 30.0f), sb_with_alpha(pal.text_secondary, a));
+    sb_draw_text(dc, dwrite, sb_utf8_to_wide(format_media_mmss(media.duration_sec)), L"Segoe UI", 12.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+        D2D1::RectF(meta_r - 68.0f, bar_y + 13.0f, meta_r, bar_y + 30.0f), sb_with_alpha(pal.text_secondary, a), DWRITE_TEXT_ALIGNMENT_TRAILING);
 
     // Transport Controls
-    float ctrl_cy = bar_y + 58.0f;
-    D2D1_RECT_F prev_rc = D2D1::RectF(col_cx - 80.0f, ctrl_cy - 22.0f, col_cx - 36.0f, ctrl_cy + 22.0f);
-    D2D1_RECT_F play_rc = D2D1::RectF(col_cx - 28.0f, ctrl_cy - 28.0f, col_cx + 28.0f, ctrl_cy + 28.0f);
-    D2D1_RECT_F next_rc = D2D1::RectF(col_cx + 36.0f, ctrl_cy - 22.0f, col_cx + 80.0f, ctrl_cy + 22.0f);
+    float ctrl_cy = bar_y + ctrl_off_from_bar;
+    float side_gap = play_r + 36.0f;
+    D2D1_RECT_F prev_rc = D2D1::RectF(col_cx - side_gap - 24.0f, ctrl_cy - 24.0f, col_cx - side_gap + 24.0f, ctrl_cy + 24.0f);
+    D2D1_RECT_F play_rc = D2D1::RectF(col_cx - play_r, ctrl_cy - play_r, col_cx + play_r, ctrl_cy + play_r);
+    D2D1_RECT_F next_rc = D2D1::RectF(col_cx + side_gap - 24.0f, ctrl_cy - 24.0f, col_cx + side_gap + 24.0f, ctrl_cy + 24.0f);
 
-    sb_draw_icon(dc, StandbyIcon::SkipBack, (prev_rc.left + prev_rc.right) * 0.5f, ctrl_cy, 23.0f, sb_with_alpha(pal.text_primary, 0.85f * a), 1.9f);
-    sb_fill_circle(dc, col_cx, ctrl_cy, 28.0f, sb_with_alpha(fl, a));
-    sb_draw_icon(dc, media.is_playing ? StandbyIcon::Pause : StandbyIcon::Play, col_cx, ctrl_cy, 24.0f, D2D1::ColorF(0.0f, 0.0f, 0.0f, a), 2.0f);
-    sb_draw_icon(dc, StandbyIcon::SkipForward, (next_rc.left + next_rc.right) * 0.5f, ctrl_cy, 23.0f, sb_with_alpha(pal.text_primary, 0.85f * a), 1.9f);
+    float skip_ico = std::clamp(play_r * 0.82f, 22.0f, 28.0f);
+    sb_draw_icon(dc, StandbyIcon::SkipBack, (prev_rc.left + prev_rc.right) * 0.5f, ctrl_cy, skip_ico, sb_with_alpha(pal.text_primary, 0.85f * a), 2.0f);
+    sb_fill_circle(dc, col_cx, ctrl_cy, play_r, sb_with_alpha(fl, a));
+    sb_draw_icon(dc, media.is_playing ? StandbyIcon::Pause : StandbyIcon::Play, col_cx, ctrl_cy, std::clamp(play_r * 0.86f, 22.0f, 29.0f), D2D1::ColorF(0.0f, 0.0f, 0.0f, a), 2.1f);
+    sb_draw_icon(dc, StandbyIcon::SkipForward, (next_rc.left + next_rc.right) * 0.5f, ctrl_cy, skip_ico, sb_with_alpha(pal.text_primary, 0.85f * a), 2.0f);
 
     hits.push_back(StandbyHitZone{ prev_rc, StandbyHitKind::MediaPrev, 0, "", 0.0 });
     hits.push_back(StandbyHitZone{ play_rc, StandbyHitKind::MediaPlayPause, 0, "", 0.0 });
     hits.push_back(StandbyHitZone{ next_rc, StandbyHitKind::MediaNext, 0, "", 0.0 });
 
-    // 3. Right Column: Synced Word-Fill Lyrics Viewport
-    float lyr_h = std::min(in.height * 0.66f, 620.0f);
-    D2D1_RECT_F lyr_vp = D2D1::RectF(right_l, cy - lyr_h * 0.5f, right_r, cy + lyr_h * 0.5f);
+    // 3. Right Column: Full-height Synced Word-Fill Lyrics Viewport
+    D2D1_RECT_F lyr_vp = D2D1::RectF(lo.right_l, lo.lyr_top, lo.right_r, lo.lyr_bot);
+    float lyr_h = lyr_vp.bottom - lyr_vp.top;
 
     if (media.lyrics.empty() || media.lyrics_instrumental) {
         const char* st_lbl = media.lyrics_loading
             ? (is_id ? "MENCARI LIRIK..." : "LOADING LYRICS...")
             : (media.lyrics_instrumental ? (is_id ? "INSTRUMENTAL" : "INSTRUMENTAL") : (is_id ? "LIRIK TIDAK TERSEDIA" : "NO LYRICS AVAILABLE"));
-        sb_draw_text(dc, dwrite, sb_utf8_to_wide(st_lbl), L"Segoe UI", 12.0f, DWRITE_FONT_WEIGHT_BOLD,
-            D2D1::RectF(lyr_vp.left, cy - 30.0f, lyr_vp.right, cy - 8.0f), sb_with_alpha(pal.text_secondary, a));
+        sb_draw_text(dc, dwrite, sb_utf8_to_wide(st_lbl), L"Segoe UI", 13.0f, DWRITE_FONT_WEIGHT_BOLD,
+            D2D1::RectF(lyr_vp.left, stage_cy - 34.0f, lyr_vp.right, stage_cy - 10.0f), sb_with_alpha(pal.text_secondary, a));
         std::string sub = !media.album.empty() ? media.album : media.artist;
-        sb_draw_text(dc, dwrite, sb_utf8_to_wide(sub), L"Segoe UI", 24.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-            D2D1::RectF(lyr_vp.left, cy, lyr_vp.right, cy + 36.0f), sb_with_alpha(pal.text_primary, a));
+        sb_draw_text(dc, dwrite, sb_utf8_to_wide(sub), L"Segoe UI", 28.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            D2D1::RectF(lyr_vp.left, stage_cy - 2.0f, lyr_vp.right, stage_cy + 40.0f), sb_with_alpha(pal.text_primary, a));
         return;
     }
 
@@ -467,7 +520,7 @@ void draw_standby_media_screen(
         ? lyrics_motion.scroll_y.position
         : ((active_idx < line_count) ? lay.rows[static_cast<size_t>(active_idx)].center_y : 0.0f);
     float trans_eased = ease_dock_out(std::clamp(lyrics_motion.line_trans_t, 0.0f, 1.0f));
-    float vp_mid_y = (lyr_vp.top + lyr_vp.bottom) * 0.5f;
+    float vp_mid_y = lyr_vp.top + lyr_h * 0.45f;
 
     dc->PushAxisAlignedClip(lyr_vp, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
     D2D1_MATRIX_3X2_F saved{};

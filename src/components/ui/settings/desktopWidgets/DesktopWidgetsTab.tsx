@@ -49,6 +49,7 @@ import { WidgetProvidersCard } from "./WidgetProvidersCard";
 import { useGiliProLicense } from "../../../../hooks/useGiliProLicense";
 import { TaskbarProBanner } from "../../../settingsWindow/navbar/TaskbarProBanner";
 import {
+  getCalendarDetailOptions,
   getCalendarStyleOptions,
   getClockStyleOptions,
   localizeCatalogEntry,
@@ -87,6 +88,7 @@ export const DesktopWidgetsTab: React.FC<DesktopWidgetsTabProps> = ({
   } = useGiliProLicense(optLanguage);
   const clockStyleOptions = getClockStyleOptions(isId);
   const calendarStyleOptions = getCalendarStyleOptions(isId);
+  const calendarDetailOptions = getCalendarDetailOptions(isId);
   const [config, setConfig] = useState<DesktopWidgetsConfig | null>(null);
   const [catalog, setCatalog] = useState<WidgetCatalogEntry[]>([]);
   const [metrics, setMetrics] = useState<WidgetRuntimeMetrics | null>(null);
@@ -892,14 +894,24 @@ export const DesktopWidgetsTab: React.FC<DesktopWidgetsTabProps> = ({
                       />
                     )}
                     {active?.widget_type === "calendar_agenda" && (
-                      <IosSelect
-                        value={String(active.settings?.calendar_style ?? "bulan_minimal")}
-                        options={calendarStyleOptions}
-                        onChange={(v) => handleUpdateWidgetSetting(slot.slot_id, "calendar_style", v)}
-                        isLightMode={isLightMode}
-                        ariaLabel={tr("Tipe kalender", "Calendar style")}
-                        minWidthClass="w-[126px]"
-                      />
+                      <>
+                        <IosSelect
+                          value={String(active.settings?.calendar_style ?? "bulan_minimal")}
+                          options={calendarStyleOptions}
+                          onChange={(v) => handleUpdateWidgetSetting(slot.slot_id, "calendar_style", v)}
+                          isLightMode={isLightMode}
+                          ariaLabel={tr("Tipe kalender", "Calendar style")}
+                          minWidthClass="w-[126px]"
+                        />
+                        <IosSelect
+                          value={String(active.settings?.calendar_detail ?? "standard")}
+                          options={calendarDetailOptions}
+                          onChange={(v) => handleUpdateWidgetSetting(slot.slot_id, "calendar_detail", v)}
+                          isLightMode={isLightMode}
+                          ariaLabel={tr("Tingkat detail kalender", "Calendar detail level")}
+                          minWidthClass="w-[126px]"
+                        />
+                      </>
                     )}
                     {active?.widget_type === "styled_clock" && (
                       <IosSelect

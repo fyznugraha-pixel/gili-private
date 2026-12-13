@@ -71,6 +71,17 @@ jobs:
       - name: Install frontend dependencies
         run: npm install
 
+      - name: Build native C++ UI engine (gili_ui.dll)
+        shell: pwsh
+        run: |
+          & powershell -ExecutionPolicy Bypass -File cpp-taskbar\scripts\build.ps1 -Config Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path "cpp-taskbar\build\gili_ui.dll")) {
+            throw "Expected cpp-taskbar\build\gili_ui.dll after C++ Release build"
+          }
+          & cpp-taskbar\build\gili_taskbar_tests.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Build Tauri App & Publish Release
         uses: tauri-apps/tauri-action@v0
         env:

@@ -1,4 +1,5 @@
 #include "widgets/core_widgets.h"
+#include "core/i18n.h"
 
 #include <Windows.h>
 #include <algorithm>
@@ -632,10 +633,13 @@ void CoreWidgetsRenderer::draw_clock_date(
         return;
     }
 
-    static const wchar_t* kDays[7] = { L"Sun", L"Mon", L"Tue", L"Wed", L"Thu", L"Fri", L"Sat" };
-    static const wchar_t* kMonths[12] = { L"Jan", L"Feb", L"Mar", L"Apr", L"May", L"Jun", L"Jul", L"Aug", L"Sep", L"Oct", L"Nov", L"Dec" };
-    const wchar_t* day_str = kDays[st.wDayOfWeek % 7];
-    const wchar_t* mon_str = kMonths[(st.wMonth >= 1 && st.wMonth <= 12) ? (st.wMonth - 1) : 0];
+    static const wchar_t* kDaysEn[7] = { L"Sun", L"Mon", L"Tue", L"Wed", L"Thu", L"Fri", L"Sat" };
+    static const wchar_t* kDaysId[7] = { L"Min", L"Sen", L"Sel", L"Rab", L"Kam", L"Jum", L"Sab" };
+    static const wchar_t* kMonthsEn[12] = { L"Jan", L"Feb", L"Mar", L"Apr", L"May", L"Jun", L"Jul", L"Aug", L"Sep", L"Oct", L"Nov", L"Dec" };
+    static const wchar_t* kMonthsId[12] = { L"Jan", L"Feb", L"Mar", L"Apr", L"Mei", L"Jun", L"Jul", L"Agu", L"Sep", L"Okt", L"Nov", L"Des" };
+    const bool id_ui = is_id_ui();
+    const wchar_t* day_str = (id_ui ? kDaysId : kDaysEn)[st.wDayOfWeek % 7];
+    const wchar_t* mon_str = (id_ui ? kMonthsId : kMonthsEn)[(st.wMonth >= 1 && st.wMonth <= 12) ? (st.wMonth - 1) : 0];
     wchar_t date_buf[32]{};
     std::swprintf(date_buf, 32, L"%ls, %u %ls", day_str, st.wDay, mon_str);
 
@@ -782,11 +786,23 @@ void CoreWidgetsRenderer::render(
             data_fp *= 16777619u;
         }
         std::string icon_cache_key = cfg.icon_theme + ":" + app.id + ":" + std::to_string(url_len) + ":" + std::to_string(data_fp);
-        ID2D1Bitmap* bmp = icon_cache_.get_or_decode_icon(
-            dc, icon_cache_key, app.icon_data_url, !app.target_path.empty() ? app.target_path : app.lnk_path, icon_hwnd
-        );
+        ID2D1Bitmap* bmp = nullptr;
+        bool is_curated = app.is_curated_icon;
+        if (cfg.icon_theme == "ios" && !is_curated) {
+            bmp = icon_cache_.get_or_load_macos_curated_icon(
+                dc, app.id, app.name, !app.target_path.empty() ? app.target_path : app.lnk_path
+            );
+            if (bmp) {
+                is_curated = true;
+            }
+        }
+        if (!bmp) {
+            bmp = icon_cache_.get_or_decode_icon(
+                dc, icon_cache_key, app.icon_data_url, !app.target_path.empty() ? app.target_path : app.lnk_path, icon_hwnd
+            );
+        }
         icon_cache_.draw_themed_app_icon(
-            dc, bmp, app.name, RectF{ tile_x, tile_y, tile_sz, tile_sz }, cfg.icon_theme, accent, pal.is_light, app.is_curated_icon
+            dc, bmp, app.name, RectF{ tile_x, tile_y, tile_sz, tile_sz }, cfg.icon_theme, accent, pal.is_light, is_curated
         );
 
         if (!is_vert && cfg.app_labels && label_fmt_) {

@@ -48,9 +48,11 @@ void draw_ps_text(
     }
 }
 
-void draw_ps_switch(ID2D1DeviceContext* dc, float x, float y, float w, float h, bool on, float alpha) {
+void draw_ps_switch(ID2D1DeviceContext* dc, float x, float y, float w, float h, bool on, bool is_light, float alpha) {
     winrt::com_ptr<ID2D1SolidColorBrush> trk, knob;
-    dc->CreateSolidColorBrush(on ? D2D1::ColorF(0.188f, 0.820f, 0.345f, alpha) : D2D1::ColorF(0.224f, 0.224f, 0.239f, alpha), trk.put());
+    D2D1_COLOR_F on_col = is_light ? D2D1::ColorF(0.016f, 0.471f, 0.341f, alpha) : D2D1::ColorF(0.290f, 0.871f, 0.502f, alpha);
+    D2D1_COLOR_F off_col = is_light ? D2D1::ColorF(0.059f, 0.090f, 0.165f, 0.16f * alpha) : D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.14f * alpha);
+    dc->CreateSolidColorBrush(on ? on_col : off_col, trk.put());
     dc->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, alpha), knob.put());
     float r = h * 0.5f;
     if (trk) dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x, y, x + w, y + h), r, r), trk.get());
@@ -64,6 +66,26 @@ LucideIcon ps_icon_for_idx(int idx) {
         LucideIcon::Sunrise, LucideIcon::Sun, LucideIcon::CloudSun, LucideIcon::Sunset, LucideIcon::Moon
     };
     return kIcons[std::clamp(idx, 0, 4)];
+}
+
+D2D1_COLOR_F ps_color_for_idx(int idx, bool is_light, float alpha) {
+    static const float kDarkRgb[5][3] = {
+        { 0.984f, 0.573f, 0.235f },
+        { 0.980f, 0.800f, 0.082f },
+        { 0.961f, 0.620f, 0.043f },
+        { 0.976f, 0.451f, 0.086f },
+        { 0.576f, 0.773f, 0.992f }
+    };
+    static const float kLightRgb[5][3] = {
+        { 0.855f, 0.365f, 0.043f },
+        { 0.780f, 0.502f, 0.020f },
+        { 0.753f, 0.396f, 0.020f },
+        { 0.761f, 0.255f, 0.047f },
+        { 0.231f, 0.420f, 0.890f }
+    };
+    int i = std::clamp(idx, 0, 4);
+    const auto& rgb = is_light ? kLightRgb[i] : kDarkRgb[i];
+    return D2D1::ColorF(rgb[0], rgb[1], rgb[2], alpha);
 }
 
 D2D1_RECT_F compute_vol_track_rect(const D2D1_RECT_F& body) {
@@ -90,23 +112,32 @@ void draw_notch_prayer_subview(
     bool is_light,
     float alpha
 ) {
-    D2D1_COLOR_F fg = is_light ? D2D1::ColorF(0.094f, 0.094f, 0.106f, alpha) : D2D1::ColorF(0.961f, 0.961f, 0.969f, alpha);
-    D2D1_COLOR_F sub = D2D1::ColorF(0.557f, 0.557f, 0.576f, alpha);
-    D2D1_COLOR_F accent = D2D1::ColorF(0.188f, 0.820f, 0.345f, alpha);
-    D2D1_COLOR_F dark_ink = D2D1::ColorF(0.016f, 0.129f, 0.059f, alpha);
+    D2D1_COLOR_F fg = is_light
+        ? D2D1::ColorF(0.059f, 0.090f, 0.165f, alpha)
+        : D2D1::ColorF(0.973f, 0.980f, 0.988f, alpha);
+    D2D1_COLOR_F sub = is_light
+        ? D2D1::ColorF(0.278f, 0.333f, 0.412f, alpha)
+        : D2D1::ColorF(0.580f, 0.639f, 0.722f, alpha);
+    D2D1_COLOR_F accent = is_light
+        ? D2D1::ColorF(0.016f, 0.471f, 0.341f, alpha)
+        : D2D1::ColorF(0.290f, 0.871f, 0.502f, alpha);
+    D2D1_COLOR_F dark_ink = is_light
+        ? D2D1::ColorF(0.973f, 0.980f, 0.988f, alpha)
+        : D2D1::ColorF(0.020f, 0.110f, 0.055f, alpha);
 
-    winrt::com_ptr<ID2D1SolidColorBrush> card_bg, card_brd, row_div, seg_bg, seg_act, accent_br, accent_tint,
+    winrt::com_ptr<ID2D1SolidColorBrush> card_bg, card_brd, row_div, seg_bg, seg_act, accent_br, accent_tint, accent_brd,
         white_br, btn_sub, track_bg;
-    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.045f * alpha) : D2D1::ColorF(1, 1, 1, 0.055f * alpha), card_bg.put());
-    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.07f * alpha) : D2D1::ColorF(1, 1, 1, 0.075f * alpha), card_brd.put());
-    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.06f * alpha) : D2D1::ColorF(1, 1, 1, 0.06f * alpha), row_div.put());
-    dc->CreateSolidColorBrush(D2D1::ColorF(0.463f, 0.463f, 0.502f, 0.24f * alpha), seg_bg.put());
-    dc->CreateSolidColorBrush(D2D1::ColorF(0.388f, 0.388f, 0.400f, alpha), seg_act.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0.059f, 0.090f, 0.165f, 0.032f * alpha) : D2D1::ColorF(1, 1, 1, 0.038f * alpha), card_bg.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0.059f, 0.090f, 0.165f, 0.095f * alpha) : D2D1::ColorF(1, 1, 1, 0.085f * alpha), card_brd.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0.059f, 0.090f, 0.165f, 0.06f * alpha) : D2D1::ColorF(1, 1, 1, 0.06f * alpha), row_div.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0.059f, 0.090f, 0.165f, 0.065f * alpha) : D2D1::ColorF(1, 1, 1, 0.07f * alpha), seg_bg.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.92f * alpha) : D2D1::ColorF(1, 1, 1, 0.16f * alpha), seg_act.put());
     dc->CreateSolidColorBrush(accent, accent_br.put());
-    dc->CreateSolidColorBrush(D2D1::ColorF(0.188f, 0.820f, 0.345f, 0.18f * alpha), accent_tint.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0.016f, 0.471f, 0.341f, 0.11f * alpha) : D2D1::ColorF(0.290f, 0.871f, 0.502f, 0.12f * alpha), accent_tint.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0.016f, 0.471f, 0.341f, 0.32f * alpha) : D2D1::ColorF(0.290f, 0.871f, 0.502f, 0.34f * alpha), accent_brd.put());
     dc->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, alpha), white_br.put());
-    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.07f * alpha) : D2D1::ColorF(1, 1, 1, 0.09f * alpha), btn_sub.put());
-    dc->CreateSolidColorBrush(D2D1::ColorF(0.224f, 0.224f, 0.239f, alpha), track_bg.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0.059f, 0.090f, 0.165f, 0.065f * alpha) : D2D1::ColorF(1, 1, 1, 0.085f * alpha), btn_sub.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0.059f, 0.090f, 0.165f, 0.14f * alpha) : D2D1::ColorF(1, 1, 1, 0.13f * alpha), track_bg.put());
 
     // =========================================================================
     // SUB-VIEW 1: REMINDERS (1:1 PrayerRemindersView.tsx)
@@ -126,13 +157,13 @@ void draw_notch_prayer_subview(
             if (i > 0 && row_div) {
                 dc->DrawLine(D2D1::Point2F(lcard.left + 14.0f, ry), D2D1::Point2F(lcard.right - 14.0f, ry), row_div.get(), 1.0f);
             }
-            draw_lucide_icon(dc, ps_icon_for_idx(i), lcard.left + 25.0f, cy, 17.5f, D2D1::ColorF(0.631f, 0.631f, 0.667f, alpha), 1.9f);
+            draw_lucide_icon(dc, ps_icon_for_idx(i), lcard.left + 25.0f, cy, 15.5f, ps_color_for_idx(i, is_light, alpha), 1.95f);
             draw_ps_text(dc, dwrite, prayer_display_name(i), 13.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD,
                 D2D1::RectF(lcard.left + 44.0f, ry, lcard.left + 150.0f, ry + rh), fg);
             draw_ps_text(dc, dwrite, to_wide(prayer_format_hhmm(st.prayer_mins[static_cast<size_t>(i)])), 12.8f, DWRITE_FONT_WEIGHT_NORMAL,
                 D2D1::RectF(lcard.right - 110.0f, ry, lcard.right - 64.0f, ry + rh), sub, DWRITE_TEXT_ALIGNMENT_TRAILING);
             bool on = st.settings.reminder_enabled && st.settings.enabled_prayers[static_cast<size_t>(i)];
-            draw_ps_switch(dc, lcard.right - 54.0f, cy - 11.5f, 40.0f, 23.0f, on, alpha);
+            draw_ps_switch(dc, lcard.right - 54.0f, cy - 11.5f, 40.0f, 23.0f, on, is_light, alpha);
         }
 
         // Right Column: Card 1 (Pre-reminder) + Card 2 (Adzan, Volume, Method)
@@ -166,7 +197,7 @@ void draw_notch_prayer_subview(
         draw_ps_text(dc, dwrite, trw(L"Juga saat waktu adzan", L"Also at adzan time"), 12.2f, DWRITE_FONT_WEIGHT_SEMI_BOLD,
             D2D1::RectF(c1.left + 13.0f, c1.top + 53.0f, c1.right - 58.0f, c1.bottom), afg);
         bool eff_also = !st.settings.pre_reminder_enabled || st.settings.also_at_adzan;
-        draw_ps_switch(dc, c1.right - 51.0f, c1.top + 55.5f, 38.0f, 21.0f, eff_also, alpha * a_alpha);
+        draw_ps_switch(dc, c1.right - 51.0f, c1.top + 55.5f, 38.0f, 21.0f, eff_also, is_light, alpha * a_alpha);
 
         // Card 2: Adzan + Volume + Method
         D2D1_RECT_F c2 = D2D1::RectF(rl, c1.bottom + 6.0f, rr, body.top + card_h);
@@ -176,13 +207,11 @@ void draw_notch_prayer_subview(
         }
         float r2h = (c2.bottom - c2.top) / 3.0f;
 
-        // Row 1: Blue Speaker Badge + Adzan + Test Alert + Play/Stop
+        // Row 1: Cohesive emerald-tinted Speaker Badge + Adzan + Test Alert + Play/Stop
         float r1cy = c2.top + r2h * 0.5f;
         D2D1_RECT_F spk_b = D2D1::RectF(c2.left + 13.0f, r1cy - 10.5f, c2.left + 34.0f, r1cy + 10.5f);
-        winrt::com_ptr<ID2D1SolidColorBrush> blue_br;
-        dc->CreateSolidColorBrush(D2D1::ColorF(0.039f, 0.518f, 1.0f, alpha), blue_br.put());
-        if (blue_br) dc->FillRoundedRectangle(D2D1::RoundedRect(spk_b, 6.5f, 6.5f), blue_br.get());
-        draw_lucide_icon(dc, LucideIcon::Volume2, (spk_b.left + spk_b.right) * 0.5f, r1cy, 12.0f, D2D1::ColorF(1, 1, 1, alpha), 2.0f);
+        if (accent_tint) dc->FillRoundedRectangle(D2D1::RoundedRect(spk_b, 6.5f, 6.5f), accent_tint.get());
+        draw_lucide_icon(dc, LucideIcon::Volume2, (spk_b.left + spk_b.right) * 0.5f, r1cy, 12.0f, accent, 2.0f);
         draw_ps_text(dc, dwrite, L"Adzan", 12.2f, DWRITE_FONT_WEIGHT_SEMI_BOLD,
             D2D1::RectF(spk_b.right + 8.0f, c2.top, c2.left + 130.0f, c2.top + r2h), fg);
 
@@ -228,8 +257,8 @@ void draw_notch_prayer_subview(
         for (int i = 0; i < 3; ++i) {
             D2D1_RECT_F mr = D2D1::RectF(mx, mseg.top + 2.0f, mx + mw[i], mseg.bottom - 2.0f);
             bool act = (st.settings.calc_method_idx == i);
-            if (act && accent_br) dc->FillRoundedRectangle(D2D1::RoundedRect(mr, 6.0f, 6.0f), accent_br.get());
-            draw_ps_text(dc, dwrite, mlbls[i], 10.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, mr, act ? dark_ink : fg, DWRITE_TEXT_ALIGNMENT_CENTER);
+            if (act && seg_act) dc->FillRoundedRectangle(D2D1::RoundedRect(mr, 6.0f, 6.0f), seg_act.get());
+            draw_ps_text(dc, dwrite, mlbls[i], 10.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, mr, act ? fg : sub, DWRITE_TEXT_ALIGNMENT_CENTER);
             mx += mw[i] + 1.0f;
         }
         return;
@@ -255,16 +284,6 @@ void draw_notch_prayer_subview(
 
     if (st.city_query.size() < 2) {
         // 5x2 Preset Indonesian City Grid
-        D2D1_GRADIENT_STOP gstops[2] = {
-            { 0.0f, D2D1::ColorF(0.231f, 0.878f, 0.478f, alpha) },
-            { 1.0f, D2D1::ColorF(0.133f, 0.773f, 0.369f, alpha) }
-        };
-        winrt::com_ptr<ID2D1GradientStopCollection> ggsc;
-        winrt::com_ptr<ID2D1LinearGradientBrush> ggrad;
-        if (SUCCEEDED(dc->CreateGradientStopCollection(gstops, 2, ggsc.put()))) {
-            dc->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(D2D1::Point2F(0, area.top), D2D1::Point2F(0, area.bottom)), ggsc.get(), ggrad.put());
-        }
-
         float gap = 8.0f;
         float cw = (area.right - area.left - gap * 4.0f) / 5.0f;
         float ch = 44.0f;
@@ -275,14 +294,21 @@ void draw_notch_prayer_subview(
                 area.left + static_cast<float>(col) * (cw + gap) + cw, area.top + static_cast<float>(row) * (ch + gap) + ch);
             bool sel = (cities[static_cast<size_t>(i)].name == st.location_name);
             bool hov = (inter.hovered == NotchPrayerHitZone::LocCityItem && inter.hovered_index == i);
-            if (sel && ggrad) {
-                dc->FillRoundedRectangle(D2D1::RoundedRect(cr, 13.0f, 13.0f), ggrad.get());
+            if (sel && accent_tint && accent_brd) {
+                dc->FillRoundedRectangle(D2D1::RoundedRect(cr, 12.0f, 12.0f), accent_tint.get());
+                dc->DrawRoundedRectangle(D2D1::RoundedRect(cr, 12.0f, 12.0f), accent_brd.get(), 1.0f);
+                if (accent_br) {
+                    float ccx = (cr.left + cr.right) * 0.5f;
+                    dc->FillRoundedRectangle(
+                        D2D1::RoundedRect(D2D1::RectF(ccx - 10.0f, cr.top + 1.0f, ccx + 10.0f, cr.top + 3.2f), 1.1f, 1.1f),
+                        accent_br.get());
+                }
             } else {
-                if (hov ? btn_sub : card_bg) dc->FillRoundedRectangle(D2D1::RoundedRect(cr, 13.0f, 13.0f), (hov ? btn_sub : card_bg).get());
-                if (card_brd) dc->DrawRoundedRectangle(D2D1::RoundedRect(cr, 13.0f, 13.0f), card_brd.get(), 1.0f);
+                if (hov ? btn_sub : card_bg) dc->FillRoundedRectangle(D2D1::RoundedRect(cr, 12.0f, 12.0f), (hov ? btn_sub : card_bg).get());
+                if (card_brd) dc->DrawRoundedRectangle(D2D1::RoundedRect(cr, 12.0f, 12.0f), card_brd.get(), 1.0f);
             }
-            draw_ps_text(dc, dwrite, to_wide(cities[static_cast<size_t>(i)].name), 12.2f,
-                sel ? DWRITE_FONT_WEIGHT_BOLD : DWRITE_FONT_WEIGHT_SEMI_BOLD, cr, sel ? dark_ink : fg, DWRITE_TEXT_ALIGNMENT_CENTER);
+            draw_ps_text(dc, dwrite, to_wide(cities[static_cast<size_t>(i)].name), 12.0f,
+                sel ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_MEDIUM, cr, sel ? accent : fg, DWRITE_TEXT_ALIGNMENT_CENTER);
         }
     } else {
         auto idxs = prayer_filtered_city_indices(st.city_query);

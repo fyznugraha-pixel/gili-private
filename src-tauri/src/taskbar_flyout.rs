@@ -296,7 +296,8 @@ pub fn get_flyout_dimensions_for_target(target: &str) -> (f64, f64) {
         return match mod_id {
             "kalkulator_konverter" => (320.0, 420.0),
             "kuota_ai" => (336.0, 492.0),
-            "kalender_mini" | "acara_berikutnya" | "jadwal_kelas" => (308.0, 360.0),
+            "kalender_mini" => (312.0, 404.0),
+            "acara_berikutnya" | "jadwal_kelas" => (308.0, 360.0),
             "mixer_suara" | "output_audio" => (316.0, 360.0),
             "cuaca" | "waktu_sholat" | "kualitas_udara" => (304.0, 360.0),
             "to_do_fokus" | "catat_cepat" | "clipboard" | "text_snippet" => (304.0, 360.0),

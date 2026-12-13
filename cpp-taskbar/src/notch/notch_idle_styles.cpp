@@ -78,13 +78,13 @@ void draw_mini_spectrum(
 ) {
     winrt::com_ptr<ID2D1SolidColorBrush> br;
     if (FAILED(dc->CreateSolidColorBrush(color, br.put()))) return;
-    constexpr int kBars = 5;
+    constexpr int kBars = 4;
     for (int i = 0; i < kBars; ++i) {
-        float amp = std::clamp(spectrum[static_cast<size_t>(i * 3)], 0.18f, 1.0f);
+        float amp = std::clamp(spectrum[static_cast<size_t>(i * 4)], 0.18f, 1.0f);
         float bh = 4.0f + amp * 10.0f;
-        float bx = x + static_cast<float>(i) * 3.6f;
+        float bx = x + static_cast<float>(i) * 3.8f;
         dc->FillRoundedRectangle(
-            D2D1::RoundedRect(D2D1::RectF(bx, cy - bh * 0.5f, bx + 2.2f, cy + bh * 0.5f), 1.1f, 1.1f),
+            D2D1::RoundedRect(D2D1::RectF(bx, cy - bh * 0.5f, bx + 2.1f, cy + bh * 0.5f), 1.05f, 1.05f),
             br.get()
         );
     }
@@ -820,7 +820,7 @@ void draw_notch_hud_content(
                 D2D1::RoundedRect(D2D1::RectF(bar_l, cy - bar_h * 0.5f, bar_r, cy + bar_h * 0.5f), 2.5f, 2.5f),
                 track_br.get()
             );
-            float fill_w = (bar_r - bar_l) * (hud.muted ? 0.0f : std::clamp(static_cast<float>(hud.level) / 100.0f, 0.0f, 1.0f));
+            float fill_w = (bar_r - bar_l) * std::clamp(hud.display_level / 100.0f, 0.0f, 1.0f);
             if (fill_w > 1.0f) {
                 dc->FillRoundedRectangle(
                     D2D1::RoundedRect(D2D1::RectF(bar_l, cy - bar_h * 0.5f, bar_l + fill_w, cy + bar_h * 0.5f), 2.5f, 2.5f),

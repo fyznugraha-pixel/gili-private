@@ -224,11 +224,22 @@ void DockWindow::apply_apps(std::vector<DockAppItem> apps) {
 }
 
 void DockWindow::apply_telemetry(const SystemTrayTelemetry& telemetry) {
-    bool bat_changed = (telemetry.battery_present != telemetry_.battery_present);
+    auto vol_tier = [](float v, bool muted) -> int {
+        if (muted || v <= 0.005f) return 0;
+        if (v < 0.45f) return 1;
+        return 2;
+    };
+    const bool bat_changed = (telemetry.battery_present != telemetry_.battery_present);
+    const bool visual_changed = bat_changed
+        || (telemetry.battery_percent != telemetry_.battery_percent)
+        || (telemetry.battery_charging != telemetry_.battery_charging)
+        || (telemetry.wifi_connected != telemetry_.wifi_connected)
+        || (telemetry.unread_notifs != telemetry_.unread_notifs)
+        || (vol_tier(telemetry.volume, telemetry.muted) != vol_tier(telemetry_.volume, telemetry_.muted));
     telemetry_ = telemetry;
     if (bat_changed) {
         recompute_geometry_and_render();
-    } else {
+    } else if (visual_changed) {
         redraw_content();
     }
 }
@@ -444,8 +455,8 @@ void DockWindow::poll_auto_hide_state() {
     const auto& mb = monitor_.bounds;
     const float dpr = std::max(1.0f, monitor_.dpi_scale);
 
-    const LONG bar_l = win_screen_x_ + static_cast<LONG>(std::floor(last_metrics_.body_left * dpr));
-    const LONG bar_t = win_screen_y_ + static_cast<LONG>(std::floor(last_metrics_.body_top * dpr));
+    const LONG bar_l = win_screen_x_ + surface_base_ox_px_ + static_cast<LONG>(std::floor(last_metrics_.body_left * dpr));
+    const LONG bar_t = win_screen_y_ + surface_base_oy_px_ + static_cast<LONG>(std::floor(last_metrics_.body_top * dpr));
     const LONG bar_r = bar_l + static_cast<LONG>(std::ceil(body_w_css_ * dpr));
     const LONG bar_b = bar_t + static_cast<LONG>(std::ceil(body_h_css_ * dpr));
 
@@ -578,15 +589,20 @@ void DockWindow::update_visibility_targets() {
     float target_fs_opacity = runtime_state_.is_fullscreen ? 0.0f : 1.0f;
 
     slide_anim_.smooth_in_out = hiding;
-    slide_anim_.set_target(target_slide, hiding ? 680.0f : 380.0f);
+    slide_anim_.set_target(target_slide, hiding ? 460.0f : 340.0f);
     fullscreen_opacity_anim_.set_target(target_fs_opacity, 200.0f);
 
-    // Restore Win32 hit region BEFORE the reveal animation begins so the glide-in is visible from frame 1.
-    if (!hiding && !runtime_state_.is_fullscreen && hidden_clickthrough_ && hwnd_) {
-        LONG_PTR ex = GetWindowLongPtrW(hwnd_, GWL_EXSTYLE);
-        SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, ex & ~WS_EX_TRANSPARENT);
-        hidden_clickthrough_ = false;
-        update_window_hit_region(true);
+    if (hwnd_) {
+        // Restore Win32 hit region BEFORE the reveal animation begins, or unclip during slide-out
+        // so floating docks glide cleanly all the way to the monitor edge instead of clipping mid-air.
+        if (!hiding && !runtime_state_.is_fullscreen && hidden_clickthrough_) {
+            LONG_PTR ex = GetWindowLongPtrW(hwnd_, GWL_EXSTYLE);
+            SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, ex & ~WS_EX_TRANSPARENT);
+            hidden_clickthrough_ = false;
+            update_window_hit_region(true);
+        } else if (slide_anim_.active) {
+            update_window_hit_region(true);
+        }
     }
 
     // Resume live 60-120fps HLSL Liquid Glass capture immediately when revealing from auto-hide or fullscreen!
@@ -635,6 +651,9 @@ void DockWindow::step_animations() {
         if (s_was_active && cfg_.optical_refraction && cfg_.style == DockStyle::Liquid
             && !runtime_state_.is_fullscreen && slide_anim_.current_val < 0.99f) {
             tick_optical_capture(true);
+        }
+        if (s_was_active && !s_active) {
+            update_window_hit_region(true);
         }
     }
 
@@ -701,15 +720,19 @@ void DockWindow::current_slide_offset_px(float& out_ox, float& out_oy) const {
     const float dpr = std::max(1.0f, monitor_.dpi_scale);
     const float slide_t = slide_anim_.current_val;
     const float edge_gap = cfg_.is_edge_flush() ? 0.0f : std::clamp(cfg_.distance_from_edge, 0.0f, 40.0f);
-    const float travel_px = (std::max(cfg_.taskbar_height, 36.0f) + edge_gap + 6.0f) * dpr;
+    const bool horiz = (cfg_.position == DockPosition::Bottom || cfg_.position == DockPosition::Top);
+    const float body_thick = horiz
+        ? std::max(body_h_css_, std::max(cfg_.taskbar_height, 36.0f))
+        : std::max(body_w_css_, std::max(cfg_.taskbar_height, 36.0f));
+    const float travel_px = (body_thick + edge_gap + 10.0f) * dpr;
 
-    out_ox = 0.0f;
-    out_oy = 0.0f;
+    out_ox = static_cast<float>(surface_base_ox_px_);
+    out_oy = static_cast<float>(surface_base_oy_px_);
     switch (cfg_.position) {
-        case DockPosition::Bottom: out_oy = travel_px * slide_t; break;
-        case DockPosition::Top: out_oy = -travel_px * slide_t; break;
-        case DockPosition::Left: out_ox = -travel_px * slide_t; break;
-        case DockPosition::Right: out_ox = travel_px * slide_t; break;
+        case DockPosition::Bottom: out_oy += travel_px * slide_t; break;
+        case DockPosition::Top: out_oy -= travel_px * slide_t; break;
+        case DockPosition::Left: out_ox -= travel_px * slide_t; break;
+        case DockPosition::Right: out_ox += travel_px * slide_t; break;
     }
 }
 
@@ -719,18 +742,23 @@ void DockWindow::apply_current_transform() {
     float oy = 0.0f;
     current_slide_offset_px(ox, oy);
 
-    float slide_opacity = (slide_t >= 0.995f) ? 0.0f : std::clamp(1.0f - slide_t * slide_t * 0.90f, 0.0f, 1.0f);
+    float slide_opacity = (slide_t >= 0.995f) ? 0.0f : std::clamp(1.0f - slide_t * slide_t * slide_t * 0.85f, 0.0f, 1.0f);
     float combined_opacity = slide_opacity * fullscreen_opacity_anim_.current_val;
     surface_.update_transform(ox, oy, combined_opacity);
 
     if (hwnd_) {
-        // Use an empty 0x0 Win32 window region when hidden so clicks pass through across ALL processes
-        // (WS_EX_TRANSPARENT alone does not pass cross-process clicks on WS_EX_NOREDIRECTIONBITMAP windows).
-        bool want_pass_through = (slide_t >= 0.92f) || (combined_opacity <= 0.02f);
-        if (want_pass_through != hidden_clickthrough_) {
-            LONG_PTR ex = GetWindowLongPtrW(hwnd_, GWL_EXSTYLE);
-            SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, want_pass_through ? (ex | WS_EX_TRANSPARENT) : (ex & ~WS_EX_TRANSPARENT));
-            hidden_clickthrough_ = want_pass_through;
+        // Use an empty 0x0 Win32 window region ONLY once fully off-screen/hidden, while WS_EX_TRANSPARENT
+        // lets clicks pass through during slide-out without prematurely clipping the animation.
+        const bool is_hiding_slide = (cfg_.auto_hide && slide_anim_.target_val >= 0.5f && slide_t > 0.01f);
+        const bool want_empty_rgn = (slide_t >= 0.995f) || (combined_opacity <= 0.01f);
+        const bool want_ex_transparent = want_empty_rgn || is_hiding_slide;
+        LONG_PTR ex = GetWindowLongPtrW(hwnd_, GWL_EXSTYLE);
+        const bool has_ex_transparent = (ex & WS_EX_TRANSPARENT) != 0;
+        if (want_ex_transparent != has_ex_transparent) {
+            SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, want_ex_transparent ? (ex | WS_EX_TRANSPARENT) : (ex & ~WS_EX_TRANSPARENT));
+        }
+        if (want_empty_rgn != hidden_clickthrough_) {
+            hidden_clickthrough_ = want_empty_rgn;
             update_window_hit_region(true);
         }
     }
@@ -912,26 +940,48 @@ void DockWindow::update_window_hit_region(bool force) {
     if (!hwnd_ || win_w_px_ <= 0 || win_h_px_ <= 0) return;
     if (hidden_clickthrough_) {
         headroom_region_expanded_ = false;
+        sliding_region_unclipped_ = false;
         HRGN empty_rgn = CreateRectRgn(0, 0, 0, 0);
         if (empty_rgn && !SetWindowRgn(hwnd_, empty_rgn, FALSE)) {
             DeleteObject(empty_rgn);
         }
         return;
     }
-    const bool want_expanded = hovered_ || mag_anim_active_ || is_dragging_app_ || is_dragging_mod_;
-    if (!force && want_expanded == headroom_region_expanded_) return;
-    headroom_region_expanded_ = want_expanded;
-
-    if (want_expanded) {
+    const bool want_unclipped_slide = slide_anim_.active || slide_anim_.current_val > 0.005f;
+    if (want_unclipped_slide) {
+        if (!force && sliding_region_unclipped_) return;
+        sliding_region_unclipped_ = true;
+        headroom_region_expanded_ = false;
         SetWindowRgn(hwnd_, nullptr, FALSE);
         return;
     }
 
+    const bool want_expanded = hovered_ || mag_anim_active_ || is_dragging_app_ || is_dragging_mod_;
+    if (!force && !sliding_region_unclipped_ && want_expanded == headroom_region_expanded_) return;
+    sliding_region_unclipped_ = false;
+    headroom_region_expanded_ = want_expanded;
+
     const float dpr = std::max(1.0f, monitor_.dpi_scale);
-    const int r_l = static_cast<int>(std::floor(last_metrics_.body_left * dpr));
-    const int r_t = static_cast<int>(std::floor(last_metrics_.body_top * dpr));
-    const int r_r = static_cast<int>(std::ceil((last_metrics_.body_left + body_w_css_) * dpr));
-    const int r_b = static_cast<int>(std::ceil((last_metrics_.body_top + body_h_css_) * dpr));
+    if (want_expanded) {
+        // Cover the full surface (including hover/magnify headroom) while keeping the floating edge gap click-through
+        const int surf_w_px = std::max(1, static_cast<int>(std::round(surface_w_css_ * dpr)));
+        const int surf_h_px = std::max(1, static_cast<int>(std::round(surface_h_css_ * dpr)));
+        HRGN rgn = CreateRectRgn(
+            surface_base_ox_px_,
+            surface_base_oy_px_,
+            surface_base_ox_px_ + surf_w_px,
+            surface_base_oy_px_ + surf_h_px
+        );
+        if (rgn && !SetWindowRgn(hwnd_, rgn, FALSE)) {
+            DeleteObject(rgn);
+        }
+        return;
+    }
+
+    const int r_l = surface_base_ox_px_ + static_cast<int>(std::floor(last_metrics_.body_left * dpr));
+    const int r_t = surface_base_oy_px_ + static_cast<int>(std::floor(last_metrics_.body_top * dpr));
+    const int r_r = surface_base_ox_px_ + static_cast<int>(std::ceil((last_metrics_.body_left + body_w_css_) * dpr));
+    const int r_b = surface_base_oy_px_ + static_cast<int>(std::ceil((last_metrics_.body_top + body_h_css_) * dpr));
     HRGN rgn = CreateRectRgn(r_l, r_t, std::max(r_l + 1, r_r), std::max(r_t + 1, r_b));
     if (rgn && !SetWindowRgn(hwnd_, rgn, FALSE)) {
         DeleteObject(rgn);
@@ -1077,7 +1127,6 @@ void DockWindow::recompute_geometry_and_render() {
     body_h_css_ = layout_.body_h_css;
 
     const float dpr = std::max(1.0f, monitor_.dpi_scale);
-    const float thickness = std::clamp(cfg_.taskbar_height, 36.0f, 64.0f);
     const float ear_r = compute_ear_radius(cfg_);
     const float pop_headroom = compute_dock_pop_headroom(cfg_);
     const auto metrics = compute_dock_surface_metrics(
@@ -1088,32 +1137,48 @@ void DockWindow::recompute_geometry_and_render() {
     surface_h_css_ = metrics.total_h;
 
     const float edge_gap_css = cfg_.is_edge_flush() ? 0.0f : std::clamp(cfg_.distance_from_edge, 0.0f, 40.0f);
-    const int win_w_px = std::max(1, static_cast<int>(std::round(surface_w_css_ * dpr)));
-    const int win_h_px = std::max(1, static_cast<int>(std::round(surface_h_css_ * dpr)));
+    const int surf_w_px = std::max(1, static_cast<int>(std::round(surface_w_css_ * dpr)));
+    const int surf_h_px = std::max(1, static_cast<int>(std::round(surface_h_css_ * dpr)));
     const int edge_gap_px = static_cast<int>(std::round(edge_gap_css * dpr));
 
+    // Anchor HWND all the way to the monitor edge (including the floating gap) so DComp auto-hide
+    // slides the dock smoothly into the physical screen edge without mid-air clipping.
     int win_x = monitor_.bounds.left;
     int win_y = monitor_.bounds.top;
+    int win_w_px = surf_w_px;
+    int win_h_px = surf_h_px;
+    int base_ox_px = 0;
+    int base_oy_px = 0;
     switch (cfg_.position) {
         case DockPosition::Bottom:
+            win_h_px = surf_h_px + edge_gap_px;
             win_x = monitor_.bounds.left + (monitor_.bounds.width() - win_w_px) / 2;
-            win_y = monitor_.bounds.bottom - win_h_px - edge_gap_px;
+            win_y = monitor_.bounds.bottom - win_h_px;
             break;
         case DockPosition::Top:
+            win_h_px = surf_h_px + edge_gap_px;
             win_x = monitor_.bounds.left + (monitor_.bounds.width() - win_w_px) / 2;
-            win_y = monitor_.bounds.top + edge_gap_px;
+            win_y = monitor_.bounds.top;
+            base_oy_px = edge_gap_px;
             break;
         case DockPosition::Left:
-            win_x = monitor_.bounds.left + edge_gap_px;
+            win_w_px = surf_w_px + edge_gap_px;
+            win_x = monitor_.bounds.left;
             win_y = monitor_.bounds.top + (monitor_.bounds.height() - win_h_px) / 2;
+            base_ox_px = edge_gap_px;
             break;
         case DockPosition::Right:
-            win_x = monitor_.bounds.right - win_w_px - edge_gap_px;
+            win_w_px = surf_w_px + edge_gap_px;
+            win_x = monitor_.bounds.right - win_w_px;
             win_y = monitor_.bounds.top + (monitor_.bounds.height() - win_h_px) / 2;
             break;
     }
 
-    const bool geom_changed = (win_x != win_screen_x_ || win_y != win_screen_y_ || win_w_px != win_w_px_ || win_h_px != win_h_px_);
+    const bool geom_changed = (win_x != win_screen_x_ || win_y != win_screen_y_
+        || win_w_px != win_w_px_ || win_h_px != win_h_px_
+        || base_ox_px != surface_base_ox_px_ || base_oy_px != surface_base_oy_px_);
+    surface_base_ox_px_ = base_ox_px;
+    surface_base_oy_px_ = base_oy_px;
     if (geom_changed) {
         SetWindowPos(
             hwnd_,
@@ -1132,16 +1197,10 @@ void DockWindow::recompute_geometry_and_render() {
     }
 
     const float slide_t = slide_anim_.current_val;
-    const float travel_px = (thickness + edge_gap_css + 6.0f) * dpr;
     float ox = 0.0f;
     float oy = 0.0f;
-    switch (cfg_.position) {
-        case DockPosition::Bottom: oy = travel_px * slide_t; break;
-        case DockPosition::Top: oy = -travel_px * slide_t; break;
-        case DockPosition::Left: ox = -travel_px * slide_t; break;
-        case DockPosition::Right: ox = travel_px * slide_t; break;
-    }
-    float slide_opacity = (slide_t >= 0.995f) ? 0.0f : std::clamp(1.0f - slide_t * slide_t * 0.90f, 0.0f, 1.0f);
+    current_slide_offset_px(ox, oy);
+    float slide_opacity = (slide_t >= 0.995f) ? 0.0f : std::clamp(1.0f - slide_t * slide_t * slide_t * 0.85f, 0.0f, 1.0f);
     float opacity = slide_opacity * fullscreen_opacity_anim_.current_val;
 
     // Hybrid optical refraction:
@@ -1358,8 +1417,8 @@ void DockWindow::tick_optical_capture(bool force_redraw) {
 
 RectF DockWindow::item_screen_rect_css(const RectF& body_rel_rect) const {
     const float dpr = std::max(1.0f, monitor_.dpi_scale);
-    const float win_x_css = static_cast<float>(win_screen_x_) / dpr;
-    const float win_y_css = static_cast<float>(win_screen_y_) / dpr;
+    const float win_x_css = static_cast<float>(win_screen_x_ + surface_base_ox_px_) / dpr;
+    const float win_y_css = static_cast<float>(win_screen_y_ + surface_base_oy_px_) / dpr;
     return RectF{
         win_x_css + last_metrics_.body_left + body_rel_rect.x,
         win_y_css + last_metrics_.body_top + body_rel_rect.y,
@@ -1464,7 +1523,8 @@ void DockWindow::update_hover_state(float body_x, float body_y) {
         pending_tooltip_item_ = hit;
         if (!context_menu_.is_visible() && !is_dragging_app_) {
             const auto& item = layout_.items[static_cast<size_t>(hit)];
-            bool has_preview = (item.kind == DockElementKind::AppSlot
+            bool has_preview = (cfg_.window_previews
+                && item.kind == DockElementKind::AppSlot
                 && item.app_index >= 0
                 && item.app_index < static_cast<int>(apps_.size())
                 && !apps_[static_cast<size_t>(item.app_index)].windows.empty());
@@ -1691,7 +1751,8 @@ LRESULT DockWindow::handle_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             if (wp == kPreviewOpenTimerId) {
                 KillTimer(hwnd_, kPreviewOpenTimerId);
-                if (hovered_ && !context_menu_.is_visible() && !is_dragging_app_
+                if (cfg_.window_previews
+                    && hovered_ && !context_menu_.is_visible() && !is_dragging_app_
                     && pending_preview_app_ >= 0
                     && pending_preview_app_ < static_cast<int>(apps_.size())) {
                     const auto& app = apps_[static_cast<size_t>(pending_preview_app_)];
@@ -1738,8 +1799,8 @@ LRESULT DockWindow::handle_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 update_window_hit_region();
             }
 
-            const float x_css = static_cast<float>(static_cast<short>(LOWORD(lp))) / dpr;
-            const float y_css = static_cast<float>(static_cast<short>(HIWORD(lp))) / dpr;
+            const float x_css = static_cast<float>(static_cast<short>(LOWORD(lp)) - surface_base_ox_px_) / dpr;
+            const float y_css = static_cast<float>(static_cast<short>(HIWORD(lp)) - surface_base_oy_px_) / dpr;
             const float bx = x_css - last_metrics_.body_left;
             const float by = y_css - last_metrics_.body_top;
 
@@ -1995,8 +2056,8 @@ LRESULT DockWindow::handle_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 return 0;
             }
             context_menu_.hide();
-            const float x_css = static_cast<float>(static_cast<short>(LOWORD(lp))) / dpr;
-            const float y_css = static_cast<float>(static_cast<short>(HIWORD(lp))) / dpr;
+            const float x_css = static_cast<float>(static_cast<short>(LOWORD(lp)) - surface_base_ox_px_) / dpr;
+            const float y_css = static_cast<float>(static_cast<short>(HIWORD(lp)) - surface_base_oy_px_) / dpr;
             const float bx = x_css - last_metrics_.body_left;
             const float by = y_css - last_metrics_.body_top;
             int hit = hit_test_current_items(bx, by);
@@ -2043,8 +2104,8 @@ LRESULT DockWindow::handle_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 interaction_.pressed_item_index = -1;
                 return 0;
             }
-            const float x_css = static_cast<float>(static_cast<short>(LOWORD(lp))) / dpr;
-            const float y_css = static_cast<float>(static_cast<short>(HIWORD(lp))) / dpr;
+            const float x_css = static_cast<float>(static_cast<short>(LOWORD(lp)) - surface_base_ox_px_) / dpr;
+            const float y_css = static_cast<float>(static_cast<short>(HIWORD(lp)) - surface_base_oy_px_) / dpr;
             const float bx = x_css - last_metrics_.body_left;
             const float by = y_css - last_metrics_.body_top;
 
@@ -2098,8 +2159,8 @@ LRESULT DockWindow::handle_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (hidden_clickthrough_ || (cfg_.auto_hide && slide_anim_.target_val >= 0.5f)) {
                 return 0;
             }
-            const float x_css = static_cast<float>(static_cast<short>(LOWORD(lp))) / dpr;
-            const float y_css = static_cast<float>(static_cast<short>(HIWORD(lp))) / dpr;
+            const float x_css = static_cast<float>(static_cast<short>(LOWORD(lp)) - surface_base_ox_px_) / dpr;
+            const float y_css = static_cast<float>(static_cast<short>(HIWORD(lp)) - surface_base_oy_px_) / dpr;
             const float bx = x_css - last_metrics_.body_left;
             const float by = y_css - last_metrics_.body_top;
             int hit = hit_test_current_items(bx, by);
@@ -2119,8 +2180,8 @@ LRESULT DockWindow::handle_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (hidden_clickthrough_ || (cfg_.auto_hide && slide_anim_.target_val >= 0.5f)) {
                 return 0;
             }
-            const float x_css = static_cast<float>(static_cast<short>(LOWORD(lp))) / dpr;
-            const float y_css = static_cast<float>(static_cast<short>(HIWORD(lp))) / dpr;
+            const float x_css = static_cast<float>(static_cast<short>(LOWORD(lp)) - surface_base_ox_px_) / dpr;
+            const float y_css = static_cast<float>(static_cast<short>(HIWORD(lp)) - surface_base_oy_px_) / dpr;
             const float bx = x_css - last_metrics_.body_left;
             const float by = y_css - last_metrics_.body_top;
             int hit = hit_test_current_items(bx, by);

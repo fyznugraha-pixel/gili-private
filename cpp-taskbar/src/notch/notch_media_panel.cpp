@@ -147,16 +147,18 @@ void draw_notch_media_expanded_panel(
     draw_notch_text(dc, dwrite, title_w, L"Segoe UI", 15.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, r.title_rc, fg, DWRITE_TEXT_ALIGNMENT_LEADING);
     draw_notch_text(dc, dwrite, artist_w, L"Segoe UI", 12.5f, DWRITE_FONT_WEIGHT_MEDIUM, r.artist_rc, sub, DWRITE_TEXT_ALIGNMENT_LEADING);
 
-    // 3) Live 5-bar Audio Visualizer when playing
+    // 3) Live 4-bar Audio Visualizer when playing
     if (media.is_playing) {
         winrt::com_ptr<ID2D1SolidColorBrush> viz_br;
         if (SUCCEEDED(dc->CreateSolidColorBrush(D2D1::ColorF(0.95f, 0.36f, 0.56f, 0.95f * alpha), viz_br.put()))) {
             float cy = (r.viz_rc.top + r.viz_rc.bottom) * 0.5f;
-            for (int i = 0; i < 5; ++i) {
-                float amp = std::clamp(media.spectrum[static_cast<size_t>(i * 3)], 0.20f, 1.0f);
+            float total_w = 4.0f * 2.4f + 3.0f * 2.2f;
+            float start_x = r.viz_rc.right - total_w;
+            for (int i = 0; i < 4; ++i) {
+                float amp = std::clamp(media.spectrum[static_cast<size_t>(i * 4)], 0.20f, 1.0f);
                 float bh = 5.0f + amp * 13.0f;
-                float bx = r.viz_rc.left + static_cast<float>(i) * 4.6f;
-                dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(bx, cy - bh * 0.5f, bx + 2.6f, cy + bh * 0.5f), 1.3f, 1.3f), viz_br.get());
+                float bx = start_x + static_cast<float>(i) * 4.6f;
+                dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(bx, cy - bh * 0.5f, bx + 2.4f, cy + bh * 0.5f), 1.2f, 1.2f), viz_br.get());
             }
         }
     }

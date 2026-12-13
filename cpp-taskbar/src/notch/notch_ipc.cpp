@@ -1,6 +1,7 @@
 #include "notch/notch_ipc.h"
 #include "core/i18n.h"
 #include "notch/notch_geometry.h"
+#include "notch/notch_tab_order.h"
 
 #include <algorithm>
 #include <cctype>
@@ -232,6 +233,27 @@ bool parse_notch_config_json(
         cfg.tab_size_preset = parse_size_preset(v->as_string(), cfg.tab_size_preset);
         settings.tab_size_idx = static_cast<int>(cfg.tab_size_preset);
     }
+    if (const auto* v = cfg_obj.get("tabOrder"); v && v->is_array()) {
+        std::vector<int> order;
+        for (const auto& entry : v->as_array()) {
+            if (!entry.is_string()) continue;
+            int id = notch_tab_id_from_name(entry.as_string());
+            if (id >= 0 && notch_tab_position(order, id) < 0) order.push_back(id);
+        }
+        cfg.tab_order = order.empty() ? notch_default_tab_order() : order;
+    }
+    if (const auto* v = cfg_obj.get("showPageDots"); v && v->is_bool()) {
+        cfg.show_page_dots = v->as_bool();
+    }
+    if (const auto* v = cfg_obj.get("settingsInDock"); v && v->is_bool()) {
+        cfg.settings_in_dock = v->as_bool();
+    }
+    if (const auto* v = cfg_obj.get("preventAutoOpenMedia"); v && v->is_bool()) {
+        cfg.prevent_auto_open_media = v->as_bool();
+    }
+    if (const auto* v = cfg_obj.get("defaultOpenBehavior"); v && v->is_string()) {
+        cfg.default_open_behavior = v->as_string();
+    }
     if (const auto* v = cfg_obj.get("fontSize"); v && v->is_string()) {
         const std::string fs = to_lower_ascii(v->as_string());
         if (fs == "small" || fs == "compact") settings.font_size_idx = 0;
@@ -291,6 +313,15 @@ bool parse_notch_config_json(
     if (const auto* v = cfg_obj.get("clipboardEnabled"); v && v->is_bool()) {
         settings.clipboard_enabled = v->as_bool();
     }
+    if (const auto* v = cfg_obj.get("ocrEnabled"); v && v->is_bool()) {
+        settings.ocr_enabled = v->as_bool();
+    }
+    if (const auto* v = cfg_obj.get("followSystemTextScale"); v && v->is_bool()) {
+        settings.follow_system_text_scale = v->as_bool();
+    }
+    if (const auto* v = cfg_obj.get("systemTextScale"); v && v->is_number()) {
+        settings.system_text_scale = std::clamp(static_cast<float>(v->as_number()), 0.85f, 1.50f);
+    }
     if (const auto* v = cfg_obj.get("mediaEnabled"); v && v->is_bool()) {
         settings.media_enabled = v->as_bool();
     }
@@ -329,6 +360,7 @@ JsonValue export_notch_config_json(
     o["idleSize"] = size_preset_to_str(cfg.idle_size_preset);
     o["tabSize"] = size_preset_to_str(cfg.tab_size_preset);
     o["fontSize"] = (settings.font_size_idx == 0) ? "small" : (settings.font_size_idx == 2 ? "large" : "default");
+    o["followSystemTextScale"] = settings.follow_system_text_scale;
     o["earsEnabled"] = cfg.ears_enabled;
     o["islandTopOffset"] = static_cast<double>(cfg.island_top_offset);
     o["opacity"] = static_cast<double>(cfg.opacity);
@@ -345,6 +377,7 @@ JsonValue export_notch_config_json(
     o["closeDelayIdx"] = settings.close_delay_idx;
     o["soundFx"] = settings.sound_fx;
     o["clipboardEnabled"] = settings.clipboard_enabled;
+    o["ocrEnabled"] = settings.ocr_enabled;
     o["mediaEnabled"] = settings.media_enabled;
     o["weatherCustomCity"] = settings.weather_custom_city;
     o["weatherTempFahrenheit"] = settings.weather_temp_fahrenheit;

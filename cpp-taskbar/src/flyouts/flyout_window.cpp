@@ -859,6 +859,11 @@ void NativeFlyoutWindow::open(
 
     active_target_ = target;
     active_module_id_ = module_id;
+    if (target == FlyoutTarget::CatalogModule && canonicalize_catalog_module_id(module_id) == "kalender_mini") {
+        popover_state_.mini_cal_year = 0;
+        popover_state_.mini_cal_month = 0;
+        popover_state_.mini_cal_selected_day = 0;
+    }
     start_state_.ctx_menu.visible = false;
     search_state_.ctx_menu.visible = false;
     active_mon_ = mon;

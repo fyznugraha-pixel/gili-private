@@ -4,6 +4,7 @@
 #include "notch/notch_idle_glyphs.h"
 #include "notch/notch_lucide_icons.h"
 #include "notch/notch_notif_banner.h"
+#include "notch/notch_prayer_celestial.h"
 
 #include <winrt/base.h>
 
@@ -70,6 +71,184 @@ void draw_pill_btn(
     draw_notch_text(dc, dwrite, label, L"Segoe UI", font_size, weight, rc, text_col);
 }
 
+void draw_sf_volume_hud_icon(
+    ID2D1DeviceContext* dc,
+    float cx,
+    float cy,
+    float size_dip,
+    float display_level,
+    bool muted,
+    D2D1_COLOR_F glyph_col,
+    D2D1_COLOR_F cutout_col,
+    float alpha
+) {
+    winrt::com_ptr<ID2D1Factory> factory;
+    dc->GetFactory(factory.put());
+    if (!factory) return;
+
+    const float s = size_dip / 24.0f;
+    const float ox = cx - size_dip * 0.5f;
+    const float oy = cy - size_dip * 0.5f;
+    auto pt = [&](float x, float y) { return D2D1::Point2F(ox + x * s, oy + y * s); };
+
+    // Sleek SF-Symbols speaker body: rounded stem + smooth flared acoustic cone
+    winrt::com_ptr<ID2D1PathGeometry> cone_geo;
+    if (SUCCEEDED(factory->CreatePathGeometry(cone_geo.put())) && cone_geo) {
+        winrt::com_ptr<ID2D1GeometrySink> sink;
+        if (SUCCEEDED(cone_geo->Open(sink.put())) && sink) {
+            sink->BeginFigure(pt(3.6f, 8.8f), D2D1_FIGURE_BEGIN_FILLED);
+            sink->AddLine(pt(6.6f, 8.8f));
+            sink->AddLine(pt(10.6f, 5.2f));
+            sink->AddQuadraticBezier(D2D1::QuadraticBezierSegment(pt(11.8f, 4.2f), pt(11.8f, 5.8f)));
+            sink->AddLine(pt(11.8f, 18.2f));
+            sink->AddQuadraticBezier(D2D1::QuadraticBezierSegment(pt(11.8f, 19.8f), pt(10.6f, 18.8f)));
+            sink->AddLine(pt(6.6f, 15.2f));
+            sink->AddLine(pt(3.6f, 15.2f));
+            sink->AddQuadraticBezier(D2D1::QuadraticBezierSegment(pt(2.2f, 15.2f), pt(2.2f, 13.7f)));
+            sink->AddLine(pt(2.2f, 10.3f));
+            sink->AddQuadraticBezier(D2D1::QuadraticBezierSegment(pt(2.2f, 8.8f), pt(3.6f, 8.8f)));
+            sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+            sink->Close();
+        }
+    }
+
+    D2D1_STROKE_STYLE_PROPERTIES ssp = D2D1::StrokeStyleProperties(
+        D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND
+    );
+    winrt::com_ptr<ID2D1StrokeStyle> round_stroke;
+    factory->CreateStrokeStyle(&ssp, nullptr, 0, round_stroke.put());
+
+    const bool silent = muted || display_level <= 0.5f;
+    D2D1_COLOR_F cone_c = glyph_col;
+    cone_c.a = (silent ? 0.85f : 0.96f) * alpha;
+    winrt::com_ptr<ID2D1SolidColorBrush> cone_br;
+    if (cone_geo && SUCCEEDED(dc->CreateSolidColorBrush(cone_c, cone_br.put())) && cone_br) {
+        dc->FillGeometry(cone_geo.get(), cone_br.get());
+    }
+
+    auto draw_wave = [&](float radius_24, float half_deg, float wave_alpha) {
+        const float rad_s = -half_deg * 3.14159265f / 180.0f;
+        const float rad_e = half_deg * 3.14159265f / 180.0f;
+        const float acx = 12.2f;
+        const float acy = 12.0f;
+        winrt::com_ptr<ID2D1PathGeometry> arc_geo;
+        if (FAILED(factory->CreatePathGeometry(arc_geo.put())) || !arc_geo) return;
+        winrt::com_ptr<ID2D1GeometrySink> sink;
+        if (FAILED(arc_geo->Open(sink.put())) || !sink) return;
+        sink->BeginFigure(
+            pt(acx + std::cos(rad_s) * radius_24, acy + std::sin(rad_s) * radius_24),
+            D2D1_FIGURE_BEGIN_HOLLOW
+        );
+        sink->AddArc(D2D1::ArcSegment(
+            pt(acx + std::cos(rad_e) * radius_24, acy + std::sin(rad_e) * radius_24),
+            D2D1::SizeF(radius_24 * s, radius_24 * s),
+            0.0f,
+            D2D1_SWEEP_DIRECTION_CLOCKWISE,
+            D2D1_ARC_SIZE_SMALL
+        ));
+        sink->EndFigure(D2D1_FIGURE_END_OPEN);
+        sink->Close();
+
+        D2D1_COLOR_F wc = glyph_col;
+        wc.a = wave_alpha * alpha;
+        winrt::com_ptr<ID2D1SolidColorBrush> wbr;
+        if (SUCCEEDED(dc->CreateSolidColorBrush(wc, wbr.put())) && wbr) {
+            dc->DrawGeometry(arc_geo.get(), wbr.get(), 1.85f * s, round_stroke.get());
+        }
+    };
+
+    if (silent) {
+        // Subtle muted wave guide + crisp diagonal SF-style slash with clean cutout separation
+        draw_wave(3.6f, 36.0f, 0.22f);
+        draw_wave(6.4f, 42.0f, 0.14f);
+        winrt::com_ptr<ID2D1SolidColorBrush> cut_br, slash_br;
+        if (SUCCEEDED(dc->CreateSolidColorBrush(cutout_col, cut_br.put())) && cut_br) {
+            dc->DrawLine(pt(3.8f, 3.8f), pt(20.2f, 20.2f), cut_br.get(), 4.2f * s, round_stroke.get());
+        }
+        D2D1_COLOR_F sc = glyph_col;
+        sc.a = alpha;
+        if (SUCCEEDED(dc->CreateSolidColorBrush(sc, slash_br.put())) && slash_br) {
+            dc->DrawLine(pt(4.0f, 4.0f), pt(20.0f, 20.0f), slash_br.get(), 2.0f * s, round_stroke.get());
+        }
+    } else {
+        // 3 progressive live-reactive sound waves that illuminate smoothly with display_level
+        auto wave_intensity = [&](float lo, float hi) {
+            float t = std::clamp((display_level - lo) / (hi - lo), 0.0f, 1.0f);
+            return 0.20f + 0.80f * t;
+        };
+        draw_wave(3.5f, 36.0f, wave_intensity(1.0f, 22.0f));
+        draw_wave(6.3f, 42.0f, wave_intensity(28.0f, 56.0f));
+        draw_wave(9.1f, 47.0f, wave_intensity(62.0f, 88.0f));
+    }
+}
+
+void draw_sf_brightness_hud_icon(
+    ID2D1DeviceContext* dc,
+    float cx,
+    float cy,
+    float size_dip,
+    float display_level,
+    bool is_light,
+    float alpha
+) {
+    winrt::com_ptr<ID2D1Factory> factory;
+    dc->GetFactory(factory.put());
+    if (!factory) return;
+
+    const float s = size_dip / 24.0f;
+    const float t = std::clamp(display_level / 100.0f, 0.0f, 1.0f);
+
+    D2D1_STROKE_STYLE_PROPERTIES ssp = D2D1::StrokeStyleProperties(
+        D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND
+    );
+    winrt::com_ptr<ID2D1StrokeStyle> round_stroke;
+    factory->CreateStrokeStyle(&ssp, nullptr, 0, round_stroke.put());
+
+    // Subtle warm core halo scaled gently with brightness level
+    D2D1_COLOR_F halo_col = is_light
+        ? D2D1::ColorF(0.96f, 0.62f, 0.04f, (0.06f + 0.14f * t) * alpha)
+        : D2D1::ColorF(0.99f, 0.80f, 0.20f, (0.06f + 0.18f * t) * alpha);
+    winrt::com_ptr<ID2D1SolidColorBrush> halo_br;
+    if (SUCCEEDED(dc->CreateSolidColorBrush(halo_col, halo_br.put())) && halo_br) {
+        float halo_r = (5.4f + 2.4f * t) * s;
+        dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), halo_r, halo_r), halo_br.get());
+    }
+
+    // Crisp filled SF-style sun core that grows subtly from sun.min to sun.max
+    D2D1_COLOR_F core_col = is_light
+        ? D2D1::ColorF(0.76f, 0.41f, 0.02f, alpha)
+        : D2D1::ColorF(1.0f, 0.93f - 0.10f * (1.0f - t), 0.64f + 0.22f * t, alpha);
+    winrt::com_ptr<ID2D1SolidColorBrush> core_br;
+    if (SUCCEEDED(dc->CreateSolidColorBrush(core_col, core_br.put())) && core_br) {
+        float core_r = (3.4f + 1.0f * t) * s;
+        dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), core_r, core_r), core_br.get());
+    }
+
+    // 8 dynamic rays: smoothly rotate, lengthen, and brighten with brightness level
+    D2D1_COLOR_F ray_col = is_light
+        ? D2D1::ColorF(0.85f, 0.47f, 0.02f, (0.45f + 0.55f * t) * alpha)
+        : D2D1::ColorF(0.99f, 0.82f, 0.28f, (0.42f + 0.58f * t) * alpha);
+    winrt::com_ptr<ID2D1SolidColorBrush> ray_br;
+    if (SUCCEEDED(dc->CreateSolidColorBrush(ray_col, ray_br.put())) && ray_br) {
+        const float rot_rad = (display_level * 0.45f) * 3.14159265f / 180.0f;
+        const float inner_r = (5.8f + 0.7f * t) * s;
+        const float outer_r = (6.6f + 3.4f * t) * s;
+        const float stroke_w = (1.65f + 0.30f * t) * s;
+        for (int i = 0; i < 8; ++i) {
+            float ang = rot_rad + static_cast<float>(i) * (3.14159265f * 0.25f);
+            float ca = std::cos(ang);
+            float sa = std::sin(ang);
+            dc->DrawLine(
+                D2D1::Point2F(cx + ca * inner_r, cy + sa * inner_r),
+                D2D1::Point2F(cx + ca * outer_r, cy + sa * outer_r),
+                ray_br.get(),
+                stroke_w,
+                round_stroke.get()
+            );
+        }
+    }
+}
+
 } // namespace
 
 void draw_notch_uniform_hud_pill(
@@ -85,8 +264,9 @@ void draw_notch_uniform_hud_pill(
     float pad_x = 14.0f;
 
     // Exact 1:1 UniformHudPill (NotchNotifications.tsx:99-182)
+    bool vol_silent = hud.muted || (hud.kind == NotchHudKind::Volume && hud.level <= 0);
     D2D1_COLOR_F bar_col = D2D1::ColorF(0.22f, 0.51f, 0.96f, alpha); // #3882F6 Volume blue
-    LucideIcon icon = hud.muted ? LucideIcon::VolumeX : LucideIcon::Volume2;
+    LucideIcon icon = vol_silent ? LucideIcon::VolumeX : LucideIcon::Volume2;
     if (hud.kind == NotchHudKind::Brightness) {
         bar_col = D2D1::ColorF(0.98f, 0.75f, 0.14f, alpha); // amber-400
         icon = LucideIcon::Sun;
@@ -95,19 +275,55 @@ void draw_notch_uniform_hud_pill(
             ? D2D1::ColorF(0.96f, 0.25f, 0.37f, alpha)
             : (is_light ? D2D1::ColorF(0.02f, 0.47f, 0.34f, alpha) : D2D1::ColorF(0.20f, 0.78f, 0.35f, alpha));
         icon = (hud.level >= 99) ? LucideIcon::BatteryCharging : LucideIcon::Battery;
-    } else if (hud.muted) {
+    } else if (vol_silent) {
         bar_col = D2D1::ColorF(0.96f, 0.25f, 0.37f, alpha);
     }
 
-    // 32x32 rounded-[10px] icon box
+    // 32x32 soft glass squircle icon badge (subtle tint + luminous rim border)
     D2D1_RECT_F ico_box = D2D1::RectF(body_rect.left + pad_x, cy - 16.0f, body_rect.left + pad_x + 32.0f, cy + 16.0f);
     D2D1_COLOR_F box_bg = bar_col;
-    box_bg.a = 0.16f * alpha;
-    winrt::com_ptr<ID2D1SolidColorBrush> box_br;
+    box_bg.a = (is_light ? 0.14f : 0.18f) * alpha;
+    D2D1_COLOR_F box_brd = bar_col;
+    box_brd.a = (is_light ? 0.24f : 0.30f) * alpha;
+    winrt::com_ptr<ID2D1SolidColorBrush> box_br, box_brd_br;
+    D2D1_ROUNDED_RECT ico_rr = D2D1::RoundedRect(ico_box, 10.5f, 10.5f);
     if (SUCCEEDED(dc->CreateSolidColorBrush(box_bg, box_br.put())) && box_br) {
-        dc->FillRoundedRectangle(D2D1::RoundedRect(ico_box, 10.0f, 10.0f), box_br.get());
+        dc->FillRoundedRectangle(ico_rr, box_br.get());
     }
-    draw_lucide_icon(dc, icon, (ico_box.left + ico_box.right) * 0.5f, cy, 16.5f, bar_col, 2.0f);
+    if (SUCCEEDED(dc->CreateSolidColorBrush(box_brd, box_brd_br.put())) && box_brd_br) {
+        dc->DrawRoundedRectangle(ico_rr, box_brd_br.get(), 1.0f);
+    }
+    if (hud.kind == NotchHudKind::Volume) {
+        D2D1_COLOR_F glyph_c = vol_silent
+            ? D2D1::ColorF(0.98f, 0.44f, 0.52f, alpha)
+            : (is_light ? D2D1::ColorF(0.11f, 0.31f, 0.85f, alpha) : D2D1::ColorF(0.92f, 0.96f, 1.0f, alpha));
+        D2D1_COLOR_F cut_c = is_light
+            ? D2D1::ColorF(0.95f, 0.96f, 0.98f, alpha)
+            : D2D1::ColorF(0.10f, 0.12f, 0.18f, alpha);
+        draw_sf_volume_hud_icon(
+            dc,
+            (ico_box.left + ico_box.right) * 0.5f,
+            cy,
+            19.5f,
+            hud.display_level,
+            hud.muted,
+            glyph_c,
+            cut_c,
+            alpha
+        );
+    } else if (hud.kind == NotchHudKind::Brightness) {
+        draw_sf_brightness_hud_icon(
+            dc,
+            (ico_box.left + ico_box.right) * 0.5f,
+            cy,
+            20.0f,
+            hud.display_level,
+            is_light,
+            alpha
+        );
+    } else {
+        draw_lucide_icon(dc, icon, (ico_box.left + ico_box.right) * 0.5f, cy, 16.5f, bar_col, 2.0f);
+    }
 
     // Right percentage readout
     D2D1_COLOR_F fg = is_light ? D2D1::ColorF(0.11f, 0.11f, 0.12f, alpha) : D2D1::ColorF(1, 1, 1, alpha);
@@ -130,7 +346,7 @@ void draw_notch_uniform_hud_pill(
         dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.10f * alpha) : D2D1::ColorF(1, 1, 1, 0.15f * alpha), trk_br.put());
         dc->CreateSolidColorBrush(bar_col, fill_br.put());
         if (trk_br) dc->FillRoundedRectangle(D2D1::RoundedRect(trk, 3.0f, 3.0f), trk_br.get());
-        float ratio = hud.muted ? 0.0f : std::clamp(static_cast<float>(hud.level) / 100.0f, 0.0f, 1.0f);
+        float ratio = std::clamp(hud.display_level / 100.0f, 0.0f, 1.0f);
         float fw = (mr - ml) * ratio;
         if (fill_br && fw > 1.0f) {
             dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(ml, trk.top, ml + fw, trk.bottom), 3.0f, 3.0f), fill_br.get());
@@ -609,330 +825,6 @@ AdhanHeroLayout compute_adhan_hero_layout(const D2D1_RECT_F& body_rect) {
     return l;
 }
 
-struct CelestialPalette {
-    D2D1_COLOR_F core;
-    D2D1_COLOR_F edge;
-    D2D1_COLOR_F trail;
-    D2D1_COLOR_F glow;
-    bool is_moon = false;
-};
-
-CelestialPalette celestial_palette_for_prayer(int pidx, bool is_light, float alpha) {
-    if (pidx == 4) {
-        // Isha: serene silver-blue lunar night
-        return {
-            is_light ? D2D1::ColorF(0.231f, 0.510f, 0.965f, alpha) : D2D1::ColorF(0.973f, 0.980f, 0.996f, alpha),
-            is_light ? D2D1::ColorF(0.118f, 0.251f, 0.686f, alpha) : D2D1::ColorF(0.576f, 0.773f, 0.992f, alpha),
-            is_light ? D2D1::ColorF(0.145f, 0.388f, 0.922f, alpha) : D2D1::ColorF(0.576f, 0.773f, 0.992f, alpha),
-            is_light ? D2D1::ColorF(0.145f, 0.388f, 0.922f, alpha) : D2D1::ColorF(0.376f, 0.647f, 0.980f, alpha),
-            true
-        };
-    }
-    if (pidx == 3) {
-        // Maghrib: warm sunset coral-amber
-        return {
-            is_light ? D2D1::ColorF(0.996f, 0.843f, 0.667f, alpha) : D2D1::ColorF(1.0f, 0.969f, 0.929f, alpha),
-            is_light ? D2D1::ColorF(0.761f, 0.255f, 0.047f, alpha) : D2D1::ColorF(0.976f, 0.451f, 0.086f, alpha),
-            is_light ? D2D1::ColorF(0.761f, 0.255f, 0.047f, alpha) : D2D1::ColorF(0.984f, 0.573f, 0.235f, alpha),
-            is_light ? D2D1::ColorF(0.918f, 0.345f, 0.047f, alpha) : D2D1::ColorF(0.976f, 0.451f, 0.086f, alpha),
-            false
-        };
-    }
-    if (pidx == 0) {
-        // Fajr: soft dawn gold
-        return {
-            is_light ? D2D1::ColorF(0.996f, 0.953f, 0.780f, alpha) : D2D1::ColorF(1.0f, 0.984f, 0.922f, alpha),
-            is_light ? D2D1::ColorF(0.706f, 0.325f, 0.035f, alpha) : D2D1::ColorF(0.984f, 0.749f, 0.141f, alpha),
-            is_light ? D2D1::ColorF(0.706f, 0.325f, 0.035f, alpha) : D2D1::ColorF(0.984f, 0.749f, 0.141f, alpha),
-            is_light ? D2D1::ColorF(0.851f, 0.467f, 0.024f, alpha) : D2D1::ColorF(0.961f, 0.620f, 0.043f, alpha),
-            false
-        };
-    }
-    // Dhuhr & Asr: radiant burnished amber-gold (4.71:1 light / 9.06:1 dark)
-    return {
-        is_light ? D2D1::ColorF(0.996f, 0.953f, 0.780f, alpha) : D2D1::ColorF(1.0f, 0.984f, 0.922f, alpha),
-        is_light ? D2D1::ColorF(0.706f, 0.325f, 0.035f, alpha) : D2D1::ColorF(0.961f, 0.620f, 0.043f, alpha),
-        is_light ? D2D1::ColorF(0.706f, 0.325f, 0.035f, alpha) : D2D1::ColorF(0.984f, 0.749f, 0.141f, alpha),
-        is_light ? D2D1::ColorF(0.851f, 0.467f, 0.024f, alpha) : D2D1::ColorF(0.961f, 0.620f, 0.043f, alpha),
-        false
-    };
-}
-
-D2D1_POINT_2F eval_qbezier(D2D1_POINT_2F p0, D2D1_POINT_2F p1, D2D1_POINT_2F p2, float t) {
-    float u = 1.0f - t;
-    return D2D1::Point2F(
-        u * u * p0.x + 2.0f * u * t * p1.x + t * t * p2.x,
-        u * u * p0.y + 2.0f * u * t * p1.y + t * t * p2.y
-    );
-}
-
-D2D1_POINT_2F lerp_pt(D2D1_POINT_2F a, D2D1_POINT_2F b, float t) {
-    return D2D1::Point2F(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
-}
-
-void draw_celestial_body_orb(
-    ID2D1DeviceContext* dc,
-    ID2D1Factory* factory,
-    D2D1_POINT_2F pos,
-    float radius,
-    float ray_angle_rad,
-    const CelestialPalette& pal,
-    bool is_light,
-    float alpha,
-    bool draw_rays
-) {
-    if (!dc) return;
-    // Outer soft corona bloom
-    D2D1_COLOR_F g0 = pal.glow; g0.a = (is_light ? 0.24f : 0.38f) * alpha;
-    D2D1_COLOR_F g1 = pal.glow; g1.a = (is_light ? 0.08f : 0.14f) * alpha;
-    D2D1_COLOR_F g2 = pal.glow; g2.a = 0.0f;
-    D2D1_GRADIENT_STOP bstops[3] = { { 0.0f, g0 }, { 0.48f, g1 }, { 1.0f, g2 } };
-    winrt::com_ptr<ID2D1GradientStopCollection> bgsc;
-    winrt::com_ptr<ID2D1RadialGradientBrush> bgrad;
-    float halo_r = radius * 3.1f;
-    if (SUCCEEDED(dc->CreateGradientStopCollection(bstops, 3, bgsc.put())) &&
-        SUCCEEDED(dc->CreateRadialGradientBrush(
-            D2D1::RadialGradientBrushProperties(pos, D2D1::Point2F(0, 0), halo_r, halo_r),
-            bgsc.get(), bgrad.put()))) {
-        dc->FillEllipse(D2D1::Ellipse(pos, halo_r, halo_r), bgrad.get());
-    }
-
-    if (pal.is_moon && factory) {
-        // Precision geometric crescent moon (outer disc minus offset cutout)
-        winrt::com_ptr<ID2D1EllipseGeometry> outer_g, cut_g;
-        winrt::com_ptr<ID2D1PathGeometry> cres_g;
-        winrt::com_ptr<ID2D1GeometrySink> sink;
-        if (SUCCEEDED(factory->CreateEllipseGeometry(D2D1::Ellipse(pos, radius * 1.08f, radius * 1.08f), outer_g.put())) &&
-            SUCCEEDED(factory->CreateEllipseGeometry(
-                D2D1::Ellipse(D2D1::Point2F(pos.x + radius * 0.42f, pos.y - radius * 0.30f), radius * 0.90f, radius * 0.90f),
-                cut_g.put())) &&
-            SUCCEEDED(factory->CreatePathGeometry(cres_g.put())) &&
-            SUCCEEDED(cres_g->Open(sink.put())) &&
-            SUCCEEDED(outer_g->CombineWithGeometry(cut_g.get(), D2D1_COMBINE_MODE_EXCLUDE, nullptr, sink.get())) &&
-            SUCCEEDED(sink->Close())) {
-            D2D1_GRADIENT_STOP mstops[2] = { { 0.0f, pal.core }, { 1.0f, pal.edge } };
-            winrt::com_ptr<ID2D1GradientStopCollection> mgsc;
-            winrt::com_ptr<ID2D1RadialGradientBrush> mgrad;
-            if (SUCCEEDED(dc->CreateGradientStopCollection(mstops, 2, mgsc.put())) &&
-                SUCCEEDED(dc->CreateRadialGradientBrush(
-                    D2D1::RadialGradientBrushProperties(D2D1::Point2F(pos.x - radius * 0.3f, pos.y + radius * 0.2f), D2D1::Point2F(0, 0), radius * 1.4f, radius * 1.4f),
-                    mgsc.get(), mgrad.put()))) {
-                dc->FillGeometry(cres_g.get(), mgrad.get());
-            }
-        }
-        return;
-    }
-
-    // Delicate solar rays rotating subtly as the sun glides
-    if (draw_rays && factory) {
-        winrt::com_ptr<ID2D1StrokeStyle> rstyle;
-        D2D1_STROKE_STYLE_PROPERTIES rprops = D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND);
-        factory->CreateStrokeStyle(rprops, nullptr, 0, rstyle.put());
-        D2D1_COLOR_F rcol = pal.trail;
-        rcol.a = (is_light ? 0.62f : 0.68f) * alpha;
-        winrt::com_ptr<ID2D1SolidColorBrush> rbr;
-        if (SUCCEEDED(dc->CreateSolidColorBrush(rcol, rbr.put())) && rbr) {
-            float r_in = radius + 3.0f;
-            float r_out = radius + 6.4f;
-            for (int k = 0; k < 8; ++k) {
-                float a = ray_angle_rad + static_cast<float>(k) * 0.78539816f;
-                float ca = std::cos(a), sa = std::sin(a);
-                dc->DrawLine(
-                    D2D1::Point2F(pos.x + ca * r_in, pos.y + sa * r_in),
-                    D2D1::Point2F(pos.x + ca * r_out, pos.y + sa * r_out),
-                    rbr.get(), 1.25f, rstyle.get());
-            }
-        }
-    }
-
-    // Crisp luminous sun sphere (radial gradient from incandescent core to rich amber edge)
-    D2D1_GRADIENT_STOP sstops[2] = { { 0.0f, pal.core }, { 1.0f, pal.edge } };
-    winrt::com_ptr<ID2D1GradientStopCollection> sgsc;
-    winrt::com_ptr<ID2D1RadialGradientBrush> sgrad;
-    if (SUCCEEDED(dc->CreateGradientStopCollection(sstops, 2, sgsc.put())) &&
-        SUCCEEDED(dc->CreateRadialGradientBrush(
-            D2D1::RadialGradientBrushProperties(
-                D2D1::Point2F(pos.x - radius * 0.22f, pos.y - radius * 0.22f),
-                D2D1::Point2F(0, 0), radius * 1.15f, radius * 1.15f),
-            sgsc.get(), sgrad.put()))) {
-        dc->FillEllipse(D2D1::Ellipse(pos, radius, radius), sgrad.get());
-    }
-}
-
-void draw_celestial_sky_orbit(
-    ID2D1DeviceContext* dc,
-    const D2D1_RECT_F& body_rect,
-    float rail_left,
-    float rail_right,
-    float horizon_y,
-    float sun_t,
-    int pidx,
-    const NotchPrayerState& prayer,
-    bool is_light,
-    float alpha
-) {
-    if (!dc) return;
-    winrt::com_ptr<ID2D1Factory> factory;
-    dc->GetFactory(factory.put());
-    if (!factory) return;
-
-    float t = std::clamp(sun_t, 0.02f, 0.98f);
-    CelestialPalette pal = celestial_palette_for_prayer(pidx, is_light, alpha);
-
-    D2D1_POINT_2F p0 = D2D1::Point2F(rail_left + 4.0f, horizon_y);
-    D2D1_POINT_2F p2 = D2D1::Point2F(rail_right - 4.0f, horizon_y);
-    D2D1_POINT_2F p1 = D2D1::Point2F((rail_left + rail_right) * 0.5f, body_rect.top - 10.0f);
-    D2D1_POINT_2F sun_pos = eval_qbezier(p0, p1, p2, t);
-
-    // Clip ambient sky glow cleanly inside rounded notch body corners
-    winrt::com_ptr<ID2D1RoundedRectangleGeometry> clip_geo;
-    winrt::com_ptr<ID2D1Layer> layer;
-    bool layer_pushed = false;
-    if (SUCCEEDED(factory->CreateRoundedRectangleGeometry(D2D1::RoundedRect(body_rect, 26.0f, 26.0f), clip_geo.put())) &&
-        SUCCEEDED(dc->CreateLayer(layer.put()))) {
-        dc->PushLayer(D2D1::LayerParameters(body_rect, clip_geo.get()), layer.get());
-        layer_pushed = true;
-    }
-
-    // Layer 1: Atmospheric sky aura that sweeps across the Notch following the moving sun
-    D2D1_COLOR_F a0 = pal.glow; a0.a = (is_light ? 0.16f : 0.22f) * alpha;
-    D2D1_COLOR_F a1 = pal.glow; a1.a = (is_light ? 0.05f : 0.06f) * alpha;
-    D2D1_COLOR_F a2 = pal.glow; a2.a = 0.0f;
-    D2D1_GRADIENT_STOP astops[3] = { { 0.0f, a0 }, { 0.52f, a1 }, { 1.0f, a2 } };
-    winrt::com_ptr<ID2D1GradientStopCollection> agsc;
-    winrt::com_ptr<ID2D1RadialGradientBrush> agrad;
-    if (SUCCEEDED(dc->CreateGradientStopCollection(astops, 3, agsc.put())) &&
-        SUCCEEDED(dc->CreateRadialGradientBrush(
-            D2D1::RadialGradientBrushProperties(sun_pos, D2D1::Point2F(0, 0), 145.0f, 62.0f),
-            agsc.get(), agrad.put()))) {
-        dc->FillEllipse(D2D1::Ellipse(sun_pos, 145.0f, 62.0f), agrad.get());
-    }
-
-    // Subtle pinpoint star dots for Isha night sky (plain tiny circles only)
-    if (pal.is_moon) {
-        D2D1_COLOR_F star_col = is_light
-            ? D2D1::ColorF(0.145f, 0.388f, 0.922f, 0.30f * alpha)
-            : D2D1::ColorF(0.886f, 0.910f, 0.941f, 0.45f * alpha);
-        winrt::com_ptr<ID2D1SolidColorBrush> sbr;
-        if (SUCCEEDED(dc->CreateSolidColorBrush(star_col, sbr.put())) && sbr) {
-            const float sx[4] = { 0.16f, 0.34f, 0.57f, 0.90f };
-            const float sy[4] = { 19.0f, 12.0f, 15.0f, 24.0f };
-            const float sr[4] = { 1.0f, 1.3f, 0.95f, 1.1f };
-            for (int k = 0; k < 4; ++k) {
-                float px = rail_left + (rail_right - rail_left) * sx[k];
-                dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(px, body_rect.top + sy[k]), sr[k], sr[k]), sbr.get());
-            }
-        }
-    }
-
-    if (layer_pushed) {
-        dc->PopLayer();
-    }
-
-    // Layer 2: Delicate edge-fading horizon baseline + dawn/dusk endpoint ticks
-    D2D1_GRADIENT_STOP hstops[3] = {
-        { 0.0f, is_light ? D2D1::ColorF(0.059f, 0.090f, 0.165f, 0.0f) : D2D1::ColorF(1, 1, 1, 0.0f) },
-        { 0.5f, is_light ? D2D1::ColorF(0.059f, 0.090f, 0.165f, 0.10f * alpha) : D2D1::ColorF(1, 1, 1, 0.10f * alpha) },
-        { 1.0f, is_light ? D2D1::ColorF(0.059f, 0.090f, 0.165f, 0.0f) : D2D1::ColorF(1, 1, 1, 0.0f) }
-    };
-    winrt::com_ptr<ID2D1GradientStopCollection> hgsc;
-    winrt::com_ptr<ID2D1LinearGradientBrush> hgrad;
-    if (SUCCEEDED(dc->CreateGradientStopCollection(hstops, 3, hgsc.put())) &&
-        SUCCEEDED(dc->CreateLinearGradientBrush(
-            D2D1::LinearGradientBrushProperties(D2D1::Point2F(rail_left, horizon_y), D2D1::Point2F(rail_right, horizon_y)),
-            hgsc.get(), hgrad.put()))) {
-        dc->DrawLine(D2D1::Point2F(rail_left, horizon_y), D2D1::Point2F(rail_right, horizon_y), hgrad.get(), 1.0f);
-    }
-    winrt::com_ptr<ID2D1SolidColorBrush> tick_br;
-    D2D1_COLOR_F tick_col = is_light ? D2D1::ColorF(0.059f, 0.090f, 0.165f, 0.22f * alpha) : D2D1::ColorF(1, 1, 1, 0.22f * alpha);
-    if (SUCCEEDED(dc->CreateSolidColorBrush(tick_col, tick_br.put())) && tick_br) {
-        dc->FillEllipse(D2D1::Ellipse(p0, 2.0f, 2.0f), tick_br.get());
-        dc->FillEllipse(D2D1::Ellipse(p2, 2.0f, 2.0f), tick_br.get());
-    }
-
-    // Layer 3: Future curved orbit path ahead of the sun (crisp dashed astronomical arc)
-    winrt::com_ptr<ID2D1PathGeometry> rem_geo;
-    winrt::com_ptr<ID2D1GeometrySink> rem_sink;
-    if (t < 0.99f && SUCCEEDED(factory->CreatePathGeometry(rem_geo.put())) && SUCCEEDED(rem_geo->Open(rem_sink.put()))) {
-        D2D1_POINT_2F r1 = lerp_pt(p1, p2, t);
-        rem_sink->BeginFigure(sun_pos, D2D1_FIGURE_BEGIN_HOLLOW);
-        rem_sink->AddQuadraticBezier(D2D1::QuadraticBezierSegment(r1, p2));
-        rem_sink->EndFigure(D2D1_FIGURE_END_OPEN);
-        if (SUCCEEDED(rem_sink->Close())) {
-            const float dashes[2] = { 2.5f, 4.5f };
-            winrt::com_ptr<ID2D1StrokeStyle> dash_st;
-            D2D1_STROKE_STYLE_PROPERTIES dp = D2D1::StrokeStyleProperties(
-                D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND,
-                D2D1_LINE_JOIN_ROUND, 10.0f, D2D1_DASH_STYLE_CUSTOM, 0.0f);
-            factory->CreateStrokeStyle(dp, dashes, 2, dash_st.put());
-            D2D1_COLOR_F rem_col = is_light
-                ? D2D1::ColorF(0.059f, 0.090f, 0.165f, 0.18f * alpha)
-                : D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.17f * alpha);
-            winrt::com_ptr<ID2D1SolidColorBrush> rem_br;
-            if (SUCCEEDED(dc->CreateSolidColorBrush(rem_col, rem_br.put())) && rem_br) {
-                dc->DrawGeometry(rem_geo.get(), rem_br.get(), 1.25f, dash_st.get());
-            }
-        }
-    }
-
-    // Layer 4: Illuminated traversed curved orbit trail [0 .. t] via exact De Casteljau split
-    winrt::com_ptr<ID2D1PathGeometry> tr_geo;
-    winrt::com_ptr<ID2D1GeometrySink> tr_sink;
-    if (t > 0.01f && SUCCEEDED(factory->CreatePathGeometry(tr_geo.put())) && SUCCEEDED(tr_geo->Open(tr_sink.put()))) {
-        D2D1_POINT_2F q1 = lerp_pt(p0, p1, t);
-        tr_sink->BeginFigure(p0, D2D1_FIGURE_BEGIN_HOLLOW);
-        tr_sink->AddQuadraticBezier(D2D1::QuadraticBezierSegment(q1, sun_pos));
-        tr_sink->EndFigure(D2D1_FIGURE_END_OPEN);
-        if (SUCCEEDED(tr_sink->Close())) {
-            winrt::com_ptr<ID2D1StrokeStyle> round_st;
-            D2D1_STROKE_STYLE_PROPERTIES rp = D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND);
-            factory->CreateStrokeStyle(rp, nullptr, 0, round_st.put());
-
-            // Soft wide glow trail
-            D2D1_COLOR_F tg0 = pal.trail; tg0.a = 0.0f;
-            D2D1_COLOR_F tg1 = pal.trail; tg1.a = (is_light ? 0.18f : 0.28f) * alpha;
-            D2D1_GRADIENT_STOP tgstops[2] = { { 0.0f, tg0 }, { 1.0f, tg1 } };
-            winrt::com_ptr<ID2D1GradientStopCollection> tggsc;
-            winrt::com_ptr<ID2D1LinearGradientBrush> tggrad;
-            if (SUCCEEDED(dc->CreateGradientStopCollection(tgstops, 2, tggsc.put())) &&
-                SUCCEEDED(dc->CreateLinearGradientBrush(
-                    D2D1::LinearGradientBrushProperties(p0, sun_pos), tggsc.get(), tggrad.put()))) {
-                dc->DrawGeometry(tr_geo.get(), tggrad.get(), 5.5f, round_st.get());
-            }
-
-            // Razor-sharp luminous core arc
-            D2D1_COLOR_F tc0 = pal.trail; tc0.a = 0.08f * alpha;
-            D2D1_COLOR_F tc1 = pal.trail; tc1.a = 0.96f * alpha;
-            D2D1_GRADIENT_STOP tcstops[2] = { { 0.0f, tc0 }, { 1.0f, tc1 } };
-            winrt::com_ptr<ID2D1GradientStopCollection> tcgsc;
-            winrt::com_ptr<ID2D1LinearGradientBrush> tcgrad;
-            if (SUCCEEDED(dc->CreateGradientStopCollection(tcstops, 2, tcgsc.put())) &&
-                SUCCEEDED(dc->CreateLinearGradientBrush(
-                    D2D1::LinearGradientBrushProperties(p0, sun_pos), tcgsc.get(), tcgrad.put()))) {
-                dc->DrawGeometry(tr_geo.get(), tcgrad.get(), 2.0f, round_st.get());
-            }
-        }
-    }
-
-    // Subtle orbital waypoint markers for the 5 prayers along the curve
-    static constexpr float kNodeT[5] = { 0.14f, 0.34f, 0.50f, 0.72f, 0.86f };
-    for (int i = 0; i < 5; ++i) {
-        if (std::abs(kNodeT[i] - t) < 0.055f) continue; // Keep space crisp around the sun itself
-        D2D1_POINT_2F np = eval_qbezier(p0, p1, p2, kNodeT[i]);
-        bool passed = (kNodeT[i] < t) || prayer.completed[static_cast<size_t>(i)];
-        D2D1_COLOR_F ncol = passed
-            ? D2D1::ColorF(pal.trail.r, pal.trail.g, pal.trail.b, 0.72f * alpha)
-            : (is_light ? D2D1::ColorF(0.059f, 0.090f, 0.165f, 0.24f * alpha) : D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.24f * alpha));
-        winrt::com_ptr<ID2D1SolidColorBrush> nbr;
-        if (SUCCEEDED(dc->CreateSolidColorBrush(ncol, nbr.put())) && nbr) {
-            dc->FillEllipse(D2D1::Ellipse(np, passed ? 2.4f : 1.9f, passed ? 2.4f : 1.9f), nbr.get());
-        }
-    }
-
-    // Layer 5: Luminous sun (or crescent moon for Isha) gliding along the curve
-    draw_celestial_body_orb(dc, factory.get(), sun_pos, 6.2f, t * 1.6f, pal, is_light, alpha, true);
-}
-
 void draw_notch_prayer_toast(
     ID2D1DeviceContext* dc,
     IDWriteFactory* dwrite,
@@ -1005,7 +897,7 @@ void draw_notch_prayer_toast(
             D2D1_POINT_2F mp2 = D2D1::Point2F(l.icon_rc.right - 6.0f, l.icon_rc.bottom - 10.0f);
             D2D1_POINT_2F mp1 = D2D1::Point2F((l.icon_rc.left + l.icon_rc.right) * 0.5f, l.icon_rc.top + 1.0f);
             float mt = kPrayerOrbitDefaults[pidx];
-            D2D1_POINT_2F mpos = eval_qbezier(mp0, mp1, mp2, mt);
+            D2D1_POINT_2F mpos = celestial_eval_qbezier(mp0, mp1, mp2, mt);
             winrt::com_ptr<ID2D1PathGeometry> mgeo;
             winrt::com_ptr<ID2D1GeometrySink> msink;
             if (SUCCEEDED(factory->CreatePathGeometry(mgeo.put())) && SUCCEEDED(mgeo->Open(msink.put()))) {

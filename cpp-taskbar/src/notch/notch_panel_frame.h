@@ -5,6 +5,7 @@
 #include <d2d1_3.h>
 #include <dwrite.h>
 #include <string>
+#include <vector>
 
 namespace gili {
 
@@ -24,10 +25,12 @@ struct PanelFrameState {
     std::string title = "Now Playing";
     int current_tab_idx = 0;
     int total_tabs = 11;
+    std::vector<int> tab_order = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 }; // visible panel ids in dock order
     bool has_prev = false;
     bool has_next = true;
     bool notif_active = false;
     bool settings_active = false;
+    bool show_settings_button = true;
     bool hide_title_bar = false;
     bool hide_page_dots = false;
     int unread_notifs = 2;

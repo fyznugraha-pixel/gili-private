@@ -461,6 +461,115 @@ fn read_wifi_connected_fast() -> bool {
     crate::connectivity::is_network_up_fast()
 }
 
+fn gregorian_to_jdn(y: i32, m: i32, d: i32) -> i32 {
+    let a = (14 - m) / 12;
+    let y2 = y + 4800 - a;
+    let m2 = m + 12 * a - 3;
+    d + (153 * m2 + 2) / 5 + 365 * y2 + y2 / 4 - y2 / 100 + y2 / 400 - 32045
+}
+
+fn parse_ymd_prefix(s: &str) -> Option<(i32, i32, i32)> {
+    let bytes = s.as_bytes();
+    if bytes.len() < 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+        return None;
+    }
+    let y = s.get(0..4)?.parse::<i32>().ok()?;
+    let m = s.get(5..7)?.parse::<i32>().ok()?;
+    let d = s.get(8..10)?.parse::<i32>().ok()?;
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return None;
+    }
+    Some((y, m, d))
+}
+
+fn find_next_todo_agenda_label(pending: &[&Value], is_id: bool) -> String {
+    let (year, month, day, _, _, _, _) = gili_widgets::widgets::local_datetime_parts();
+    let today_jdn = gregorian_to_jdn(year, month as i32, day as i32);
+    let tz_offset_secs = (gili_widgets::widgets::local_utc_offset_hours() * 3600.0).round() as i64;
+    let unix_epoch_jdn = gregorian_to_jdn(1970, 1, 1);
+
+    let mut best: Option<(i32, String, String)> = None;
+    for item in pending {
+        let mut target_jdn_opt: Option<i32> = None;
+        if let Some(due_ms) = item
+            .get("dueAtMs")
+            .or_else(|| item.get("due_at_ms"))
+            .and_then(|v| v.as_i64())
+            .filter(|&ms| ms > 0)
+        {
+            let local_secs = (due_ms / 1000) + tz_offset_secs;
+            let days_since_epoch = local_secs.div_euclid(86400) as i32;
+            target_jdn_opt = Some(unix_epoch_jdn + days_since_epoch);
+        } else {
+            let due_date = item
+                .get("dueDate")
+                .or_else(|| item.get("due_date"))
+                .or_else(|| item.get("deadline"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            if let Some((y, m, d)) = parse_ymd_prefix(due_date) {
+                target_jdn_opt = Some(gregorian_to_jdn(y, m, d));
+            }
+        }
+        let Some(target_jdn) = target_jdn_opt else {
+            continue;
+        };
+        let diff = target_jdn - today_jdn;
+        if diff < 0 || diff > 30 {
+            continue;
+        }
+        let title = item
+            .get("text")
+            .or_else(|| item.get("title"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
+        if title.is_empty() {
+            continue;
+        }
+        let due_time = item
+            .get("dueTime")
+            .or_else(|| item.get("due_time"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let short_title: String = title.chars().take(16).collect();
+        let is_better = match &best {
+            None => true,
+            Some((best_diff, best_time, _)) => {
+                diff < *best_diff || (diff == *best_diff && !due_time.is_empty() && (best_time.is_empty() || due_time < *best_time))
+            }
+        };
+        if is_better {
+            best = Some((diff, due_time, short_title));
+        }
+    }
+
+    let Some((diff, due_time, title)) = best else {
+        return String::new();
+    };
+    if diff == 0 {
+        if !due_time.is_empty() {
+            format!("{} {}", due_time, title)
+        } else if is_id {
+            format!("Hari ini · {}", title)
+        } else {
+            format!("Today · {}", title)
+        }
+    } else if diff == 1 {
+        if is_id {
+            format!("Besok · {}", title)
+        } else {
+            format!("Tomorrow · {}", title)
+        }
+    } else if is_id {
+        format!("{}h · {}", diff, title)
+    } else {
+        format!("{}d · {}", diff, title)
+    }
+}
+
 fn format_mm_ss(sec: u32) -> String {
     format!("{:02}:{:02}", sec / 60, sec % 60)
 }
@@ -559,6 +668,16 @@ pub fn build_stateful_module_snapshots() -> Vec<Value> {
         "progress": if todos_arr.is_empty() { 1.0 } else { ((todos_arr.len() - pending_count) as f32 / todos_arr.len() as f32).clamp(0.0, 1.0) },
         "totalCount": pending_count,
         "items": todo_items_json
+    }));
+
+    // 2b. Kalender mini upcoming agenda: scheduled Todo -> Google Calendar -> GPS country holiday
+    let mut next_agenda = find_next_todo_agenda_label(&pending, is_id);
+    if next_agenda.is_empty() {
+        next_agenda = crate::calendar_holidays::next_cached_calendar_pill_label(is_id);
+    }
+    out.push(json!({
+        "id": "kalender_mini",
+        "secondaryText": next_agenda,
     }));
 
     // 3. Water
@@ -1132,15 +1251,15 @@ pub fn ensure_native_taskbar_feeder_started() {
                     let (bat_present, bat_pct, bat_charging) = read_battery_telemetry();
                     let wifi_ok = read_wifi_connected_fast();
                     let unread_notifs = crate::taskbar_sidecar_flyouts::get_recent_notifications_count();
-                    crate::taskbar_sidecar::push_taskbar_sidecar_telemetry(json!({
-                        "volume": vol,
-                        "muted": muted,
-                        "wifiConnected": wifi_ok,
-                        "batteryPresent": bat_present,
-                        "batteryPercent": bat_pct,
-                        "batteryCharging": bat_charging,
-                        "unreadNotifs": unread_notifs,
-                    }));
+                    store_and_push_telemetry(
+                        vol,
+                        muted,
+                        wifi_ok,
+                        bat_present,
+                        bat_pct,
+                        bat_charging,
+                        unread_notifs,
+                    );
 
                     // 3. Stateful modules sync every 2 ticks (~2.4s)
                     if tick % 2 == 0 {
@@ -1162,4 +1281,69 @@ pub fn ensure_native_taskbar_feeder_started() {
             }
         })
         .ok();
+}
+
+#[derive(Clone, Copy)]
+struct CachedTelemetrySnapshot {
+    wifi_connected: bool,
+    battery_present: bool,
+    battery_percent: u8,
+    battery_charging: bool,
+    unread_notifs: usize,
+}
+
+static LAST_TELEMETRY_SNAPSHOT: OnceLock<Mutex<CachedTelemetrySnapshot>> = OnceLock::new();
+
+fn last_telemetry_snapshot() -> &'static Mutex<CachedTelemetrySnapshot> {
+    LAST_TELEMETRY_SNAPSHOT.get_or_init(|| {
+        Mutex::new(CachedTelemetrySnapshot {
+            wifi_connected: true,
+            battery_present: false,
+            battery_percent: 100,
+            battery_charging: false,
+            unread_notifs: 0,
+        })
+    })
+}
+
+fn store_and_push_telemetry(
+    vol: f32,
+    muted: bool,
+    wifi_ok: bool,
+    bat_present: bool,
+    bat_pct: u8,
+    bat_charging: bool,
+    unread_notifs: usize,
+) {
+    if let Ok(mut snap) = last_telemetry_snapshot().lock() {
+        snap.wifi_connected = wifi_ok;
+        snap.battery_present = bat_present;
+        snap.battery_percent = bat_pct;
+        snap.battery_charging = bat_charging;
+        snap.unread_notifs = unread_notifs;
+    }
+    crate::taskbar_sidecar::push_taskbar_sidecar_telemetry(json!({
+        "volume": vol.clamp(0.0, 1.0),
+        "muted": muted,
+        "wifiConnected": wifi_ok,
+        "batteryPresent": bat_present,
+        "batteryPercent": bat_pct,
+        "batteryCharging": bat_charging,
+        "unreadNotifs": unread_notifs,
+    }));
+}
+
+pub fn push_volume_telemetry_now(vol_pct: u32, muted: bool) {
+    let snap = *last_telemetry_snapshot()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    crate::taskbar_sidecar::push_taskbar_sidecar_telemetry(json!({
+        "volume": (vol_pct.min(100) as f32) / 100.0,
+        "muted": muted,
+        "wifiConnected": snap.wifi_connected,
+        "batteryPresent": snap.battery_present,
+        "batteryPercent": snap.battery_percent,
+        "batteryCharging": snap.battery_charging,
+        "unreadNotifs": snap.unread_notifs,
+    }));
 }

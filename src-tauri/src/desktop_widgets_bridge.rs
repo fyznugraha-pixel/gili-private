@@ -2,6 +2,10 @@ use gili_widgets::config::{gili_data_dir, DesktopWidgetsConfig, WidgetStyleConfi
 use gili_widgets::contrast::WallpaperRegionAnalysis;
 use gili_widgets::d2d_host::{WidgetHostEvent, WidgetRuntimeMetrics};
 use gili_widgets::providers::audio_fft::WasapiLoopbackStream;
+use gili_widgets::providers::football_provider::{
+    fetch_football_scores, normalize_football_league, normalize_football_provider, FootballConfig,
+    FOOTBALL_CRED_TARGET,
+};
 use gili_widgets::providers::ical_provider::{
     fetch_ical_feed, validate_ical_url, IcalFeedSnapshot, ICAL_CRED_TARGET,
 };
@@ -42,9 +46,14 @@ static PENDING_CUSTOMIZER_SLOT: OnceLock<Mutex<Option<String>>> = OnceLock::new(
 static PHOTO_PICKER_ACTIVE: AtomicBool = AtomicBool::new(false);
 static AUDIO_LOOP_STOP: AtomicBool = AtomicBool::new(false);
 static WEATHER_FORCE_REFRESH: AtomicBool = AtomicBool::new(false);
+static PRAYER_FORCE_REFRESH: AtomicBool = AtomicBool::new(false);
 static UPTIME_FORCE_REFRESH: AtomicBool = AtomicBool::new(false);
 static GITHUB_FORCE_REFRESH: AtomicBool = AtomicBool::new(false);
 static ICAL_CONFIG_GEN: AtomicU64 = AtomicU64::new(0);
+static FOOTBALL_CONFIG: OnceLock<Mutex<FootballConfig>> = OnceLock::new();
+static FOOTBALL_CONFIG_GEN: AtomicU64 = AtomicU64::new(0);
+static FOOTBALL_FORCE_REFRESH: AtomicBool = AtomicBool::new(false);
+static FOOTBALL_LAST_ERROR: OnceLock<Mutex<Option<String>>> = OnceLock::new();
 // Taskbar visualizer keeps a short lease alive instead of a mount/unmount flag, so a
 // navbar webview that reloads or crashes can never leave WASAPI capture running.
 static TASKBAR_SPECTRUM_LEASE_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
@@ -110,6 +119,33 @@ fn github_repo_store_path() -> PathBuf {
     gili_data_dir().join("desktop_github_repo.json")
 }
 
+fn football_config_store_path() -> PathBuf {
+    gili_data_dir().join("desktop_football_config.json")
+}
+
+fn football_config_store() -> &'static Mutex<FootballConfig> {
+    FOOTBALL_CONFIG.get_or_init(|| {
+        let saved = std::fs::read_to_string(football_config_store_path())
+            .ok()
+            .and_then(|s| serde_json::from_str::<FootballConfig>(&s).ok())
+            .unwrap_or_default();
+        Mutex::new(saved)
+    })
+}
+
+fn football_last_error_store() -> &'static Mutex<Option<String>> {
+    FOOTBALL_LAST_ERROR.get_or_init(|| Mutex::new(None))
+}
+
+fn persist_football_config(cfg: &FootballConfig) -> Result<(), String> {
+    let path = football_config_store_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let json = serde_json::to_string_pretty(cfg).map_err(|e| e.to_string())?;
+    std::fs::write(path, json).map_err(|e| e.to_string())
+}
+
 fn uptime_configs() -> &'static Mutex<Vec<SiteMonitorConfig>> {
     UPTIME_CONFIGS.get_or_init(|| {
         let saved = std::fs::read_to_string(uptime_store_path())
@@ -168,7 +204,7 @@ pub fn take_pending_widget_customizer_slot() -> Option<String> {
         .and_then(|mut g| g.take())
 }
 
-fn local_tz_offset_minutes() -> i32 {
+pub(crate) fn local_tz_offset_minutes() -> i32 {
     (gili_widgets::widgets::local_utc_offset_hours() * 60.0).round() as i32
 }
 
@@ -185,6 +221,7 @@ fn settings_provider_for_widget(widget_type: &str) -> Option<&'static str> {
         "photo_frame" | "recent_files" | "storage_treemap" => Some("folders"),
         "site_status" => Some("uptime"),
         "github_status" => Some("github"),
+        "football_scores" => Some("football_scores"),
         _ => None,
     }
 }
@@ -263,7 +300,7 @@ fn write_generic_credential(target: &str, username: &str, secret: &str) -> Resul
 }
 
 #[cfg(windows)]
-fn read_generic_credential(target: &str) -> Option<String> {
+pub(crate) fn read_generic_credential(target: &str) -> Option<String> {
     use windows::core::PCWSTR;
     use windows::Win32::Security::Credentials::{
         CredFree, CredReadW, CREDENTIALW, CRED_TYPE_GENERIC,
@@ -305,7 +342,7 @@ fn write_generic_credential(_target: &str, _username: &str, _secret: &str) -> Re
 }
 
 #[cfg(not(windows))]
-fn read_generic_credential(_target: &str) -> Option<String> {
+pub(crate) fn read_generic_credential(_target: &str) -> Option<String> {
     None
 }
 
@@ -516,6 +553,7 @@ pub fn sync_native_geo_to_widgets(city: &str, lat: f64, lon: f64) {
     });
     if changed {
         WEATHER_FORCE_REFRESH.store(true, Ordering::SeqCst);
+        PRAYER_FORCE_REFRESH.store(true, Ordering::SeqCst);
     }
 }
 
@@ -544,8 +582,11 @@ pub fn sync_native_stores_to_widgets() {
             }
             let id = item
                 .get("id")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string())
+                .map(|v| match v {
+                    serde_json::Value::String(s) => s.clone(),
+                    other => other.to_string(),
+                })
+                .filter(|s| !s.is_empty() && s != "null")
                 .unwrap_or_else(|| format!("todo_{}", i));
             let completed = item
                 .get("completed")
@@ -586,13 +627,51 @@ pub fn sync_native_stores_to_widgets() {
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string();
-            if title.trim().is_empty() && content.trim().is_empty() {
+            let is_checklist = item
+                .get("isChecklist")
+                .or_else(|| item.get("is_checklist"))
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let checklist: Vec<gili_widgets::providers::local_stores::StickyChecklistItem> = item
+                .get("checklist")
+                .and_then(|v| v.as_array())
+                .map(|items| {
+                    items
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(ci, ci_val)| {
+                            let ctext = ci_val.get("text").and_then(|v| v.as_str())?.to_string();
+                            let cid = ci_val
+                                .get("id")
+                                .map(|v| match v {
+                                    serde_json::Value::String(s) => s.clone(),
+                                    other => other.to_string(),
+                                })
+                                .unwrap_or_else(|| format!("chk_{}", ci));
+                            let checked = ci_val
+                                .get("checked")
+                                .or_else(|| ci_val.get("done"))
+                                .and_then(|v| v.as_bool())
+                                .unwrap_or(false);
+                            Some(gili_widgets::providers::local_stores::StickyChecklistItem {
+                                id: cid,
+                                text: ctext,
+                                checked,
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            if title.trim().is_empty() && content.trim().is_empty() && checklist.is_empty() {
                 continue;
             }
             let id = item
                 .get("id")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string())
+                .map(|v| match v {
+                    serde_json::Value::String(s) => s.clone(),
+                    other => other.to_string(),
+                })
+                .filter(|s| !s.is_empty() && s != "null")
                 .unwrap_or_else(|| format!("note_{}", i));
             let color = item
                 .get("color")
@@ -613,8 +692,8 @@ pub fn sync_native_stores_to_widgets() {
                 title,
                 content,
                 color,
-                is_checklist: false,
-                checklist: Vec::new(),
+                is_checklist: is_checklist || !checklist.is_empty(),
+                checklist,
                 updated_at,
             });
         }
@@ -717,7 +796,7 @@ pub fn sync_native_stores_to_widgets() {
         if !shelf_files.is_empty() || stores.shelf.is_array() || stores.shelf.get("items").is_some() {
             h.frontend.shelf_files = shelf_files;
         }
-        if !habit_title.is_empty() || habit_count > 0 || !habit_history.is_empty() {
+        if !habit_title.is_empty() || habit_count > 0 || !habit_history.is_empty() || stores.habit.is_object() {
             if !habit_title.is_empty() {
                 h.frontend.habit_title = habit_title;
             }
@@ -742,6 +821,9 @@ pub fn sync_native_stores_to_widgets() {
             h.frontend.quote = quote;
         }
     });
+    if stores.prayer.is_object() {
+        PRAYER_FORCE_REFRESH.store(true, Ordering::SeqCst);
+    }
 }
 
 pub fn sync_native_settings_to_widgets() {
@@ -808,7 +890,24 @@ pub fn start_desktop_widgets_bridge(app: AppHandle) {
             action_id,
         } => {
             if let Some(act) = &action_id {
-                if let Some(rest) = act.strip_prefix("kanban_move:") {
+                if let Some(slot_id) = act.strip_prefix("cal_month_prev:") {
+                    engine().with_hub_mut(|hub| {
+                        let e = hub.calendar_month_offsets.entry(slot_id.to_string()).or_insert(0);
+                        *e = (*e - 1).clamp(-12, 12);
+                    });
+                    return;
+                } else if let Some(slot_id) = act.strip_prefix("cal_month_next:") {
+                    engine().with_hub_mut(|hub| {
+                        let e = hub.calendar_month_offsets.entry(slot_id.to_string()).or_insert(0);
+                        *e = (*e + 1).clamp(-12, 12);
+                    });
+                    return;
+                } else if let Some(slot_id) = act.strip_prefix("cal_month_today:") {
+                    engine().with_hub_mut(|hub| {
+                        hub.calendar_month_offsets.remove(slot_id);
+                    });
+                    return;
+                } else if let Some(rest) = act.strip_prefix("kanban_move:") {
                     let mut sp = rest.splitn(2, ':');
                     if let (Some(card_id), Some(to_col)) = (sp.next(), sp.next()) {
                         engine().with_hub_mut(|hub| {
@@ -956,6 +1055,7 @@ pub fn start_desktop_widgets_bridge(app: AppHandle) {
                     || act == "refresh_currency"
                     || act == "refresh_github"
                     || act == "refresh_ical"
+                    || act == "refresh_football"
                 {
                     trigger_immediate_network_refresh(act);
                     return;
@@ -1392,12 +1492,13 @@ pub fn start_desktop_widgets_bridge(app: AppHandle) {
                     }
                 }
 
-                // Refresh prayer countdown & Hijri date every 30s
+                // Refresh prayer countdown & Hijri date every 30s (or immediately on geo/prayer change)
                 if (has_widget("prayer_times") || has_widget("hijri_holidays"))
-                    && is_due(last_prayer_refresh, Duration::from_secs(30))
+                    && (PRAYER_FORCE_REFRESH.swap(false, Ordering::SeqCst)
+                        || is_due(last_prayer_refresh, Duration::from_secs(30)))
                 {
                     last_prayer_refresh = Some(Instant::now());
-                    let (city, lat, lon) = engine()
+                    let (mut city, lat, lon) = engine()
                         .with_hub_read(|h| {
                             (
                                 h.frontend
@@ -1409,6 +1510,26 @@ pub fn start_desktop_widgets_bridge(app: AppHandle) {
                             )
                         })
                         .unwrap_or_else(|| ("Jakarta".into(), -6.2088, 106.8456));
+                    let pr_store = crate::native_stores::get_stores_snapshot().prayer;
+                    let custom_pr_city = pr_store
+                        .get("isCustomCity")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
+                    let city_offset_min = if custom_pr_city {
+                        if let Some(cn) = pr_store
+                            .get("cityName")
+                            .and_then(|v| v.as_str())
+                            .filter(|s| !s.trim().is_empty())
+                        {
+                            city = cn.trim().to_string();
+                        }
+                        pr_store
+                            .get("cityOffsetMin")
+                            .and_then(|v| v.as_i64())
+                            .unwrap_or(0) as i32
+                    } else {
+                        0
+                    };
                     let (year, month, day, hour, min, _, _) =
                         gili_widgets::widgets::local_datetime_parts();
                     let tz_offset_hours = gili_widgets::widgets::local_utc_offset_hours();
@@ -1424,7 +1545,7 @@ pub fn start_desktop_widgets_bridge(app: AppHandle) {
                         &city,
                         lat,
                         lon,
-                        tz_offset_hours,
+                        tz_offset_hours + (city_offset_min as f64 / 60.0),
                         year,
                         month as i32,
                         day as i32,
@@ -1469,6 +1590,7 @@ pub fn start_desktop_widgets_bridge(app: AppHandle) {
             let mut uptime_backoff = BackoffState::new(MIN_UPTIME_INTERVAL_SECS, 600);
             let mut github_backoff = BackoffState::new(180, 1800);
             let mut ical_backoff = BackoffState::new(600, 3600);
+            let mut football_backoff = BackoffState::new(120, 900);
 
             loop {
                 if crate::standby_window::is_deep_eco_active() {
@@ -1496,6 +1618,9 @@ pub fn start_desktop_widgets_bridge(app: AppHandle) {
                 }
                 if UPTIME_FORCE_REFRESH.swap(false, Ordering::SeqCst) {
                     uptime_backoff = BackoffState::new(MIN_UPTIME_INTERVAL_SECS, 600);
+                }
+                if FOOTBALL_FORCE_REFRESH.swap(false, Ordering::SeqCst) {
+                    football_backoff = BackoffState::new(120, 900);
                 }
                 if GITHUB_FORCE_REFRESH.swap(false, Ordering::SeqCst) {
                     github_backoff = BackoffState::new(180, 1800);
@@ -1634,6 +1759,41 @@ pub fn start_desktop_widgets_bridge(app: AppHandle) {
                                 github_backoff.record_failure(now);
                             }
                             engine().with_hub_mut(|h| h.github = next);
+                        }
+                    }
+                }
+
+                if has_widget("football_scores") && football_backoff.can_run(now) {
+                    let fetch_gen = FOOTBALL_CONFIG_GEN.load(Ordering::Acquire);
+                    let fb_cfg = football_config_store()
+                        .lock()
+                        .map(|g| g.clone())
+                        .unwrap_or_default();
+                    let api_key = read_generic_credential(FOOTBALL_CRED_TARGET);
+                    let res = fetch_football_scores(&fb_cfg, api_key.as_deref());
+                    if FOOTBALL_CONFIG_GEN.load(Ordering::Acquire) == fetch_gen {
+                        match res {
+                            Ok(snap) => {
+                                football_backoff.record_success(now);
+                                if let Ok(mut e) = football_last_error_store().lock() {
+                                    *e = None;
+                                }
+                                engine().with_hub_mut(|h| h.football = snap);
+                                emit_football_updated();
+                            }
+                            Err(err) => {
+                                football_backoff.record_failure(now);
+                                if let Ok(mut e) = football_last_error_store().lock() {
+                                    *e = Some(err.clone());
+                                }
+                                engine().with_hub_mut(|h| {
+                                    if h.football.matches.is_empty() {
+                                        h.football.provider_configured = fb_cfg.provider == "espn" || api_key.is_some();
+                                        h.football.provider_note = err;
+                                    }
+                                });
+                                emit_football_updated();
+                            }
                         }
                     }
                 }
@@ -1828,6 +1988,134 @@ fn emit_ical_updated(snap: &IcalFeedSnapshot) {
     }
 }
 
+#[derive(serde::Serialize, Clone)]
+pub struct WidgetFootballStatusDto {
+    pub provider: String,
+    pub league: String,
+    pub favorite_team: String,
+    pub has_api_key: bool,
+    pub configured: bool,
+    pub match_count: usize,
+    pub updated_label: String,
+    pub error: Option<String>,
+}
+
+fn build_football_status_dto() -> WidgetFootballStatusDto {
+    let cfg = football_config_store()
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+    let has_api_key = read_generic_credential(FOOTBALL_CRED_TARGET).is_some();
+    let snap = engine()
+        .with_hub_read(|h| h.football.clone())
+        .unwrap_or_default();
+    let last_err = football_last_error_store()
+        .lock()
+        .ok()
+        .and_then(|g| g.clone());
+    WidgetFootballStatusDto {
+        configured: cfg.provider == "espn" || has_api_key,
+        provider: cfg.provider,
+        league: cfg.league,
+        favorite_team: cfg.favorite_team,
+        has_api_key,
+        match_count: snap.matches.len(),
+        updated_label: snap.provider_note,
+        error: last_err,
+    }
+}
+
+fn emit_football_updated() {
+    if let Some(app) = BRIDGE_APP_HANDLE.get() {
+        let _ = app.emit("widget-football-updated", build_football_status_dto());
+    }
+}
+
+#[tauri::command]
+pub fn get_widget_football_status() -> WidgetFootballStatusDto {
+    build_football_status_dto()
+}
+
+#[tauri::command]
+pub async fn save_widget_football_config(
+    provider: String,
+    league: String,
+    favorite_team: String,
+    api_key: Option<String>,
+) -> Result<WidgetFootballStatusDto, String> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<WidgetFootballStatusDto, String> {
+        let norm_provider = normalize_football_provider(&provider);
+        let norm_league = normalize_football_league(&league);
+        let clean_fav = favorite_team.trim().to_string();
+
+        let trimmed_new_key = api_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|k| !k.is_empty())
+            .map(str::to_string);
+        let existing_key = read_generic_credential(FOOTBALL_CRED_TARGET);
+        let effective_key = trimmed_new_key.clone().or(existing_key);
+
+        if norm_provider != "espn" && effective_key.is_none() {
+            return Err(match norm_provider.as_str() {
+                "football_data" => "Masukkan API key football-data.org terlebih dahulu.".to_string(),
+                _ => "Masukkan API key API-Football terlebih dahulu.".to_string(),
+            });
+        }
+
+        let next_cfg = FootballConfig {
+            provider: norm_provider,
+            league: norm_league,
+            favorite_team: clean_fav,
+        };
+
+        // Persist config & optional API key first so user's choices always save cleanly
+        if let Some(ref k) = trimmed_new_key {
+            write_generic_credential(FOOTBALL_CRED_TARGET, "gili_widget_football", k)?;
+        }
+        persist_football_config(&next_cfg)?;
+        if let Ok(mut guard) = football_config_store().lock() {
+            *guard = next_cfg.clone();
+        }
+        FOOTBALL_CONFIG_GEN.fetch_add(1, Ordering::AcqRel);
+
+        match fetch_football_scores(&next_cfg, effective_key.as_deref()) {
+            Ok(snap) => {
+                if let Ok(mut e) = football_last_error_store().lock() {
+                    *e = None;
+                }
+                engine().with_hub_mut(|h| h.football = snap);
+                emit_football_updated();
+                Ok(build_football_status_dto())
+            }
+            Err(err) => {
+                if let Ok(mut e) = football_last_error_store().lock() {
+                    *e = Some(err.clone());
+                }
+                engine().with_hub_mut(|h| {
+                    h.football.provider_configured = true;
+                    h.football.provider_note = err.clone();
+                    h.football.matches.clear();
+                });
+                emit_football_updated();
+                Err(err)
+            }
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub fn clear_widget_football_api_key() -> Result<WidgetFootballStatusDto, String> {
+    delete_generic_credential(FOOTBALL_CRED_TARGET)?;
+    FOOTBALL_CONFIG_GEN.fetch_add(1, Ordering::AcqRel);
+    FOOTBALL_FORCE_REFRESH.store(true, Ordering::SeqCst);
+    let dto = build_football_status_dto();
+    emit_football_updated();
+    Ok(dto)
+}
+
 #[derive(serde::Serialize)]
 pub struct WidgetIcalStatusDto {
     pub configured: bool,
@@ -1846,10 +2134,12 @@ pub async fn save_widget_ical_url(url: String) -> Result<usize, String> {
         let count = snap.synced_count;
         write_generic_credential(ICAL_CRED_TARGET, "gili_widget_ical", &clean_url)?;
         ICAL_CONFIG_GEN.fetch_add(1, Ordering::AcqRel);
+        crate::calendar_holidays::invalidate_ical_cache();
         engine().with_hub_mut(|h| {
             h.ical_calendar = snap.clone();
         });
         emit_ical_updated(&snap);
+        crate::taskbar_native_feeder::push_stateful_module_snapshots_now();
         Ok(count)
     })
     .await
@@ -1860,11 +2150,13 @@ pub async fn save_widget_ical_url(url: String) -> Result<usize, String> {
 pub fn clear_widget_ical_url() -> Result<(), String> {
     delete_generic_credential(ICAL_CRED_TARGET)?;
     ICAL_CONFIG_GEN.fetch_add(1, Ordering::AcqRel);
+    crate::calendar_holidays::invalidate_ical_cache();
     let empty = IcalFeedSnapshot::default();
     engine().with_hub_mut(|h| {
         h.ical_calendar = empty.clone();
     });
     emit_ical_updated(&empty);
+    crate::taskbar_native_feeder::push_stateful_module_snapshots_now();
     Ok(())
 }
 
@@ -2517,6 +2809,32 @@ fn trigger_immediate_network_refresh(act: &str) {
                                 emit_ical_updated(snap);
                             }
                         }
+                    }
+                }
+            }
+        }
+        "refresh_football" => {
+            let fetch_gen = FOOTBALL_CONFIG_GEN.load(Ordering::Acquire);
+            let fb_cfg = football_config_store()
+                .lock()
+                .map(|g| g.clone())
+                .unwrap_or_default();
+            let api_key = read_generic_credential(FOOTBALL_CRED_TARGET);
+            let res = fetch_football_scores(&fb_cfg, api_key.as_deref());
+            if FOOTBALL_CONFIG_GEN.load(Ordering::Acquire) == fetch_gen {
+                match res {
+                    Ok(snap) => {
+                        if let Ok(mut e) = football_last_error_store().lock() {
+                            *e = None;
+                        }
+                        engine().with_hub_mut(|h| h.football = snap);
+                        emit_football_updated();
+                    }
+                    Err(err) => {
+                        if let Ok(mut e) = football_last_error_store().lock() {
+                            *e = Some(err);
+                        }
+                        emit_football_updated();
                     }
                 }
             }

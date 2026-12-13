@@ -1086,12 +1086,24 @@ pub fn check_notch_proximity(
     }
 }
 
-#[tauri::command]
-pub fn set_follow_system_text_scale(app: AppHandle, follow: bool) -> Result<(), String> {
+pub fn update_follow_system_text_scale_flag(follow: bool) {
     *FOLLOW_SYSTEM_TEXT_SCALE
         .get_or_init(|| Arc::new(Mutex::new(true)))
         .lock()
-        .unwrap() = follow;
+        .unwrap_or_else(|e| e.into_inner()) = follow;
+}
+
+#[tauri::command]
+pub fn set_follow_system_text_scale(app: AppHandle, follow: bool) -> Result<(), String> {
+    update_follow_system_text_scale_flag(follow);
+    crate::native_settings_sync::set_setting_in_cache(
+        "opt_follow_system_text_scale",
+        serde_json::Value::Bool(follow),
+        true,
+    );
+    if crate::taskbar_sidecar_notch::is_cpp_notch_mode() {
+        crate::native_settings_sync::push_current_notch_config_to_sidecar();
+    }
     let _ = resize_miniplayer_internal(&app, 440.0, 340.0, false);
     let raw_scale = if follow {
         crate::get_system_text_scale()

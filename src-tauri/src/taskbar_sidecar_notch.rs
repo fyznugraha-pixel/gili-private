@@ -358,6 +358,9 @@ pub fn handle_notch_action(app: AppHandle, val: Value) {
             }
             "set_mic_mute" => {
                 crate::set_default_mic_mute(flag);
+                crate::taskbar_sidecar_modules::push_privacy_mic_snapshot_now(flag);
+                crate::taskbar_sidecar_flyouts::handle_flyout_request_data(app.clone(), "volume".to_string());
+                crate::taskbar_sidecar_flyouts::handle_flyout_request_data(app, "module:privasi_kamera_mic".to_string());
             }
             "set_app_volume" => {
                 crate::sidecar_set_app_volume(
@@ -374,31 +377,38 @@ pub fn handle_notch_action(app: AppHandle, val: Value) {
             }
             "toggle_wifi" => {
                 let _ = crate::connectivity::toggle_wifi(flag).await;
-                spawn_push_notch_os_data(app, "control".to_string());
+                spawn_push_notch_os_data(app.clone(), "control".to_string());
+                crate::taskbar_sidecar_flyouts::handle_flyout_request_data(app, "quickSettings".to_string());
             }
             "connect_wifi" => {
                 if !id.is_empty() {
                     let _ = crate::connectivity::connect_wifi(id).await;
-                    spawn_push_notch_os_data(app, "control".to_string());
+                    spawn_push_notch_os_data(app.clone(), "control".to_string());
+                    crate::taskbar_sidecar_flyouts::handle_flyout_request_data(app, "quickSettings".to_string());
                 }
             }
             "disconnect_wifi" => {
                 let _ = crate::connectivity::disconnect_wifi().await;
-                spawn_push_notch_os_data(app, "control".to_string());
+                spawn_push_notch_os_data(app.clone(), "control".to_string());
+                crate::taskbar_sidecar_flyouts::handle_flyout_request_data(app, "quickSettings".to_string());
             }
             "toggle_bluetooth" => {
                 let _ = crate::connectivity::toggle_bluetooth(flag).await;
-                spawn_push_notch_os_data(app, "control".to_string());
+                spawn_push_notch_os_data(app.clone(), "control".to_string());
+                crate::taskbar_sidecar_flyouts::handle_flyout_request_data(app, "quickSettings".to_string());
             }
             "open_bluetooth_settings" => {
                 crate::system_quick_state::open_windows_uri("ms-settings:bluetooth");
             }
             "toggle_hotspot" => {
                 let _ = crate::connectivity::toggle_hotspot(flag).await;
-                spawn_push_notch_os_data(app, "control".to_string());
+                spawn_push_notch_os_data(app.clone(), "control".to_string());
+                crate::taskbar_sidecar_flyouts::handle_flyout_request_data(app, "quickSettings".to_string());
             }
             "toggle_night_light" => {
                 let _ = crate::system_quick_state::toggle_night_light(Some(flag)).await;
+                spawn_push_notch_os_data(app.clone(), "control".to_string());
+                crate::taskbar_sidecar_flyouts::handle_flyout_request_data(app, "quickSettings".to_string());
             }
             "toggle_dnd" => {
                 let _ = crate::windows_dnd::set_windows_dnd(flag);
@@ -688,15 +698,69 @@ pub fn handle_notch_action(app: AppHandle, val: Value) {
             "stop_adzan" => {
                 crate::native_audio::stop_adzan();
             }
+            "ocr_clipboard_image" => {
+                if !crate::native_settings_sync::is_ocr_enabled()
+                    || !crate::native_settings_sync::is_clipboard_enabled()
+                {
+                    return;
+                }
+                let app_ocr = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Ok(raw) = crate::run_clipboard_image_ocr(app_ocr).await {
+                        let txt = raw.trim().to_string();
+                        if txt.is_empty() {
+                            return;
+                        }
+                        let stores = crate::native_stores::get_stores_snapshot();
+                        let mut arr = stores.clipboard.as_array().cloned().unwrap_or_default();
+                        arr.retain(|c| c.get("text").and_then(|v| v.as_str()) != Some(txt.as_str()));
+                        arr.insert(
+                            0,
+                            json!({
+                                "id": format!("ocr_{}", crate::native_stores::now_epoch_ms()),
+                                "text": txt,
+                                "pinned": false,
+                            }),
+                        );
+                        if arr.len() > 30 {
+                            arr.truncate(30);
+                        }
+                        let _ = crate::native_stores::update_store_section(
+                            "clipboard",
+                            serde_json::Value::Array(arr),
+                        );
+                        push_notch_sidecar_stores_now();
+                        crate::taskbar_native_feeder::push_stateful_module_snapshots_now();
+                        let is_id = crate::native_settings_sync::is_language_id();
+                        let preview: String = txt.chars().take(72).collect();
+                        push_notch_sidecar_toast(json!({
+                            "kind": "notif",
+                            "notifKind": "clipboard",
+                            "appName": if is_id { "OCR Clipboard" } else { "Clipboard OCR" },
+                            "title": if is_id { "Teks diekstrak dari gambar" } else { "Text extracted from image" },
+                            "body": preview,
+                            "durationMs": crate::native_settings_sync::get_notif_duration_ms(),
+                        }));
+                    }
+                });
+            }
             "sync_store_section" => {
                 if !id.is_empty() && !payload.is_null() {
-                    if id == "notch_config" {
+                    let stored_payload = if id == "notch_config" {
+                        crate::native_settings_sync::mirror_native_notch_config_to_settings(&payload);
+                        let settings = crate::native_settings_sync::get_cached_settings_snapshot();
+                        let merged = crate::native_settings_sync::build_notch_config_from_settings(
+                            &settings,
+                            Some(&payload),
+                        );
                         *LAST_NOTCH_CONFIG
                             .lock()
-                            .unwrap_or_else(|e| e.into_inner()) = Some(payload.clone());
-                        crate::native_settings_sync::mirror_native_notch_config_to_settings(&payload);
-                    }
-                    let _ = crate::native_stores::update_store_section(&id, payload.clone());
+                            .unwrap_or_else(|e| e.into_inner()) = Some(merged.clone());
+                        merged
+                    } else {
+                        payload.clone()
+                    };
+                    let _ = crate::native_stores::update_store_section(&id, stored_payload.clone());
                     if id == "prayer" {
                         crate::native_background_services::trigger_prayer_refresh_now();
                     }
@@ -706,7 +770,7 @@ pub fn handle_notch_action(app: AppHandle, val: Value) {
                         json!({
                             "action": "sync_store_section",
                             "section": id,
-                            "payload": payload,
+                            "payload": stored_payload,
                         }),
                     );
                 }
@@ -779,6 +843,21 @@ pub fn push_notch_sidecar_config(config: Value) {
             maybe_send_startup_greeting();
         }
     }
+}
+
+pub fn push_notch_sidecar_stores_now() {
+    if !is_cpp_notch_mode() || !crate::taskbar_sidecar::is_sidecar_connected() {
+        return;
+    }
+    let stores_val = serde_json::to_value(crate::native_stores::get_stores_snapshot())
+        .unwrap_or_else(|_| json!({}));
+    let cfg_val = LAST_NOTCH_CONFIG
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+        .unwrap_or_else(|| json!({}));
+    let payload = build_notch_config_sync_ndjson_with_flag(&cfg_val, &stores_val, true);
+    let _ = crate::taskbar_sidecar::send_ndjson_to_sidecar(&payload);
 }
 
 #[tauri::command]

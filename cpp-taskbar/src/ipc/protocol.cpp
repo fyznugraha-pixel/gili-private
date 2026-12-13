@@ -134,7 +134,12 @@ NavbarConfig parse_navbar_config_json(const JsonValue& cfg_obj, const JsonValue*
         ? AutoHideMode::MaxSize
         : AutoHideMode::Normal;
     cfg.genie_animation = cfg_obj.get_string("windowAnimation", "genie") != "normal";
-    cfg.use_gili_start = cfg_obj.get_bool("useGiliStart", true);
+    cfg.use_gili_start = cfg_obj.get_bool("useGiliStart", false);
+    cfg.use_gili_search = cfg_obj.get_bool("useGiliSearch", false);
+    cfg.use_gili_quick_settings = cfg_obj.get_bool("useGiliQuickSettings", false);
+    cfg.use_gili_volume_output = cfg_obj.get_bool("useGiliVolumeOutput", false);
+    cfg.use_gili_notifications_calendar = cfg_obj.get_bool("useGiliNotificationsCalendar", false);
+    cfg.use_gili_tray = cfg_obj.get_bool("useGiliTray", false);
     cfg.window_previews = cfg_obj.get_bool("windowPreviews", true);
     cfg.magnify = cfg_obj.get_bool("magnify", true);
     cfg.app_labels = cfg_obj.get_bool("appLabels", false);

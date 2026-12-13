@@ -601,11 +601,11 @@ pub fn build_quick_expense(ctx: &WidgetBuildCtx<'_>) -> Vec<SceneNode> {
     nodes
 }
 
-/// 28. Papan skor bola: antarmuka provider berlisensi (M)
+/// 28. Papan skor bola: Hybrid ESPN Public + BYOK football-data.org / API-Football (M, L)
 pub fn build_football_scores(ctx: &WidgetBuildCtx<'_>) -> Vec<SceneNode> {
     let en = is_english(ctx);
     let fb = &ctx.hub.football;
-    if !fb.provider_configured || fb.matches.is_empty() {
+    if !fb.provider_configured {
         return empty_state_nodes(
             ctx,
             if en {
@@ -615,51 +615,124 @@ pub fn build_football_scores(ctx: &WidgetBuildCtx<'_>) -> Vec<SceneNode> {
             },
             if fb.provider_note.is_empty() {
                 if en {
-                    "Requires a licensed match data provider (no scraping or fake scores)."
+                    "Pick a league (ESPN instant) or connect your football-data.org / API-Football key."
                 } else {
-                    "Membutuhkan penyedia data pertandingan berlisensi (tanpa scraping atau skor palsu)."
+                    "Pilih liga (ESPN instan tanpa key) atau hubungkan API key football-data.org / API-Football."
                 }
             } else {
                 &fb.provider_note
             },
-            if en { "Set Provider" } else { "Atur Provider" },
+            if en { "Configure" } else { "Atur Liga" },
             "open_widget_settings",
         );
     }
+
     let inner = ctx.frame.inset(14.0);
-    let mut nodes = vec![text_node(
-        RectF::new(inner.x, inner.y, inner.w, 18.0),
-        if en {
-            "Match Scores"
-        } else {
-            "Skor Pertandingan"
+    let pill_stroke = ctx.pal.inner_border.map(|b| (b.with_alpha(b.a * 0.55), 0.7));
+    let mut nodes = vec![
+        crate::widgets::text_node_line(
+            RectF::new(inner.x, inner.y, (inner.w - 54.0).max(60.0), 18.0),
+            if fb.provider_note.is_empty() {
+                if en { "Match Scores" } else { "Skor Bola" }
+            } else {
+                &fb.provider_note
+            },
+            12.5,
+            700,
+            ctx.pal.primary,
+            TextAlign::Left,
+            false,
+        ),
+        SceneNode::RoundedRect {
+            rect: RectF::new(inner.x + inner.w - 48.0, inner.y, 48.0, 18.0),
+            radius: 6.0,
+            smoothing: 0.4,
+            fill: Some(ctx.pal.surface_chip),
+            stroke: pill_stroke,
+            interactive_action: Some("refresh_football".to_string()),
         },
-        14.5,
-        600,
-        ctx.pal.primary,
-        TextAlign::Left,
-        false,
-    )];
-    for (i, m) in fb.matches.iter().take(3).enumerate() {
-        let y = inner.y + 28.0 + i as f32 * 30.0;
-        if y + 18.0 > inner.y + inner.h {
+        text_node(
+            RectF::new(inner.x + inner.w - 48.0, inner.y, 48.0, 18.0),
+            if en { "Sync" } else { "Muat" },
+            9.5,
+            600,
+            ctx.pal.accent,
+            TextAlign::Center,
+            false,
+        ),
+    ];
+
+    if fb.matches.is_empty() {
+        nodes.push(text_node(
+            RectF::new(inner.x, inner.y + 34.0, inner.w, 40.0),
+            if en {
+                "No scheduled or live matches right now. Tap Configure to switch league."
+            } else {
+                "Belum ada pertandingan hari ini. Klik kanan > Atur untuk ganti liga."
+            },
+            11.2,
+            400,
+            ctx.pal.secondary,
+            TextAlign::Left,
+            false,
+        ));
+        return nodes;
+    }
+
+    let max_rows = if ctx.size == WidgetSize::Large { 6 } else { 3 };
+    let row_h = 30.0_f32;
+    let stride = 34.0_f32;
+    let live_red = crate::config::RgbaColor::new(0xEF, 0x44, 0x44, 1.0);
+
+    for (i, m) in fb.matches.iter().take(max_rows).enumerate() {
+        let y = inner.y + 24.0 + i as f32 * stride;
+        if y + row_h > inner.y + inner.h + 2.0 {
             break;
         }
+        let is_live = m.status.to_ascii_uppercase().starts_with("LIVE");
+        nodes.push(SceneNode::RoundedRect {
+            rect: RectF::new(inner.x, y, inner.w, row_h),
+            radius: 9.0,
+            smoothing: 0.6,
+            fill: Some(ctx.pal.surface_chip),
+            stroke: pill_stroke,
+            interactive_action: None,
+        });
+        if is_live {
+            nodes.push(SceneNode::Line {
+                x1: inner.x + 6.0,
+                y1: y + 6.0,
+                x2: inner.x + 6.0,
+                y2: y + row_h - 6.0,
+                color: live_red,
+                width: 2.4,
+            });
+        }
+        let text_left = inner.x + if is_live { 13.0 } else { 10.0 };
         nodes.push(crate::widgets::text_node_line(
-            RectF::new(inner.x, y, (inner.w - 74.0).max(40.0), 18.0),
+            RectF::new(text_left, y + 3.0, (inner.w - 86.0).max(50.0), 14.0),
             format!("{} vs {}", m.home, m.away),
-            13.0,
+            11.8,
             600,
             ctx.pal.primary,
             TextAlign::Left,
             false,
         ));
         nodes.push(crate::widgets::text_node_line(
-            RectF::new(inner.x + inner.w - 70.0, y, 70.0, 18.0),
+            RectF::new(text_left, y + 16.5, (inner.w - 86.0).max(50.0), 12.0),
+            format!("{} . {}", m.league, m.status),
+            9.2,
+            500,
+            if is_live { live_red } else { ctx.pal.secondary },
+            TextAlign::Left,
+            false,
+        ));
+        nodes.push(crate::widgets::text_node_line(
+            RectF::new(inner.x + inner.w - 72.0, y + 6.0, 62.0, 18.0),
             &m.score,
-            13.0,
+            12.8,
             700,
-            ctx.pal.accent,
+            if is_live { live_red } else { ctx.pal.accent },
             TextAlign::Right,
             true,
         ));

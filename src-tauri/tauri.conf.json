@@ -40,7 +40,14 @@
       "nsis"
     ],
     "resources": {
-      "../cpp-taskbar/build/gili_ui.dll": "gili_ui.dll"
+      "../cpp-taskbar/build/gili_ui.dll": "gili_ui.dll",
+      "../public/logo-greating.mp4": "public/logo-greating.mp4",
+      "../public/gili-greating-light.mp4": "public/gili-greating-light.mp4",
+      "../public/assets/ai": "public/assets/ai",
+      "../public/logo": "public/logo",
+      "../public/gili-icons": "public/gili-icons",
+      "../public/fonts": "public/fonts",
+      "../public/icons/macos": "public/icons/macos"
     },
     "icon": [
       "icons/32x32.png",

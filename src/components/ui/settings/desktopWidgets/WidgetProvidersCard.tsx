@@ -17,6 +17,7 @@ import {
   FolderOpen,
   KanbanSquare,
   ShieldCheck,
+  Trophy,
 } from "lucide-react";
 import {
   addWidgetCountdown,
@@ -44,6 +45,7 @@ import {
 import { IosSegmentedControl } from "../../../ios/IosSegmentedControl";
 import { KanbanProviderPanel } from "./KanbanProviderPanel";
 import { ExpenseProviderPanel } from "./ExpenseProviderPanel";
+import { FootballProviderPanel } from "./FootballProviderPanel";
 
 interface WidgetProvidersCardProps {
   isLightMode: boolean;
@@ -1316,6 +1318,31 @@ export const WidgetProvidersCard: React.FC<WidgetProvidersCardProps> = ({
                   {isId ? "Simpan Token" : "Save Token"}
                 </button>
               </div>
+            </ProviderAccordionRow>
+
+            <ProviderAccordionRow
+              id="football_scores"
+              rowRef={bindRowRef("football_scores")}
+              expanded={openId === "football_scores"}
+              onToggle={() => toggleRow("football_scores")}
+              icon={<Trophy size={15} />}
+              iconBg="bg-[#34c759]/15"
+              iconColor="text-[#34c759]"
+              title={isId ? "Papan Skor Sepak Bola" : "Football Scoreboard"}
+              subtitle={
+                isId
+                  ? "ESPN publik instan tanpa key, atau BYOK football-data.org / API-Football"
+                  : "Instant ESPN public feed (no key), or BYOK football-data.org / API-Football"
+              }
+              installed={activeSet.has("football_scores")}
+              installedLabel={installedLabel}
+              isLightMode={isLightMode}
+            >
+              <FootballProviderPanel
+                isLightMode={isLightMode}
+                isId={isId}
+                onFlash={onFlash}
+              />
             </ProviderAccordionRow>
           </>
         )}

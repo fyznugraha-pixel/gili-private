@@ -657,6 +657,9 @@ void DCompWindowSurface::render(
         attach(shared, attached_hwnd_);
     }
     if (!shared.is_ready() || !root_visual_ || body_w <= 0.0f || body_h <= 0.0f) return;
+    last_offset_x_px_ = offset_x_px;
+    last_offset_y_px_ = offset_y_px;
+    last_opacity_ = opacity;
 
     const float ear_r = compute_ear_radius(cfg);
     const float pop_headroom = compute_dock_pop_headroom(cfg);
@@ -751,7 +754,7 @@ void DCompWindowSurface::redraw_content_only(
 ) {
     if (!shared.is_ready() || body_w <= 0.0f || body_h <= 0.0f) return;
     if (attached_hwnd_ && (shared.device_generation() != seen_device_gen_ || !drawing_surface_)) {
-        render(shared, cfg, body_w, body_h, dpr, 0.0f, 0.0f, 1.0f, layout, apps, telemetry, interaction, optical_shader_active_, adaptive_light_blend);
+        render(shared, cfg, body_w, body_h, dpr, last_offset_x_px_, last_offset_y_px_, last_opacity_, layout, apps, telemetry, interaction, optical_shader_active_, adaptive_light_blend);
         return;
     }
     if (!drawing_surface_) return;
@@ -1073,6 +1076,9 @@ bool DCompWindowSurface::update_optical_refraction_from_pixels(
 }
 
 void DCompWindowSurface::update_transform(float offset_x_px, float offset_y_px, float opacity) {
+    last_offset_x_px_ = offset_x_px;
+    last_offset_y_px_ = offset_y_px;
+    last_opacity_ = opacity;
     if (!root_visual_) return;
     root_visual_.Offset(wfn::float3{ offset_x_px, offset_y_px, 0.0f });
     root_visual_.Opacity(std::clamp(opacity, 0.0f, 1.0f));

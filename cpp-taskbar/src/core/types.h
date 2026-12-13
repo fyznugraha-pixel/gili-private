@@ -118,7 +118,12 @@ struct NavbarConfig {
     bool auto_hide = false;
     AutoHideMode auto_hide_mode = AutoHideMode::Normal;
     bool genie_animation = true;
-    bool use_gili_start = true;
+    bool use_gili_start = false;
+    bool use_gili_search = false;
+    bool use_gili_quick_settings = false;
+    bool use_gili_volume_output = false;
+    bool use_gili_notifications_calendar = false;
+    bool use_gili_tray = false;
     bool window_previews = true;
     bool magnify = true;
     bool app_labels = false;

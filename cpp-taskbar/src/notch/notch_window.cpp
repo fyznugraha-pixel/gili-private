@@ -13,6 +13,7 @@
 #include "notch/notch_notif_banner.h"
 #include "notch/notch_panel_frame.h"
 #include "notch/notch_settings_color_picker.h"
+#include "notch/notch_tab_order.h"
 #include "notch/notch_todo_calendar.h"
 #include "render/concave_ears.h"
 
@@ -151,6 +152,7 @@ constexpr UINT_PTR kNotchCompactHoverTimerId = 415;
 constexpr UINT_PTR kNotchReplayTimerId = 416;
 constexpr UINT_PTR kNotchClickOutsideTimerId = 417;
 constexpr UINT_PTR kNotchRevealFallbackTimerId = 418;
+constexpr UINT_PTR kNotchHudExpiryTimerId = 419;
 constexpr UINT kMsgNotchVsyncTick = WM_APP + 77;
 constexpr UINT kMsgNotchSmtcUpdate = WM_APP + 78;
 constexpr UINT kMsgNotchLyricsUpdate = WM_APP + 79;
@@ -406,6 +408,7 @@ void NotchWindow::destroy() {
         KillTimer(hwnd_, kNotchForegroundTimerId);
         KillTimer(hwnd_, kNotchClockTimerId);
         KillTimer(hwnd_, kNotchRevealFallbackTimerId);
+        KillTimer(hwnd_, kNotchHudExpiryTimerId);
     }
     smtc_monitor_.stop();
     lyrics_fetcher_.stop();
@@ -550,11 +553,16 @@ void NotchWindow::apply_notch_config_json(const JsonValue& payload) {
     bool is_initial_snap = false;
     if (got_real_cfg) {
         int prev_font_idx = settings_.font_size_idx;
+        bool prev_follow_scale = settings_.follow_system_text_scale;
+        float prev_sys_scale = settings_.system_text_scale;
         NotchConfig next_cfg = cfg_;
         if (parse_notch_config_json(*cfg_obj, next_cfg, settings_)) {
-            if (settings_.font_size_idx != prev_font_idx) {
+            if (settings_.font_size_idx != prev_font_idx
+                || settings_.follow_system_text_scale != prev_follow_scale
+                || std::abs(settings_.system_text_scale - prev_sys_scale) > 0.005f) {
                 static constexpr float kFontScales[3] = { 0.92f, 1.0f, 1.09f };
-                notch_set_global_font_scale(kFontScales[std::clamp(settings_.font_size_idx, 0, 2)]);
+                float sys_mult = settings_.follow_system_text_scale ? std::clamp(settings_.system_text_scale, 0.85f, 1.50f) : 1.0f;
+                notch_set_global_font_scale(kFontScales[std::clamp(settings_.font_size_idx, 0, 2)] * sys_mult);
             }
             sysmon_.temp_fahrenheit = settings_.system_temp_fahrenheit;
             if (!settings_.media_enabled) {
@@ -576,11 +584,19 @@ void NotchWindow::apply_notch_config_json(const JsonValue& payload) {
     bool sync_stores = payload.get_bool("includeStores", is_initial_snap || !has_received_initial_config_);
     if (sync_stores) {
         if (const JsonValue* stores_obj = payload.get("stores"); stores_obj && stores_obj->is_object()) {
+            bool prev_pomo_idle = (pomo_.is_running && pomo_.settings.show_idle_timer);
             apply_notch_stores_json(*stores_obj, todo_, pomo_, water_, notes_, clip_, shelf_, &prayer_);
             control_.stashed_files_count = static_cast<int>(shelf_.files.size());
             idle_.shelf_count = static_cast<int>(shelf_.files.size());
+            bool next_pomo_idle = (pomo_.is_running && pomo_.settings.show_idle_timer);
+            idle_.pomodoro_active = next_pomo_idle;
+            if (next_pomo_idle != prev_pomo_idle && !is_initial_snap) {
+                update_spring_targets(false);
+                start_anim_timer();
+            }
         }
     }
+    refresh_tab_layout();
     suppress_host_sync_ = false;
     refresh_clock_if_needed();
     if (frame_state_.notif_active) frame_state_.title = tr("Notifikasi", "Notifications");
@@ -679,6 +695,7 @@ void NotchWindow::apply_notch_cmd_json(const JsonValue& payload) {
     if (!payload.is_object()) return;
     const std::string cmd = payload.get_string("cmd", "");
     if (cmd == "expand") {
+        apply_default_open_tab();
         set_expanded(true);
     } else if (cmd == "collapse") {
         set_expanded(false);
@@ -754,7 +771,7 @@ void NotchWindow::apply_audio_spectrum(const AudioSpectrumState& spec) {
     for (size_t i = 0; i < 16; ++i) {
         idle_.spectrum[i] = spec.bands[i];
     }
-    if (spec.is_playing && !media_timer_active_ && !anim_timer_active_ &&
+    if (spec.is_playing && !media_timer_active_ &&
         (expanded_ || resolve_idle_mode() == NotchIdleMode::MediaIdle)) {
         request_render();
     }
@@ -797,30 +814,117 @@ void NotchWindow::apply_idle_state(const NotchIdleState& state) {
 }
 
 void NotchWindow::trigger_hud(NotchHudKind kind, int level, bool muted, const std::string& label, uint32_t duration_ms) {
+    uint64_t now = GetTickCount64();
+    bool was_same_hud = (hud_.kind == kind && now < hud_.active_until_ms);
     hud_.kind = kind;
     hud_.level = std::clamp(level, 0, 100);
     hud_.muted = muted;
     hud_.label = label;
-    hud_.active_until_ms = GetTickCount64() + duration_ms;
-    if (!expanded_) {
-        set_hit_region_for_state(false);
+    hud_.active_until_ms = now + duration_ms;
+    if (kind == NotchHudKind::Volume) {
+        media_.volume_pct = hud_.level;
+        control_.volume_pct = hud_.level;
+        mixer_.master_volume_pct = hud_.level;
+        mixer_.master_muted = hud_.muted;
+    } else if (kind == NotchHudKind::Brightness) {
+        control_.brightness_pct = hud_.level;
     }
-    update_spring_targets(false);
+    if (!was_same_hud) {
+        hud_.display_level = muted ? 0.0f : static_cast<float>(hud_.level);
+        if (!expanded_) {
+            set_hit_region_for_state(false);
+        }
+        update_spring_targets(false);
+    }
+    if (hwnd_) {
+        SetTimer(hwnd_, kNotchHudExpiryTimerId, duration_ms + 30u, nullptr);
+    }
+    // Coalesce HUD updates onto the VSync animation loop (zero per-tick SetWindowRgn stalls or out-of-phase commits)
+    render_pending_ = true;
     start_anim_timer();
-    render_frame();
+}
+
+void NotchWindow::apply_default_open_tab() {
+    if (frame_state_.notif_active || frame_state_.settings_active) return;
+    const auto& order = frame_state_.tab_order;
+    constexpr uint64_t kTabIdleResetMs = 5 * 60 * 1000;
+    bool idle_expired = collapsed_at_ms_ > 0 && GetTickCount64() - collapsed_at_ms_ > kTabIdleResetMs;
+    bool media_ready = media_.has_media && media_.is_playing && notch_tab_position(order, 0) >= 0;
+
+    int target = frame_state_.current_tab_idx;
+    if (idle_expired) target = media_ready ? 0 : (notch_tab_position(order, 1) >= 0 ? 1 : order.front());
+    else if (!cfg_.prevent_auto_open_media && media_ready) target = 0;
+    else if (cfg_.default_open_behavior == "first_tab") target = order.front();
+    else if (cfg_.default_open_behavior == "quick_control") target = notch_tab_position(order, 1) >= 0 ? 1 : order.front();
+
+    if (target != frame_state_.current_tab_idx) set_active_tab(target);
+}
+
+int NotchWindow::neighbor_tab(int step) const {
+    const auto& order = frame_state_.tab_order;
+    int active_id = frame_state_.notif_active ? kNotchNotifTabId : frame_state_.current_tab_idx;
+    int pos = notch_tab_position(order, active_id);
+    if (pos < 0 || order.empty()) return frame_state_.current_tab_idx;
+    int next_pos = std::clamp(pos + step, 0, static_cast<int>(order.size()) - 1);
+    return order[next_pos];
+}
+
+void NotchWindow::refresh_tab_layout() {
+    std::vector<int> order = cfg_.tab_order.empty() ? notch_default_tab_order() : cfg_.tab_order;
+    frame_state_.tab_order = order;
+    frame_state_.total_tabs = static_cast<int>(order.size());
+    frame_state_.show_settings_button = cfg_.settings_in_dock;
+    sync_frame_visibility();
+    if (!frame_state_.notif_active && !frame_state_.settings_active &&
+        notch_tab_position(order, frame_state_.current_tab_idx) < 0) {
+        set_active_tab(order.front());
+        return;
+    }
+    if (!frame_state_.notif_active && !frame_state_.settings_active) set_active_tab_flags_only();
+}
+
+void NotchWindow::set_active_tab_flags_only() {
+    int pos = notch_tab_position(frame_state_.tab_order, frame_state_.current_tab_idx);
+    frame_state_.has_prev = pos > 0;
+    frame_state_.has_next = pos >= 0 && pos < static_cast<int>(frame_state_.tab_order.size()) - 1;
 }
 
 void NotchWindow::set_active_tab(int tab_idx) {
+    if (tab_idx == kNotchNotifTabId) {
+        if (!frame_state_.notif_active) {
+            capture_tab_transition_snapshot(1.0f);
+            frame_state_.settings_active = false;
+            frame_state_.notif_active = true;
+            frame_state_.title = tr("Notifikasi", "Notifications");
+            notifs_.dnd_active = (control_.focus_mode == NotchFocusMode::Dnd);
+            int npos = notch_tab_position(frame_state_.tab_order, kNotchNotifTabId);
+            frame_state_.has_prev = npos > 0;
+            frame_state_.has_next = npos >= 0 && npos < static_cast<int>(frame_state_.tab_order.size()) - 1;
+            emit_action("request_notch_data", "notifications");
+            sync_frame_visibility();
+            set_hit_region_for_state(true);
+            update_spring_targets(false);
+            start_anim_timer();
+            render_frame();
+        }
+        return;
+    }
     int prev = frame_state_.current_tab_idx;
     bool was_notif = frame_state_.notif_active;
     bool was_settings = frame_state_.settings_active;
     bool had_tall_view = was_notif || (prev == 1 && control_.active_submenu != NotchControlSubmenu::None);
-    int clamped = std::clamp(tab_idx, 0, 10); // 0:Media..9:Water Reminder, 10:Prayer
+    int clamped = std::clamp(tab_idx, 0, kNotchTabCount - 1);
+    const auto& order = frame_state_.tab_order;
+    if (notch_tab_position(order, clamped) < 0) {
+        clamped = notch_tab_position(order, prev) >= 0 ? prev : order.front();
+    }
+    int prev_pos = notch_tab_position(order, prev);
+    int new_pos = notch_tab_position(order, clamped);
 
     float trans_dir = 0.0f;
     if (was_notif) trans_dir = 1.0f;
     else if (was_settings) trans_dir = -1.0f;
-    else if (clamped != prev) trans_dir = (clamped > prev) ? 1.0f : -1.0f;
+    else if (clamped != prev) trans_dir = (new_pos > prev_pos) ? 1.0f : -1.0f;
     if (trans_dir != 0.0f) {
         capture_tab_transition_snapshot(trans_dir);
     }
@@ -828,8 +932,7 @@ void NotchWindow::set_active_tab(int tab_idx) {
     frame_state_.notif_active = false;
     frame_state_.settings_active = false;
     frame_state_.current_tab_idx = clamped;
-    frame_state_.has_prev = (clamped > 0);
-    frame_state_.has_next = (clamped < 10);
+    set_active_tab_flags_only();
     frame_state_.title = notch_tab_title(clamped);
     frame_state_.unread_notifs = notif_unread_count(notifs_);
     control_.volume_pct = media_.volume_pct;
@@ -865,7 +968,7 @@ void NotchWindow::set_active_tab(int tab_idx) {
     prayer_.audio_preview_playing = false;
     sync_frame_visibility();
     if (!tab_trans_valid_ && clamped != prev) {
-        anim_tab_slide_.snap((clamped > prev) ? 28.0f : -28.0f);
+        anim_tab_slide_.snap((new_pos > prev_pos) ? 28.0f : -28.0f);
         anim_tab_slide_.target = 0.0f;
     }
     if (had_tall_view && expanded_) {
@@ -880,7 +983,7 @@ void NotchWindow::sync_frame_visibility() {
     bool editing_note = (!frame_state_.notif_active && !frame_state_.settings_active && frame_state_.current_tab_idx == 7 && notes_.editing_note_id >= 0);
     bool prayer_custom_header = (!frame_state_.notif_active && !frame_state_.settings_active && frame_state_.current_tab_idx == 10);
     frame_state_.hide_title_bar = editing_note || prayer_custom_header;
-    frame_state_.hide_page_dots = editing_note || frame_state_.settings_active;
+    frame_state_.hide_page_dots = editing_note || !cfg_.show_page_dots;
 }
 
 bool NotchWindow::is_tab_swipe_disabled() const {
@@ -1028,13 +1131,13 @@ void NotchWindow::set_control_preview_overlay(const std::string& kind) {
         return;
     } else if (kind == "idle_hud_vol") {
         expanded_ = false;
-        hud_ = NotchHudState{ NotchHudKind::Volume, 72, false, "Volume", GetTickCount64() + 60000 };
+        hud_ = NotchHudState{ NotchHudKind::Volume, 72, false, "Volume", GetTickCount64() + 60000, 72.0f };
         update_spring_targets(true);
         render_frame();
         return;
     } else if (kind == "idle_hud_bri") {
         expanded_ = false;
-        hud_ = NotchHudState{ NotchHudKind::Brightness, 85, false, tr("Kecerahan", "Brightness"), GetTickCount64() + 60000 };
+        hud_ = NotchHudState{ NotchHudKind::Brightness, 85, false, tr("Kecerahan", "Brightness"), GetTickCount64() + 60000, 85.0f };
         update_spring_targets(true);
         render_frame();
         return;
@@ -1626,6 +1729,7 @@ void NotchWindow::set_expanded(bool expanded) {
         }
         reset_pointer_drag_state();
         cancel_auto_collapse();
+        collapsed_at_ms_ = GetTickCount64();
         frame_state_.bottom_nav_hovered = false;
         bottom_nav_leave_at_ms_ = 0;
         tab_trans_valid_ = false;
@@ -1807,6 +1911,7 @@ void NotchWindow::show_idle_notif(
     if (!expanded_) {
         set_hit_region_for_state(false);
         update_spring_targets(false);
+        render_pending_ = true;
         start_anim_timer();
     }
 }
@@ -1819,12 +1924,16 @@ void NotchWindow::show_water_toast(NotchWaterToastKind kind, int logged_ml, uint
     if (!expanded_) {
         set_hit_region_for_state(false);
         update_spring_targets(false);
+        render_pending_ = true;
         start_anim_timer();
     }
 }
 
 void NotchWindow::show_prayer_toast(bool is_prayer_time, int prayer_idx, int mins_left, uint32_t duration_ms) {
     uint64_t now = GetTickCount64();
+    // Prayer toast outranks any open panel (1:1 App.tsx variant priority)
+    if (is_quick_capture_active()) close_quick_capture();
+    if (expanded_) set_expanded(false);
     prayer_toast_.active = true;
     prayer_toast_.is_prayer_time = is_prayer_time;
     prayer_toast_.prayer_index = std::clamp(prayer_idx, 0, 4);
@@ -1842,6 +1951,7 @@ void NotchWindow::show_prayer_toast(bool is_prayer_time, int prayer_idx, int min
     if (!expanded_) {
         set_hit_region_for_state(false);
         update_spring_targets(false);
+        render_pending_ = true;
         start_anim_timer();
     }
 }
@@ -2070,6 +2180,7 @@ void NotchWindow::check_idle_toast_expiry() {
         changed = true;
     }
     if (prayer_toast_.active && prayer_toast_.expires_at_ms > 0 && now >= prayer_toast_.expires_at_ms) {
+        if (prayer_toast_.is_prayer_time) emit_action("stop_adzan");
         prayer_toast_.active = false;
         changed = true;
     }
@@ -2269,8 +2380,10 @@ void NotchWindow::tick_animation() {
     dt = std::clamp(dt, 0.001f, 0.033f);
 
     uint64_t now = GetTickCount64();
+    bool hud_expired = false;
     if (hud_.kind != NotchHudKind::None && now >= hud_.active_until_ms) {
         hud_.kind = NotchHudKind::None;
+        hud_expired = true;
         update_spring_targets(false);
     }
 
@@ -2292,6 +2405,17 @@ void NotchWindow::tick_animation() {
     moving |= anim_inset_.step(dt, sp);
     moving |= anim_expand_.step(dt, sp);
     moving |= anim_compact_.step(dt, sp);
+    if (hud_.kind != NotchHudKind::None && now < hud_.active_until_ms) {
+        float hud_target = hud_.muted ? 0.0f : static_cast<float>(hud_.level);
+        if (std::abs(hud_target - hud_.display_level) > 0.08f) {
+            float hud_k = 1.0f - std::exp(-dt * 28.0f);
+            hud_.display_level += (hud_target - hud_.display_level) * hud_k;
+            moving = true;
+        } else if (hud_.display_level != hud_target) {
+            hud_.display_level = hud_target;
+            moving = true;
+        }
+    }
     if (idle_lyrics_resize) {
         if (idle_ov_inter_.lyric_fade_t < 1.0f) {
             idle_ov_inter_.lyric_fade_t = std::min(1.0f, idle_ov_inter_.lyric_fade_t + dt / 0.24f);
@@ -2328,11 +2452,10 @@ void NotchWindow::tick_animation() {
     moving |= anim_tab_slide_.step(dt, sp);
     if (tab_trans_valid_ && tab_trans_t_ < 1.0f) {
         tab_trans_t_ = std::min(1.0f, tab_trans_t_ + dt / 0.21f);
+        moving = true;
         if (tab_trans_t_ >= 1.0f) {
             tab_trans_valid_ = false;
             tab_prev_bmp_ = nullptr;
-        } else {
-            moving = true;
         }
     }
     frame_state_.bottom_nav_morph = std::clamp(anim_bottom_nav_.position, 0.0f, 1.0f);
@@ -2364,12 +2487,14 @@ void NotchWindow::tick_animation() {
         settings_.scroll_y = settings_.scroll_target_y;
     }
 
+    bool should_render = moving || render_pending_ || hud_expired;
     render_pending_ = false;
-    render_frame();
+    if (should_render) {
+        render_frame();
+    }
 
-    bool hud_still_active = (hud_.kind != NotchHudKind::None && now < hud_.active_until_ms);
     bool nav_leave_pending = (bottom_nav_leave_at_ms_ > 0 && now < bottom_nav_leave_at_ms_);
-    if (!moving && !hud_still_active && !nav_leave_pending) {
+    if (!moving && !nav_leave_pending) {
         stop_anim_timer();
         // Snap final settled frame once to exact physical pixels
         render_frame();
@@ -2637,7 +2762,7 @@ void NotchWindow::draw_active_panel_body(
         draw_notch_prayer_panel(
             dc, shared_->dwrite_factory(), cr,
             prayer_, prayer_inter_, frame_state_.has_prev, frame_state_.has_next,
-            frame_state_.unread_notifs, is_light, panel_a
+            frame_state_.unread_notifs, is_light, panel_a, frame_state_.show_settings_button
         );
     } else if (frame_state_.current_tab_idx == 9) {
         draw_notch_water_panel(
@@ -3096,11 +3221,10 @@ void NotchWindow::render_frame() {
         }
 
         if (expand_t > 0.08f) {
-            float fade_t = std::clamp((expand_t - 0.08f) / 0.72f, 0.0f, 1.0f);
+            float fade_t = std::clamp((expand_t - 0.08f) / 0.58f, 0.0f, 1.0f);
             float panel_a = fade_t * fade_t * (3.0f - 2.0f * fade_t);
             if (morphing && fill_geo_dip) {
-                // Direct GPU-clipped live render locked to exact settled target dimensions:
-                // 100% pixel-identical before & after settle (zero 680->669 downscale snap, zero bitmap-brush blur, live visualizer/lyrics!)
+                // Coupled spring scale + axis travel so panel contents physically bloom & bounce with the frame
                 float atx = (stable_exp_rect.left + stable_exp_rect.right) * 0.5f;
                 float acx = (last_body_rect_.left + last_body_rect_.right) * 0.5f;
                 if (is_left_notch_position(cfg_.position)) {
@@ -3121,6 +3245,27 @@ void NotchWindow::render_frame() {
                     acy = last_body_rect_.bottom;
                 }
 
+                float stable_w = std::max(1.0f, stable_exp_rect.right - stable_exp_rect.left);
+                float stable_h = std::max(1.0f, stable_exp_rect.bottom - stable_exp_rect.top);
+                float curr_w = std::max(1.0f, last_body_rect_.right - last_body_rect_.left);
+                float curr_h = std::max(1.0f, last_body_rect_.bottom - last_body_rect_.top);
+                float ratio = 0.55f * (curr_h / stable_h) + 0.45f * (curr_w / stable_w);
+                float content_scale = (ratio <= 1.0f)
+                    ? std::clamp(0.93f + 0.07f * ratio, 0.93f, 1.0f)
+                    : (1.0f + std::clamp((ratio - 1.0f) * 0.40f, 0.0f, 0.025f));
+
+                float travel_dx = 0.0f;
+                float travel_dy = 0.0f;
+                if (is_top_notch_position(cfg_.position)) {
+                    travel_dy = std::clamp((curr_h - stable_h) * 0.14f, -10.0f, 5.0f);
+                } else if (is_bottom_notch_position(cfg_.position)) {
+                    travel_dy = -std::clamp((curr_h - stable_h) * 0.14f, -10.0f, 5.0f);
+                } else if (is_left_notch_position(cfg_.position)) {
+                    travel_dx = std::clamp((curr_w - stable_w) * 0.14f, -10.0f, 5.0f);
+                } else if (is_right_notch_position(cfg_.position)) {
+                    travel_dx = -std::clamp((curr_w - stable_w) * 0.14f, -10.0f, 5.0f);
+                }
+
                 D2D1_LAYER_PARAMETERS1 lp = D2D1::LayerParameters1(
                     D2D1::InfiniteRect(),
                     fill_geo_dip.get(),
@@ -3131,14 +3276,17 @@ void NotchWindow::render_frame() {
                     D2D1_LAYER_OPTIONS1_NONE
                 );
                 offscreen_dc_->PushLayer(lp, nullptr);
-                float dx = acx - atx;
-                float dy = acy - aty;
-                bool moved = (std::abs(dx) > 0.05f || std::abs(dy) > 0.05f);
-                if (moved) {
-                    offscreen_dc_->SetTransform(D2D1::Matrix3x2F::Translation(dx, dy));
+                float dx = (acx - atx) + travel_dx;
+                float dy = (acy - aty) + travel_dy;
+                bool has_xf = (std::abs(dx) > 0.05f || std::abs(dy) > 0.05f || std::abs(content_scale - 1.0f) > 0.0005f);
+                if (has_xf) {
+                    D2D1::Matrix3x2F xf =
+                        D2D1::Matrix3x2F::Translation(dx, dy) *
+                        D2D1::Matrix3x2F::Scale(content_scale, content_scale, D2D1::Point2F(acx, acy));
+                    offscreen_dc_->SetTransform(xf);
                 }
                 draw_expanded_panel_contents(offscreen_dc_.get(), stable_exp_rect, nav_extra_h, 1.0f, true);
-                if (moved) {
+                if (has_xf) {
                     offscreen_dc_->SetTransform(D2D1::Matrix3x2F::Identity());
                 }
                 offscreen_dc_->PopLayer();
@@ -3349,8 +3497,8 @@ void NotchWindow::tick_media_playback() {
         }
     }
 
-    if (needs_redraw && !anim_timer_active_) {
-        render_frame();
+    if (needs_redraw) {
+        request_render();
     }
 }
 
@@ -3544,8 +3692,18 @@ LRESULT NotchWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
                 poll_auto_compact_state();
                 check_idle_toast_expiry();
                 ensure_topmost_if_needed();
-                if (!expanded_ && idle_notif_.kind != NotchIdleNotifKind::None && !anim_timer_active_) {
-                    render_frame(); // Keep subtle bottom auto-dismiss progress hairline smooth
+                if (!expanded_ && idle_notif_.kind != NotchIdleNotifKind::None) {
+                    request_render(); // Keep subtle bottom auto-dismiss progress hairline smooth
+                }
+                return 0;
+            }
+            if (wp == kNotchHudExpiryTimerId) {
+                KillTimer(hwnd_, kNotchHudExpiryTimerId);
+                if (hud_.kind != NotchHudKind::None && GetTickCount64() >= hud_.active_until_ms) {
+                    hud_.kind = NotchHudKind::None;
+                    update_spring_targets(false);
+                    render_pending_ = true;
+                    start_anim_timer();
                 }
                 return 0;
             }
@@ -3620,6 +3778,7 @@ LRESULT NotchWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
                         float cy = static_cast<float>(cpt.y) / dpr_;
                         if (cx >= last_body_rect_.left - 12.0f && cx <= last_body_rect_.right + 12.0f &&
                             cy >= last_body_rect_.top - 8.0f && cy <= last_body_rect_.bottom + 14.0f) {
+                            apply_default_open_tab();
                             set_expanded(true);
                         }
                     }
@@ -3695,7 +3854,8 @@ LRESULT NotchWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
                             }
                         } else {
                             if (cur_idle_mode == NotchIdleMode::PomoIdle) set_active_tab(3);
-                            else if (cur_idle_mode == NotchIdleMode::LyricsIdle || cur_idle_mode == NotchIdleMode::MediaIdle) set_active_tab(0);
+                            else if ((cur_idle_mode == NotchIdleMode::LyricsIdle || cur_idle_mode == NotchIdleMode::MediaIdle) && !cfg_.prevent_auto_open_media) set_active_tab(0);
+                            else apply_default_open_tab();
                             set_expanded(true);
                         }
                         return 0;
@@ -3777,7 +3937,7 @@ LRESULT NotchWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
                         request_render();
                         return 0;
                     }
-                    auto prhit = hit_test_notch_prayer_panel(media_content_rect(), prayer_, x_dip, y_dip);
+                    auto prhit = hit_test_notch_prayer_panel(media_content_rect(), prayer_, x_dip, y_dip, frame_state_.show_settings_button);
                     if (prhit.zone != prayer_inter_.hovered || prhit.index != prayer_inter_.hovered_index) {
                         prayer_inter_.hovered = prhit.zone;
                         prayer_inter_.hovered_index = prhit.index;
@@ -3816,31 +3976,42 @@ LRESULT NotchWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
                 } else if (frame_state_.current_tab_idx == 6) {
                     if (mixer_inter_.dragging_master) {
                         int pct = static_cast<int>(std::round(compute_mixer_master_ratio(media_content_rect(), y_dip) * 100.0f));
-                        mixer_.master_volume_pct = pct;
-                        media_.volume_pct = pct;
-                        control_.volume_pct = pct;
-                        request_render();
+                        if (pct != mixer_.master_volume_pct) {
+                            mixer_.master_volume_pct = pct;
+                            media_.volume_pct = pct;
+                            control_.volume_pct = pct;
+                            emit_action("set_master_volume", "", "", static_cast<double>(pct) / 100.0);
+                            request_render();
+                        }
                         return 0;
                     }
                     if (mixer_inter_.dragging_output_slider) {
                         int pct = static_cast<int>(std::round(compute_mixer_output_slider_ratio(media_content_rect(), x_dip) * 100.0f));
                         if (mixer_.device_view_input) {
-                            mixer_.mic_volume_pct = pct;
-                            if (pct > 0) mixer_.mic_muted = false;
-                        } else {
+                            if (pct != mixer_.mic_volume_pct) {
+                                mixer_.mic_volume_pct = pct;
+                                if (pct > 0) mixer_.mic_muted = false;
+                                emit_action("set_mic_volume", "", "", static_cast<double>(pct) / 100.0);
+                                request_render();
+                            }
+                        } else if (pct != mixer_.master_volume_pct) {
                             mixer_.master_volume_pct = pct;
                             media_.volume_pct = pct;
                             control_.volume_pct = pct;
+                            emit_action("set_master_volume", "", "", static_cast<double>(pct) / 100.0);
+                            request_render();
                         }
-                        request_render();
                         return 0;
                     }
                     if (mixer_inter_.dragging_app_index >= 0 && mixer_inter_.dragging_app_index < static_cast<int>(mixer_.sessions.size())) {
                         int pct = static_cast<int>(std::round(compute_mixer_app_ratio(media_content_rect(), x_dip) * 100.0f));
                         auto& s = mixer_.sessions[static_cast<size_t>(mixer_inter_.dragging_app_index)];
-                        s.volume_pct = pct;
-                        s.muted = (pct == 0);
-                        request_render();
+                        if (pct != s.volume_pct) {
+                            s.volume_pct = pct;
+                            s.muted = (pct == 0);
+                            emit_action("set_app_volume", "", s.name, static_cast<double>(pct) / 100.0, s.muted, static_cast<uint32_t>(std::max(0, s.id)));
+                            request_render();
+                        }
                         return 0;
                     }
                     auto mhit = hit_test_notch_volume_mixer_panel(media_content_rect(), mixer_, x_dip, y_dip);
@@ -3902,9 +4073,14 @@ LRESULT NotchWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
                         float l = mc.left + 12.0f;
                         float r = mc.right - 12.0f - 30.0f - 10.0f - 38.0f - 10.0f;
                         float ratio = std::clamp((x_dip - l) / std::max(1.0f, r - l), 0.0f, 1.0f);
-                        control_.volume_pct = static_cast<int>(std::round(ratio * 100.0f));
-                        media_.volume_pct = control_.volume_pct;
-                        request_render();
+                        int pct = static_cast<int>(std::round(ratio * 100.0f));
+                        if (pct != control_.volume_pct) {
+                            control_.volume_pct = pct;
+                            media_.volume_pct = pct;
+                            mixer_.master_volume_pct = pct;
+                            emit_action("set_master_volume", "", "", static_cast<double>(pct) / 100.0);
+                            request_render();
+                        }
                         return 0;
                     }
                     if (chit.zone != control_inter_.hovered || chit.item_index != control_inter_.hovered_item_index) {
@@ -3933,9 +4109,14 @@ LRESULT NotchWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
                         float bar_l = mc.left + 14.0f + 22.0f;
                         float bar_r = mc.left + 14.0f + left_w - 2.0f;
                         float ratio = std::clamp((x_dip - bar_l) / std::max(1.0f, bar_r - bar_l), 0.0f, 1.0f);
-                        media_.volume_pct = static_cast<int>(std::round(ratio * 100.0f));
-                        control_.volume_pct = media_.volume_pct;
-                        request_render();
+                        int pct = static_cast<int>(std::round(ratio * 100.0f));
+                        if (pct != media_.volume_pct) {
+                            media_.volume_pct = pct;
+                            control_.volume_pct = pct;
+                            mixer_.master_volume_pct = pct;
+                            emit_action("set_master_volume", "", "", static_cast<double>(pct) / 100.0);
+                            request_render();
+                        }
                         return 0;
                     }
                     if (hit.zone != media_inter_.hovered ||
@@ -4052,7 +4233,7 @@ LRESULT NotchWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
                     }
                 }
                 if (!frame_state_.notif_active && frame_state_.current_tab_idx == 10 && prayer_.sub_view == NotchPrayerSubView::Reminders) {
-                    auto prhit = hit_test_notch_prayer_panel(media_content_rect(), prayer_, x_dip, y_dip);
+                    auto prhit = hit_test_notch_prayer_panel(media_content_rect(), prayer_, x_dip, y_dip, frame_state_.show_settings_button);
                     if (prhit.zone == NotchPrayerHitZone::RemVolumeSlider) {
                         prayer_inter_.dragging_volume = true;
                         prayer_.settings.adzan_volume = static_cast<int>(std::round(prhit.slider_ratio * 100.0f));
@@ -4201,11 +4382,11 @@ LRESULT NotchWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
                     std::abs(dx) > 35.0f && std::abs(dx) > std::abs(dy) * 1.1f) {
                     last_swipe_ms_ = now;
                     if (dx < 0.0f && frame_state_.has_next) {
-                        set_active_tab(frame_state_.current_tab_idx + 1);
+                        set_active_tab(neighbor_tab(1));
                         return 0;
                     }
                     if (dx > 0.0f && frame_state_.has_prev) {
-                        set_active_tab(frame_state_.current_tab_idx - 1);
+                        set_active_tab(neighbor_tab(-1));
                         return 0;
                     }
                 }
@@ -4394,7 +4575,8 @@ LRESULT NotchWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
                         start_anim_timer();
                         return 0;
                     }
-                    set_active_tab(0);
+                    if (!cfg_.prevent_auto_open_media) set_active_tab(0);
+                    else apply_default_open_tab();
                     set_expanded(true);
                     return 0;
                 }
@@ -4556,9 +4738,11 @@ LRESULT NotchWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
                 if (cur_im == NotchIdleMode::NotifGreeting || cur_im == NotchIdleMode::NotifHud) {
                     idle_notif_.kind = NotchIdleNotifKind::None;
                     hud_.kind = NotchHudKind::None;
+                    apply_default_open_tab();
                     set_expanded(true);
                     return 0;
                 }
+                apply_default_open_tab();
                 set_expanded(true);
                 return 0;
             }
@@ -4612,16 +4796,35 @@ LRESULT NotchWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
                 if (frame_state_.settings_active || frame_state_.notif_active) {
                     set_active_tab(frame_state_.current_tab_idx);
                 } else {
-                    set_active_tab(frame_state_.current_tab_idx - 1);
+                    set_active_tab(neighbor_tab(-1));
                 }
                 return 0;
             }
             if (fhit.zone == PanelFrameHitZone::NextTab && frame_state_.has_next) {
-                set_active_tab(frame_state_.current_tab_idx + 1);
+                set_active_tab(neighbor_tab(1));
                 return 0;
             }
             if (fhit.zone == PanelFrameHitZone::BottomNavTab && fhit.tab_index >= 0) {
-                set_active_tab(fhit.tab_index);
+                if (fhit.tab_index == kNotchSettingsTabId) {
+                    if (!frame_state_.settings_active) {
+                        capture_tab_transition_snapshot(1.0f);
+                        bool was_notif = frame_state_.notif_active;
+                        frame_state_.notif_active = false;
+                        frame_state_.settings_active = true;
+                        frame_state_.title = tr("Pengaturan", "Settings");
+                        frame_state_.has_prev = true;
+                        frame_state_.has_next = false;
+                        sync_frame_visibility();
+                        if (was_notif) set_hit_region_for_state(true);
+                        update_spring_targets(false);
+                        start_anim_timer();
+                        render_frame();
+                    }
+                } else if (fhit.tab_index == kNotchNotifTabId) {
+                    set_active_tab(kNotchNotifTabId);
+                } else {
+                    set_active_tab(fhit.tab_index);
+                }
                 return 0;
             }
 
@@ -4678,15 +4881,25 @@ LRESULT NotchWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
                     case NotchSettingsHitZone::FontSizeSegBtn: {
                         static constexpr float kFontScales[3] = { 0.92f, 1.0f, 1.09f };
                         settings_.font_size_idx = std::clamp(sthit.index, 0, 2);
-                        notch_set_global_font_scale(kFontScales[settings_.font_size_idx]);
+                        float sys_mult = settings_.follow_system_text_scale ? std::clamp(settings_.system_text_scale, 0.85f, 1.50f) : 1.0f;
+                        notch_set_global_font_scale(kFontScales[settings_.font_size_idx] * sys_mult);
                         update_spring_targets(false);
                         start_anim_timer();
                         render_frame();
                         sync_config_to_host();
                         return 0;
                     }
-                    case NotchSettingsHitZone::FollowTextScaleSwitch:
-                        settings_.follow_system_text_scale = !settings_.follow_system_text_scale; render_frame(); sync_config_to_host(); return 0;
+                    case NotchSettingsHitZone::FollowTextScaleSwitch: {
+                        static constexpr float kFontScales[3] = { 0.92f, 1.0f, 1.09f };
+                        settings_.follow_system_text_scale = !settings_.follow_system_text_scale;
+                        float sys_mult = settings_.follow_system_text_scale ? std::clamp(settings_.system_text_scale, 0.85f, 1.50f) : 1.0f;
+                        notch_set_global_font_scale(kFontScales[std::clamp(settings_.font_size_idx, 0, 2)] * sys_mult);
+                        update_spring_targets(false);
+                        start_anim_timer();
+                        render_frame();
+                        sync_config_to_host();
+                        return 0;
+                    }
                     case NotchSettingsHitZone::IdleColorSwitch:
                         cfg_.custom_color_enabled = !cfg_.custom_color_enabled; apply_config(cfg_); sync_config_to_host(); return 0;
                     case NotchSettingsHitZone::IdleTextColorSwitch:
@@ -4879,13 +5092,13 @@ LRESULT NotchWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
             }
 
             if (frame_state_.current_tab_idx == 10) {
-                auto prhit = hit_test_notch_prayer_panel(media_content_rect(), prayer_, x_dip, y_dip);
+                auto prhit = hit_test_notch_prayer_panel(media_content_rect(), prayer_, x_dip, y_dip, frame_state_.show_settings_button);
                 switch (prhit.zone) {
                     case NotchPrayerHitZone::HeaderPrevBtn:
-                        if (frame_state_.has_prev) set_active_tab(frame_state_.current_tab_idx - 1);
+                        if (frame_state_.has_prev) set_active_tab(neighbor_tab(-1));
                         return 0;
                     case NotchPrayerHitZone::HeaderNextBtn:
-                        if (frame_state_.has_next) set_active_tab(frame_state_.current_tab_idx + 1);
+                        if (frame_state_.has_next) set_active_tab(neighbor_tab(1));
                         return 0;
                     case NotchPrayerHitZone::HeaderNotifBtn:
                         capture_tab_transition_snapshot(-1.0f);
@@ -6292,8 +6505,8 @@ LRESULT NotchWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
                 hwheel_accum_ = 0.0f;
                 hwheel_locked_dir_ = is_next ? 1 : -1;
                 last_swipe_ms_ = now;
-                if (is_next && frame_state_.has_next) set_active_tab(frame_state_.current_tab_idx + 1);
-                else if (!is_next && frame_state_.has_prev) set_active_tab(frame_state_.current_tab_idx - 1);
+                if (is_next && frame_state_.has_next) set_active_tab(neighbor_tab(1));
+                else if (!is_next && frame_state_.has_prev) set_active_tab(neighbor_tab(-1));
             }
             return 0;
         }
@@ -6307,9 +6520,9 @@ LRESULT NotchWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
             float wheel_notches = -static_cast<float>(wheel_delta) / static_cast<float>(WHEEL_DELTA);
             bool shift_down = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
 
-            // Collapsed (Idle) Notch vertical wheel -> Master Volume HUD (1:1 App.tsx:5980-5988)
+            // Collapsed (Idle) Notch vertical wheel -> Master Volume HUD (1% per notch)
             if (!expanded_) {
-                int step = (wheel_delta > 0) ? 2 : -2;
+                int step = (wheel_delta > 0) ? 1 : -1;
                 int next_v = std::clamp(media_.volume_pct + step, 0, 100);
                 media_.volume_pct = next_v; control_.volume_pct = next_v; mixer_.master_volume_pct = next_v;
                 emit_action("set_master_volume", "", "", static_cast<double>(next_v) / 100.0);
@@ -6336,8 +6549,8 @@ LRESULT NotchWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
                     bool is_next = (nav_wheel_accum_ < 0.0f);
                     nav_wheel_accum_ = 0.0f;
                     last_swipe_ms_ = now;
-                    if (is_next && frame_state_.has_next) set_active_tab(frame_state_.current_tab_idx + 1);
-                    else if (!is_next && frame_state_.has_prev) set_active_tab(frame_state_.current_tab_idx - 1);
+                    if (is_next && frame_state_.has_next) set_active_tab(neighbor_tab(1));
+                    else if (!is_next && frame_state_.has_prev) set_active_tab(neighbor_tab(-1));
                 }
                 return 0;
             }
@@ -6356,13 +6569,13 @@ LRESULT NotchWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
                 return 0;
             }
             if (frame_state_.current_tab_idx == 10) {
-                auto prhit = hit_test_notch_prayer_panel(media_content_rect(), prayer_, x_dip, y_dip);
+                auto prhit = hit_test_notch_prayer_panel(media_content_rect(), prayer_, x_dip, y_dip, frame_state_.show_settings_button);
                 if (!shift_down && prayer_.sub_view == NotchPrayerSubView::Main && prhit.zone == NotchPrayerHitZone::HeaderTitleArea) {
                     uint64_t now = GetTickCount64();
                     if (now - last_swipe_ms_ >= 180) {
                         last_swipe_ms_ = now;
-                        if (wheel_delta < 0 && frame_state_.has_next) set_active_tab(frame_state_.current_tab_idx + 1);
-                        else if (wheel_delta > 0 && frame_state_.has_prev) set_active_tab(frame_state_.current_tab_idx - 1);
+                        if (wheel_delta < 0 && frame_state_.has_next) set_active_tab(neighbor_tab(1));
+                        else if (wheel_delta > 0 && frame_state_.has_prev) set_active_tab(neighbor_tab(-1));
                     }
                     return 0;
                 }
@@ -6422,7 +6635,7 @@ LRESULT NotchWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
             if (frame_state_.current_tab_idx == 6 && !mixer_.show_output_view) {
                 auto mhit = hit_test_notch_volume_mixer_panel(media_content_rect(), mixer_, x_dip, y_dip);
                 if (mhit.zone == NotchMixerHitZone::MasterCapsule) {
-                    int step = (wheel_delta > 0) ? 2 : -2;
+                    int step = (wheel_delta > 0) ? 1 : -1;
                     int next_v = std::clamp(mixer_.master_volume_pct + step, 0, 100);
                     mixer_.master_volume_pct = next_v; media_.volume_pct = next_v; control_.volume_pct = next_v;
                     emit_action("set_master_volume", "", "", static_cast<double>(next_v) / 100.0);
@@ -6464,7 +6677,8 @@ LRESULT NotchWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
                     return 0;
                 }
                 if (chit.zone == NotchControlHitZone::VolumeSlider) {
-                    control_.volume_pct = std::clamp(control_.volume_pct + delta, 0, 100);
+                    int vdelta = (wheel_delta > 0) ? 1 : -1;
+                    control_.volume_pct = std::clamp(control_.volume_pct + vdelta, 0, 100);
                     media_.volume_pct = control_.volume_pct;
                     mixer_.master_volume_pct = control_.volume_pct;
                     emit_action("set_master_volume", "", "", static_cast<double>(control_.volume_pct) / 100.0);
@@ -6479,7 +6693,7 @@ LRESULT NotchWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
                     shared_ ? shared_->dwrite_factory() : nullptr
                 );
                 if (mhit.zone == NotchMediaHitZone::VolumeBar) {
-                    int step = (wheel_delta > 0) ? 3 : -3;
+                    int step = (wheel_delta > 0) ? 1 : -1;
                     int next_v = std::clamp(media_.volume_pct + step, 0, 100);
                     media_.volume_pct = next_v; control_.volume_pct = next_v; mixer_.master_volume_pct = next_v;
                     emit_action("set_master_volume", "", "", static_cast<double>(next_v) / 100.0);
@@ -6541,6 +6755,9 @@ LRESULT NotchWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
                 if (seq != 0) last_clipboard_seq_ = seq;
                 if (!copied_u8.empty()) {
                     sync_store_section_to_host("clipboard");
+                } else if (settings_.ocr_enabled && (IsClipboardFormatAvailable(CF_DIB) || IsClipboardFormatAvailable(CF_BITMAP))) {
+                    emit_action("ocr_clipboard_image");
+                    return 0;
                 }
                 if (expanded_ && frame_state_.current_tab_idx == 8) {
                     render_frame();
@@ -6999,8 +7216,8 @@ LRESULT NotchWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
                     open_quick_capture(NotchQuickCaptureKind::QuickNote, "CTRL SHIFT N");
                     return 0;
                 }
-                if (wp == VK_LEFT) { set_active_tab(frame_state_.current_tab_idx - 1); return 0; }
-                if (wp == VK_RIGHT) { set_active_tab(frame_state_.current_tab_idx + 1); return 0; }
+                if (wp == VK_LEFT) { set_active_tab(neighbor_tab(-1)); return 0; }
+                if (wp == VK_RIGHT) { set_active_tab(neighbor_tab(1)); return 0; }
                 if (wp == VK_SPACE) { set_expanded(!expanded_); return 0; }
             }
             break;
@@ -7046,6 +7263,7 @@ LRESULT NotchWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
             KillTimer(hwnd_, kNotchForegroundTimerId);
             KillTimer(hwnd_, kNotchClockTimerId);
             KillTimer(hwnd_, kNotchRevealFallbackTimerId);
+            KillTimer(hwnd_, kNotchHudExpiryTimerId);
             smtc_monitor_.stop();
             lyrics_fetcher_.stop();
             shutdown_vsync_thread();

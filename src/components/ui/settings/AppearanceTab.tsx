@@ -94,6 +94,15 @@ export const AppearanceTab: React.FC<AppearanceTabProps> = ({
     }
   });
 
+  React.useEffect(() => {
+    const onSync = (ev: Event) => {
+      const detail = (ev as CustomEvent<boolean>).detail;
+      if (typeof detail === "boolean") setFollowSystemTextScale(detail);
+    };
+    window.addEventListener("gili_follow_system_text_scale_updated", onSync);
+    return () => window.removeEventListener("gili_follow_system_text_scale_updated", onSync);
+  }, []);
+
   const handleToggleFollowSystemTextScale = React.useCallback(async (enabled: boolean) => {
     setFollowSystemTextScale(enabled);
     try {

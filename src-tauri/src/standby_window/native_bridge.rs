@@ -26,6 +26,35 @@ fn local_date_key() -> String {
 
 fn current_prayer_mask() -> u8 {
     let today = local_date_key();
+    let stores = crate::native_stores::get_stores_snapshot();
+    if let Some(arr) = stores.prayer.get("completed").and_then(|v| v.as_array()) {
+        let store_date = stores
+            .prayer
+            .get("completedDate")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let fallback_date = if store_date.is_empty() {
+            crate::native_settings_sync::get_setting(PRAYER_MASK_KEY)
+                .and_then(|v| v.get("date").and_then(|d| d.as_str()).map(|s| s.to_string()))
+                .unwrap_or_default()
+        } else {
+            store_date.to_string()
+        };
+        let is_stale = !fallback_date.is_empty() && fallback_date != today;
+        let mask = if is_stale {
+            0u8
+        } else {
+            let mut m = 0u8;
+            for (i, v) in arr.iter().take(5).enumerate() {
+                if v.as_bool().unwrap_or(false) {
+                    m |= 1u8 << i;
+                }
+            }
+            m
+        };
+        PRAYER_COMPLETED_MASK.store(mask, Ordering::Relaxed);
+        return mask;
+    }
     let mut cached_date = PRAYER_MASK_DATE
         .get_or_init(|| Mutex::new(String::new()))
         .lock()
@@ -430,6 +459,11 @@ pub fn handle_native_standby_action(app: &AppHandle, val: &Value) {
         }
         "pomo_cmd" => {
             if let Ok(pomo) = crate::native_stores::apply_pomodoro_command(id) {
+                if pomo.mute_notifs_on_focus {
+                    let focus_dnd = pomo.is_running
+                        && pomo.mode == crate::native_stores::PomodoroMode::Focus;
+                    let _ = crate::windows_dnd::set_windows_dnd(focus_dnd);
+                }
                 crate::taskbar_sidecar_notch::push_notch_sidecar_data(json!({
                     "pomodoro": pomo,
                 }));
@@ -478,18 +512,92 @@ pub fn handle_native_standby_action(app: &AppHandle, val: &Value) {
         }
         "water_add" => {
             let add_ml = (value.round() as u64).max(50);
+            let today = local_date_key();
             let stores = crate::native_stores::get_stores_snapshot();
             let mut obj = stores.water.as_object().cloned().unwrap_or_default();
-            let cur = obj
-                .get("todayMl")
-                .or_else(|| obj.get("todayIntakeMl"))
-                .or_else(|| obj.get("intakeMl"))
+            let prev_date = obj
+                .get("lastResetDate")
+                .or_else(|| obj.get("date"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let rolled_over = !prev_date.is_empty() && prev_date != today;
+            let cur = if rolled_over {
+                0
+            } else {
+                obj.get("todayMl")
+                    .or_else(|| obj.get("todayIntakeMl"))
+                    .or_else(|| obj.get("intakeMl"))
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0)
+            };
+            let goal = obj
+                .get("dailyGoalMl")
+                .or_else(|| obj.get("dailyTargetMl"))
+                .or_else(|| obj.get("goalMl"))
                 .and_then(|v| v.as_u64())
-                .unwrap_or(0);
+                .unwrap_or(2000)
+                .max(250);
             let next = cur.saturating_add(add_ml);
+            obj.insert("lastResetDate".to_string(), json!(today));
             obj.insert("todayMl".to_string(), json!(next));
             obj.insert("todayIntakeMl".to_string(), json!(next));
             obj.insert("intakeMl".to_string(), json!(next));
+            let (_, _, _, hh, mm, _, _) = gili_widgets::widgets::local_datetime_parts();
+            let mut recs = if rolled_over {
+                Vec::new()
+            } else {
+                obj.get("todayRecords")
+                    .and_then(|v| v.as_array())
+                    .cloned()
+                    .unwrap_or_default()
+            };
+            let next_rec_id = recs
+                .iter()
+                .filter_map(|r| r.get("id").and_then(|v| v.as_i64()))
+                .max()
+                .unwrap_or(0)
+                + 1;
+            recs.push(json!({
+                "id": next_rec_id,
+                "amountMl": add_ml,
+                "hour": hh,
+                "minute": mm,
+                "timeLabel": format!("{:02}:{:02}", hh, mm),
+            }));
+            obj.insert("todayRecords".to_string(), Value::Array(recs));
+            let mut week = obj
+                .get("weekMl")
+                .and_then(|v| v.as_array())
+                .cloned()
+                .unwrap_or_else(|| vec![json!(0); 7]);
+            while week.len() < 7 {
+                week.push(json!(0));
+            }
+            if rolled_over {
+                week.remove(0);
+                week.push(json!(next));
+            } else {
+                week[6] = json!(next);
+            }
+            obj.insert("weekMl".to_string(), Value::Array(week));
+            let thresh_pct = obj
+                .get("streakThresholdPct")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(80)
+                .clamp(50, 100);
+            let thresh_ml = (goal * thresh_pct) / 100;
+            let last_streak_date = obj
+                .get("lastStreakDate")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            if cur < thresh_ml && next >= thresh_ml && last_streak_date != today {
+                let cur_streak = obj.get("currentStreak").and_then(|v| v.as_i64()).unwrap_or(0) + 1;
+                let best_streak = obj.get("bestStreak").and_then(|v| v.as_i64()).unwrap_or(0).max(cur_streak);
+                obj.insert("currentStreak".to_string(), json!(cur_streak));
+                obj.insert("bestStreak".to_string(), json!(best_streak));
+                obj.insert("lastStreakDate".to_string(), json!(today));
+            }
             let val = Value::Object(obj);
             let _ = crate::native_stores::update_store_section("water", val.clone());
             crate::taskbar_sidecar_notch::push_notch_sidecar_data(json!({
@@ -499,7 +607,7 @@ pub fn handle_native_standby_action(app: &AppHandle, val: &Value) {
             crate::taskbar_native_feeder::push_stateful_module_snapshots_now();
         }
         "prayer_toggle" => {
-            let idx = (value.round() as i32).clamp(0, 4) as u8;
+            let idx = (value.round() as i32).clamp(0, 4) as usize;
             let cur = current_prayer_mask();
             let next = cur ^ (1u8 << idx);
             PRAYER_COMPLETED_MASK.store(next, Ordering::Relaxed);
@@ -507,16 +615,22 @@ pub fn handle_native_standby_action(app: &AppHandle, val: &Value) {
             if let Some(m) = PRAYER_MASK_DATE.get() {
                 *m.lock().unwrap_or_else(|e| e.into_inner()) = today.clone();
             }
+            let completed_arr: Vec<bool> = (0..5).map(|i| (next & (1u8 << i)) != 0).collect();
+            let stores = crate::native_stores::get_stores_snapshot();
+            let mut pr = stores.prayer.as_object().cloned().unwrap_or_default();
+            pr.insert("completed".to_string(), json!(completed_arr));
+            pr.insert("completedDate".to_string(), json!(today));
+            let _ = crate::native_stores::update_store_section("prayer", Value::Object(pr));
             crate::native_settings_sync::set_setting_in_cache(
                 PRAYER_MASK_KEY,
                 json!({ "date": today, "mask": next }),
                 true,
             );
-            let completed_arr: Vec<bool> = (0..5).map(|i| (next & (1u8 << i)) != 0).collect();
             crate::taskbar_sidecar_notch::push_notch_sidecar_data(json!({
                 "prayer": { "completed": completed_arr },
             }));
             push_native_standby_data_now();
+            crate::native_background_services::trigger_prayer_refresh_now();
         }
         "smtc_action" => {
             let cmd = id.to_string();

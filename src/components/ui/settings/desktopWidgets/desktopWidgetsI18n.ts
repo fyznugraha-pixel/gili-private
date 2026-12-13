@@ -281,6 +281,21 @@ export function getCalendarStyleOptions(isId: boolean) {
   ];
 }
 
+export function getCalendarDetailOptions(isId: boolean) {
+  if (isId) {
+    return [
+      { value: "compact", label: "Detail: Ringkas" },
+      { value: "standard", label: "Detail: Standar" },
+      { value: "detailed", label: "Detail: Lengkap" },
+    ];
+  }
+  return [
+    { value: "compact", label: "Detail: Compact" },
+    { value: "standard", label: "Detail: Standard" },
+    { value: "detailed", label: "Detail: Detailed" },
+  ];
+}
+
 export function localizePausedReason(
   reason: string | null,
   isId: boolean

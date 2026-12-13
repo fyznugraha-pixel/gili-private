@@ -269,7 +269,7 @@ void draw_standby_left_slot(
 
     switch (cfg.left_widget) {
         case StandbyLeftWidget::ClockAnalog: {
-            float max_d = std::min({ w, h, 560.0f });
+            float max_d = std::min({ w, h, 680.0f });
             float cx = (wr.left + wr.right) * 0.5f;
             float cy = (wr.top + wr.bottom) * 0.5f;
             D2D1_RECT_F dr = D2D1::RectF(cx - max_d * 0.5f, cy - max_d * 0.5f, cx + max_d * 0.5f, cy + max_d * 0.5f);
@@ -278,11 +278,12 @@ void draw_standby_left_slot(
         }
         case StandbyLeftWidget::ClockDigital: {
             float cy = (wr.top + wr.bottom) * 0.5f;
-            float date_fs = std::clamp(std::min(in.width * 0.013f, in.height * 0.022f), 13.5f, 18.0f);
+            float digit_fs = std::clamp(std::min(w * 0.28f, h * 0.30f), 68.0f, 176.0f);
+            float date_fs = std::clamp(std::min(in.width * 0.015f, in.height * 0.025f), 14.5f, 21.0f);
             std::string dstr = sb_format_date_long(in, is_id, true);
-            float top_row_y = cy - 92.0f;
+            float top_row_y = cy - digit_fs * 0.78f;
             sb_draw_text(dc, dwrite, sb_utf8_to_wide(dstr), L"Segoe UI", date_fs, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                D2D1::RectF(wr.left + 12.0f, top_row_y, wr.right - 96.0f, top_row_y + 28.0f),
+                D2D1::RectF(wr.left + 12.0f, top_row_y, wr.right - 96.0f, top_row_y + 30.0f),
                 sb_with_alpha(pal.text_secondary, a));
 
             if (data.battery_present) {
@@ -290,11 +291,11 @@ void draw_standby_left_slot(
                     ? sb_with_alpha(pal.green, a)
                     : sb_with_alpha(pal.text_secondary, a);
                 sb_draw_battery_icon(dc, data.battery_percent, data.battery_charging,
-                    wr.right - 68.0f, top_row_y + 14.5f, 23.0f, bcol, pal.night);
+                    wr.right - 72.0f, top_row_y + 15.0f, 25.0f, bcol, pal.night);
                 char bbuf[16]{};
                 std::snprintf(bbuf, sizeof(bbuf), "%d%%", data.battery_percent);
-                sb_draw_text(dc, dwrite, sb_utf8_to_wide(bbuf), L"Segoe UI", 13.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                    D2D1::RectF(wr.right - 50.0f, top_row_y, wr.right - 8.0f, top_row_y + 28.0f), bcol);
+                sb_draw_text(dc, dwrite, sb_utf8_to_wide(bbuf), L"Segoe UI", 14.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                    D2D1::RectF(wr.right - 52.0f, top_row_y, wr.right - 8.0f, top_row_y + 30.0f), bcol);
             }
 
             int disp_h = cfg.use_24h ? in.local_hour : ((in.local_hour % 12 == 0) ? 12 : (in.local_hour % 12));
@@ -302,7 +303,6 @@ void draw_standby_left_slot(
             std::snprintf(hh, sizeof(hh), "%02d", disp_h);
             std::snprintf(mm, sizeof(mm), "%02d", in.local_min);
             std::snprintf(ss, sizeof(ss), "%02d", in.local_sec);
-            float digit_fs = std::clamp(std::min(in.width * 0.078f, in.height * 0.135f), 58.0f, 130.0f);
             D2D1_COLOR_F num_col = sb_with_alpha(pal.night ? pal.text_primary : pal.accent, a);
 
             std::wstring whh = sb_utf8_to_wide(hh);
@@ -315,26 +315,26 @@ void draw_standby_left_slot(
             float num_bot = cy + digit_fs * 0.62f;
 
             sb_draw_text(dc, dwrite, whh, L"Segoe UI", digit_fs, DWRITE_FONT_WEIGHT_BLACK,
-                D2D1::RectF(x0, num_top, x0 + w_hh + 8.0f, num_bot), num_col);
+                D2D1::RectF(x0, num_top, x0 + w_hh + 10.0f, num_bot), num_col);
             bool step_colon = cfg.show_seconds && !in.deep_eco;
             float colon_a = (step_colon && (in.local_sec % 2 == 1)) ? 0.42f : 0.92f;
             sb_draw_text(dc, dwrite, L":", L"Segoe UI", digit_fs, DWRITE_FONT_WEIGHT_BLACK,
-                D2D1::RectF(x0 + w_hh, num_top - 4.0f, x0 + w_hh + w_co + 8.0f, num_bot),
+                D2D1::RectF(x0 + w_hh, num_top - 4.0f, x0 + w_hh + w_co + 10.0f, num_bot),
                 sb_with_alpha(num_col, colon_a));
             sb_draw_text(dc, dwrite, wmm, L"Segoe UI", digit_fs, DWRITE_FONT_WEIGHT_BLACK,
-                D2D1::RectF(x0 + w_hh + w_co, num_top, x0 + w_hh + w_co + w_mm + 8.0f, num_bot), num_col);
+                D2D1::RectF(x0 + w_hh + w_co, num_top, x0 + w_hh + w_co + w_mm + 10.0f, num_bot), num_col);
 
-            float side_x = x0 + w_hh + w_co + w_mm + 14.0f;
+            float side_x = x0 + w_hh + w_co + w_mm + 16.0f;
             if (cfg.show_seconds) {
-                float sec_fs = std::clamp(std::min(in.width * 0.022f, in.height * 0.04f), 18.0f, 34.0f);
+                float sec_fs = std::clamp(digit_fs * 0.28f, 22.0f, 46.0f);
                 sb_draw_text(dc, dwrite, sb_utf8_to_wide(ss), L"Segoe UI", sec_fs, DWRITE_FONT_WEIGHT_BOLD,
                     D2D1::RectF(side_x, cy - sec_fs * 1.05f, wr.right, cy + 4.0f),
                     sb_with_alpha(pal.text_secondary, a));
             }
             if (!cfg.use_24h) {
-                float ap_fs = std::clamp(std::min(in.width * 0.012f, in.height * 0.02f), 12.0f, 17.0f);
+                float ap_fs = std::clamp(digit_fs * 0.145f, 14.0f, 22.0f);
                 sb_draw_text(dc, dwrite, (in.local_hour >= 12) ? L"PM" : L"AM", L"Segoe UI", ap_fs, DWRITE_FONT_WEIGHT_BOLD,
-                    D2D1::RectF(side_x, cy + 4.0f, wr.right, cy + ap_fs * 1.8f),
+                    D2D1::RectF(side_x, cy + 6.0f, wr.right, cy + ap_fs * 1.8f),
                     sb_with_alpha(pal.text_secondary, a));
             }
             break;
@@ -347,14 +347,14 @@ void draw_standby_left_slot(
             else if (data.pomo_mode == "long_break") mode_lbl = is_id ? "ISTIRAHAT PANJANG" : "LONG BREAK";
             else if (is_id) mode_lbl = "FOKUS";
 
-            float ring_sz = std::clamp(std::min(in.width * 0.22f, in.height * 0.27f), 140.0f, 230.0f);
-            float header_y = cy - ring_sz * 0.5f - 42.0f;
+            float ring_sz = std::clamp(std::min(w * 0.58f, h * 0.56f), 180.0f, 350.0f);
+            float header_y = cy - ring_sz * 0.5f - 46.0f;
             std::wstring w_mode = sb_utf8_to_wide(mode_lbl);
-            float mw = sb_measure_text_width(dwrite, w_mode, L"Segoe UI", 12.5f, DWRITE_FONT_WEIGHT_BOLD);
-            float hx = cx - (mw + 22.0f) * 0.5f;
-            sb_draw_icon(dc, StandbyIcon::Timer, hx + 7.5f, header_y + 12.0f, 15.0f, sb_with_alpha(pal.accent, a), 1.7f);
-            sb_draw_text(dc, dwrite, w_mode, L"Segoe UI", 12.5f, DWRITE_FONT_WEIGHT_BOLD,
-                D2D1::RectF(hx + 22.0f, header_y, hx + 26.0f + mw, header_y + 24.0f),
+            float mw = sb_measure_text_width(dwrite, w_mode, L"Segoe UI", 13.5f, DWRITE_FONT_WEIGHT_BOLD);
+            float hx = cx - (mw + 24.0f) * 0.5f;
+            sb_draw_icon(dc, StandbyIcon::Timer, hx + 8.0f, header_y + 12.0f, 16.0f, sb_with_alpha(pal.accent, a), 1.8f);
+            sb_draw_text(dc, dwrite, w_mode, L"Segoe UI", 13.5f, DWRITE_FONT_WEIGHT_BOLD,
+                D2D1::RectF(hx + 24.0f, header_y, hx + 28.0f + mw, header_y + 24.0f),
                 sb_with_alpha(pal.text_secondary, a));
 
             float r = ring_sz * 0.4125f;
@@ -364,7 +364,7 @@ void draw_standby_left_slot(
             prog = std::clamp(prog, 0.0f, 1.0f);
             draw_pomodoro_arc(dc, cx, cy, r, sw, prog, sb_with_alpha(pal.night ? pal.text_primary : pal.amber, a));
 
-            float t_fs = std::clamp(std::min(in.width * 0.03f, in.height * 0.05f), 26.0f, 44.0f);
+            float t_fs = std::clamp(ring_sz * 0.20f, 30.0f, 64.0f);
             sb_draw_text(dc, dwrite, sb_utf8_to_wide(sb_format_mmss(data.pomo_remaining_sec)), L"Segoe UI", t_fs,
                 DWRITE_FONT_WEIGHT_BOLD, D2D1::RectF(cx - r, cy - t_fs * 0.65f, cx + r, cy + t_fs * 0.65f),
                 sb_with_alpha(pal.text_primary, a), DWRITE_TEXT_ALIGNMENT_CENTER);
@@ -414,10 +414,12 @@ void draw_standby_left_slot(
                     D2D1::RectF(wr.left + 12.0f, cy + 2.0f, wr.right - 12.0f, cy + 28.0f),
                     sb_with_alpha(pal.text_secondary, a), DWRITE_TEXT_ALIGNMENT_CENTER);
             } else {
-                float item_fs = std::clamp(std::min(in.width * 0.014f, in.height * 0.024f), 15.0f, 19.0f);
-                float row_y = top_y + 42.0f;
-                float row_h = 52.0f;
-                size_t limit = std::min<size_t>(5, data.todos.size());
+                float item_fs = std::clamp(std::min(in.width * 0.0155f, in.height * 0.026f), 15.5f, 22.0f);
+                float row_y = top_y + 44.0f;
+                float avail_h = std::max(240.0f, wr.bottom - row_y - 16.0f);
+                float row_h = std::clamp(avail_h / 7.0f, 52.0f, 68.0f);
+                size_t max_rows = std::clamp<size_t>(static_cast<size_t>(avail_h / row_h), 5, 8);
+                size_t limit = std::min<size_t>(max_rows, data.todos.size());
                 winrt::com_ptr<ID2D1SolidColorBrush> br_div;
                 dc->CreateSolidColorBrush(sb_with_alpha(pal.card_border, a), br_div.put());
                 for (size_t i = 0; i < limit; ++i) {

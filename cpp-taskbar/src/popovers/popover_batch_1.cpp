@@ -344,32 +344,67 @@ float draw_popover_batch_1(
                 if (st.clipboard_items.empty() || st.clipboard_items[0] != sys_clip) {
                     st.clipboard_items.erase(std::remove(st.clipboard_items.begin(), st.clipboard_items.end(), sys_clip), st.clipboard_items.end());
                     st.clipboard_items.insert(st.clipboard_items.begin(), sys_clip);
-                    if (st.clipboard_items.size() > 8) st.clipboard_items.resize(8);
+                    if (st.clipboard_items.size() > 20) st.clipboard_items.resize(20);
                 }
             }
         }
         popover_draw_header(ctx, "Clipboard", st.copied_feedback.empty() ? (std::to_string(st.clipboard_items.size()) + tr(" item", " items")) : tr("Tersalin!", "Copied!"), acc);
-        float y = 56.0f;
+        const float list_top = 56.0f;
+        const float list_bottom = ctx.height - 52.0f;
+        const float list_h = std::max(0.0f, list_bottom - list_top);
+        float max_scroll = 0.0f;
         if (st.clipboard_items.empty()) {
             flyout_draw_card(ctx, D2D1::RectF(x0, 58.0f, x1, 210.0f), 14.0f);
             flyout_draw_text(ctx, tr("Riwayat clipboard kosong", "Clipboard history empty"), D2D1::RectF(x0 + 14.0f, 108.0f, x1 - 14.0f, 134.0f), 12.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, ctx.pal.text, DWRITE_TEXT_ALIGNMENT_CENTER);
             flyout_draw_text(ctx, tr("Salin teks apa saja (Ctrl+C) untuk muncul di sini", "Copy any text (Ctrl+C) to show it here"), D2D1::RectF(x0 + 14.0f, 136.0f, x1 - 14.0f, 162.0f), 10.5f, DWRITE_FONT_WEIGHT_REGULAR, ctx.pal.text_muted, DWRITE_TEXT_ALIGNMENT_CENTER);
         } else {
-            for (size_t i = 0; i < st.clipboard_items.size() && (y + 40.0f <= ctx.height - 52.0f); ++i) {
-                RectF rr{ x0, y, w, 40.0f };
+            constexpr float kClipH = 40.0f;
+            constexpr float kClipGap = 6.0f;
+            constexpr float kClipStride = kClipH + kClipGap;
+            float total_h = static_cast<float>(st.clipboard_items.size()) * kClipStride - kClipGap;
+            max_scroll = std::max(0.0f, total_h - list_h);
+            float scroll = std::clamp(ctx.scroll_y, 0.0f, max_scroll);
+            float card_w = (max_scroll > 0.5f) ? (w - 6.0f) : w;
+
+            ctx.dc->PushAxisAlignedClip(D2D1::RectF(x0, list_top, x1, list_bottom), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+            for (size_t i = 0; i < st.clipboard_items.size(); ++i) {
+                float ry = list_top + static_cast<float>(i) * kClipStride - scroll;
+                if (ry + kClipH < list_top - 2.0f || ry > list_bottom + 2.0f) continue;
+
+                RectF rr{ x0, ry, card_w, kClipH };
                 std::string cid = "pop_clip_" + std::to_string(i);
                 flyout_draw_card(ctx, D2D1::RectF(rr.x, rr.y, rr.x + rr.width, rr.y + rr.height), 10.0f);
                 if (ctx.hovered_id == cid) {
                     flyout_draw_row_bg(ctx, D2D1::RectF(rr.x, rr.y, rr.x + rr.width, rr.y + rr.height), 10.0f, false, true);
                 }
                 flyout_draw_text(ctx, st.clipboard_items[i], D2D1::RectF(rr.x + 12.0f, rr.y, rr.x + rr.width - 12.0f, rr.y + rr.height), 11.5f, DWRITE_FONT_WEIGHT_REGULAR, ctx.pal.text);
-                std::string text_copy = st.clipboard_items[i];
-                ctrls.push_back({ cid, rr, false, false, [&st, emit_act, text_copy]() {
-                    popover_copy_to_clipboard(text_copy);
-                    st.copied_feedback = "ok";
-                    emit_act({ "module:clipboard", "select_clip", "", text_copy, 0.0, false, 0, 0 });
-                }, nullptr, nullptr });
-                y += 46.0f;
+
+                float hit_top = std::max(rr.y, list_top);
+                float hit_bot = std::min(rr.y + rr.height, list_bottom);
+                if (hit_bot > hit_top + 4.0f) {
+                    RectF hit_r{ rr.x, hit_top, rr.width, hit_bot - hit_top };
+                    std::string text_copy = st.clipboard_items[i];
+                    ctrls.push_back({ cid, hit_r, false, false, [&st, emit_act, text_copy]() {
+                        popover_copy_to_clipboard(text_copy);
+                        st.copied_feedback = "ok";
+                        emit_act({ "module:clipboard", "select_clip", "", text_copy, 0.0, false, 0, 0 });
+                    }, nullptr, nullptr });
+                }
+            }
+            ctx.dc->PopAxisAlignedClip();
+
+            if (max_scroll > 0.5f && list_h > 24.0f) {
+                float thumb_h = std::clamp(list_h * (list_h / std::max(list_h, total_h)), 20.0f, list_h * 0.75f);
+                float thumb_y = list_top + (list_h - thumb_h) * (scroll / max_scroll);
+                winrt::com_ptr<ID2D1SolidColorBrush> sb_br;
+                D2D1_COLOR_F sb_col = ctx.pal.text_muted;
+                sb_col.a *= 0.48f;
+                if (SUCCEEDED(ctx.dc->CreateSolidColorBrush(sb_col, sb_br.put())) && sb_br) {
+                    ctx.dc->FillRoundedRectangle(
+                        D2D1::RoundedRect(D2D1::RectF(x1 - 3.0f, thumb_y, x1, thumb_y + thumb_h), 1.5f, 1.5f),
+                        sb_br.get()
+                    );
+                }
             }
         }
         RectF clr_r{ x0, ctx.height - 44.0f, w, 30.0f };
@@ -387,7 +422,7 @@ float draw_popover_batch_1(
             emit_snap(s);
             emit_act({ "module:clipboard", "clear_clipboard", "", "", 0.0, false, 0, 0 });
         }, nullptr, nullptr });
-        return 0.0f;
+        return max_scroll;
     }
 
     // 6. water_tracker
@@ -448,12 +483,16 @@ float draw_popover_batch_1(
         if (st.mini_cal_year == 0) { st.mini_cal_year = now.wYear; st.mini_cal_month = now.wMonth; }
         static const char* kMonthsId[12] = { "Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember" };
         static const char* kMonthsEn[12] = { "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December" };
+        static const char* kShortMonId[12] = { "Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des" };
+        static const char* kShortMonEn[12] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
         static const char* kDaysId[7] = { "M", "S", "S", "R", "K", "J", "S" };
         static const char* kDaysEn[7] = { "S", "M", "T", "W", "T", "F", "S" };
         const char* const* kMonths = is_id_ui() ? kMonthsId : kMonthsEn;
+        const char* const* kShortMon = is_id_ui() ? kShortMonId : kShortMonEn;
         const char* const* kDays = is_id_ui() ? kDaysId : kDaysEn;
 
-        std::string ym = std::string(kMonths[std::clamp(st.mini_cal_month - 1, 0, 11)]) + " " + std::to_string(st.mini_cal_year);
+        int mon_idx = std::clamp(st.mini_cal_month - 1, 0, 11);
+        std::string ym = std::string(kMonths[mon_idx]) + " " + std::to_string(st.mini_cal_year);
         popover_draw_header(ctx, tr("Kalender Mini", "Mini Calendar"), std::to_string(now.wDay) + "/" + std::to_string(now.wMonth), acc);
 
         flyout_draw_text(ctx, ym, D2D1::RectF(x0, 52.0f, x1 - 56.0f, 76.0f), 12.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, ctx.pal.text);
@@ -463,51 +502,233 @@ float draw_popover_batch_1(
         flyout_draw_chip(ctx, D2D1::RectF(next_r.x, next_r.y, next_r.x + 24.0f, next_r.y + 24.0f), 7.0f, ctx.hovered_id == "pop_cal_n", false);
         flyout_draw_chevron_left(ctx, prev_r.x + 12.0f, prev_r.y + 12.0f, 10.0f, ctx.pal.text);
         flyout_draw_chevron_right(ctx, next_r.x + 12.0f, next_r.y + 12.0f, 10.0f, ctx.pal.text);
-        ctrls.push_back({ "pop_cal_p", prev_r, false, false, [&st]() { if (--st.mini_cal_month < 1) { st.mini_cal_month = 12; --st.mini_cal_year; } }, nullptr, nullptr });
-        ctrls.push_back({ "pop_cal_n", next_r, false, false, [&st]() { if (++st.mini_cal_month > 12) { st.mini_cal_month = 1; ++st.mini_cal_year; } }, nullptr, nullptr });
+        ctrls.push_back({ "pop_cal_p", prev_r, false, false, [&st, emit_act]() {
+            if (--st.mini_cal_month < 1) { st.mini_cal_month = 12; --st.mini_cal_year; }
+            st.mini_cal_selected_day = 0;
+            if (emit_act) emit_act({ "module:kalender_mini", "load_month", std::to_string(st.mini_cal_year), std::to_string(st.mini_cal_month), 0.0, false, 0, 0 });
+        }, nullptr, nullptr });
+        ctrls.push_back({ "pop_cal_n", next_r, false, false, [&st, emit_act]() {
+            if (++st.mini_cal_month > 12) { st.mini_cal_month = 1; ++st.mini_cal_year; }
+            st.mini_cal_selected_day = 0;
+            if (emit_act) emit_act({ "module:kalender_mini", "load_month", std::to_string(st.mini_cal_year), std::to_string(st.mini_cal_month), 0.0, false, 0, 0 });
+        }, nullptr, nullptr });
 
         const D2D1_COLOR_F red_col = ctx.pal.is_light ? flyout_rgb(0xDC2626) : flyout_rgb(0xF87171);
         const D2D1_COLOR_F red_fill = flyout_rgb(0xEF4444);
-        auto is_fixed_holiday = [](int m, int d) -> bool {
-            return (m == 1 && d == 1)
-                || (m == 5 && d == 1)
-                || (m == 6 && d == 1)
-                || (m == 8 && d == 17)
-                || (m == 12 && d == 25);
+        const D2D1_COLOR_F blue_col = ctx.pal.is_light ? flyout_rgb(0x2563EB) : flyout_rgb(0x60A5FA);
+        const D2D1_COLOR_F amber_col = ctx.pal.is_light ? flyout_rgb(0xD97706) : flyout_rgb(0xFBBF24);
+        const D2D1_COLOR_F green_col = ctx.pal.is_light ? flyout_rgb(0x059669) : flyout_rgb(0x34D399);
+
+        bool data_matches_view = st.mini_cal_loaded
+            && st.mini_cal_loaded_year == st.mini_cal_year
+            && st.mini_cal_loaded_month == st.mini_cal_month;
+
+        auto is_fallback_holiday = [](int m, int d) -> bool {
+            return (m == 1 && d == 1) || (m == 5 && d == 1) || (m == 6 && d == 1) || (m == 8 && d == 17) || (m == 12 && d == 25);
         };
+
+        // Per-day marker flags (bit 0 = national, bit 1 = google, bit 2 = international, bit 3 = local Gili)
+        uint8_t day_flags[32]{};
+        if (data_matches_view) {
+            for (const auto& e : st.mini_cal_entries) {
+                if (e.day >= 1 && e.day <= 31) {
+                    if (e.kind == "national") day_flags[e.day] |= 1u;
+                    else if (e.kind == "google") day_flags[e.day] |= 2u;
+                    else if (e.kind == "local") day_flags[e.day] |= 8u;
+                    else day_flags[e.day] |= 4u;
+                }
+            }
+        }
 
         float cw = w / 7.0f;
         for (int c = 0; c < 7; ++c) {
             D2D1_COLOR_F hdr_col = (c == 0) ? red_col : ctx.pal.text_muted;
-            flyout_draw_text(ctx, kDays[c], D2D1::RectF(x0 + c * cw, 82.0f, x0 + (c + 1) * cw, 100.0f), 10.5f, DWRITE_FONT_WEIGHT_BOLD, hdr_col, DWRITE_TEXT_ALIGNMENT_CENTER);
+            flyout_draw_text(ctx, kDays[c], D2D1::RectF(x0 + c * cw, 80.0f, x0 + (c + 1) * cw, 96.0f), 10.0f, DWRITE_FONT_WEIGHT_BOLD, hdr_col, DWRITE_TEXT_ALIGNMENT_CENTER);
         }
         int first_dow = dow_greg(st.mini_cal_year, st.mini_cal_month, 1);
         int dim = days_in_month_greg(st.mini_cal_year, st.mini_cal_month);
+        int num_rows = (first_dow + dim + 6) / 7;
+        const float grid_top = 98.0f;
+        const float row_h = 25.0f;
+
         for (int d = 1; d <= dim; ++d) {
             int cell = first_dow + d - 1;
             int row = cell / 7;
             int col = cell % 7;
             float cx = x0 + col * cw;
-            float cy = 104.0f + row * 30.0f;
+            float cy = grid_top + row * row_h;
             bool is_today = (st.mini_cal_year == now.wYear && st.mini_cal_month == now.wMonth && d == now.wDay);
-            bool is_holiday = is_fixed_holiday(st.mini_cal_month, d);
-            bool is_red_day = (col == 0) || is_holiday;
+            bool is_sel = (st.mini_cal_selected_day == d);
+            bool has_nat = data_matches_view ? ((day_flags[d] & 1u) != 0) : is_fallback_holiday(st.mini_cal_month, d);
+            bool has_goog = data_matches_view && ((day_flags[d] & 2u) != 0);
+            bool has_local = data_matches_view && ((day_flags[d] & 8u) != 0);
+            bool has_intl = data_matches_view && ((day_flags[d] & 4u) != 0);
+            bool is_red_day = (col == 0) || has_nat;
+            std::string did = "pop_cal_d_" + std::to_string(d);
+
             if (is_today) {
                 winrt::com_ptr<ID2D1SolidColorBrush> br;
                 if (SUCCEEDED(ctx.dc->CreateSolidColorBrush(is_red_day ? red_fill : acc, br.put())) && br) {
-                    ctx.dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx + cw * 0.5f, cy + 13.0f), 12.0f, 12.0f), br.get());
+                    ctx.dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx + cw * 0.5f, cy + 10.5f), 10.5f, 10.5f), br.get());
                 }
-            } else if (is_holiday) {
-                winrt::com_ptr<ID2D1SolidColorBrush> dot_br;
-                if (SUCCEEDED(ctx.dc->CreateSolidColorBrush(red_col, dot_br.put())) && dot_br) {
-                    ctx.dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx + cw * 0.5f, cy + 24.0f), 1.8f, 1.8f), dot_br.get());
+            } else if (is_sel || ctx.hovered_id == did) {
+                winrt::com_ptr<ID2D1SolidColorBrush> br;
+                D2D1_COLOR_F ring = is_sel ? acc : ctx.pal.card_border;
+                if (SUCCEEDED(ctx.dc->CreateSolidColorBrush(ring, br.put())) && br) {
+                    ctx.dc->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx + cw * 0.5f, cy + 10.5f), 10.2f, 10.2f), br.get(), is_sel ? 1.3f : 0.9f);
                 }
             }
+
+            // Bottom indicator dots for holidays / Google / local Gili events
+            D2D1_COLOR_F dots[3]{};
+            int dot_n = 0;
+            if (has_nat && !is_today) dots[dot_n++] = red_col;
+            if (has_goog && dot_n < 3) dots[dot_n++] = blue_col;
+            if (has_local && dot_n < 3) dots[dot_n++] = green_col;
+            if (has_intl && dot_n < 2 && !has_nat) dots[dot_n++] = amber_col;
+            for (int di = 0; di < dot_n; ++di) {
+                float dx_off = (dot_n == 1) ? 0.0f : (dot_n == 2 ? (di == 0 ? -2.4f : 2.4f) : ((di - 1) * 4.2f));
+                winrt::com_ptr<ID2D1SolidColorBrush> dot_br;
+                if (SUCCEEDED(ctx.dc->CreateSolidColorBrush(dots[di], dot_br.put())) && dot_br) {
+                    ctx.dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx + cw * 0.5f + dx_off, cy + 22.0f), 1.6f, 1.6f), dot_br.get());
+                }
+            }
+
             D2D1_COLOR_F day_col = is_today ? ctx.pal.accent_text : (is_red_day ? red_col : ctx.pal.text);
             DWRITE_FONT_WEIGHT day_w = is_today ? DWRITE_FONT_WEIGHT_BOLD : (is_red_day ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_REGULAR);
-            flyout_draw_text(ctx, std::to_string(d), D2D1::RectF(cx, cy, cx + cw, cy + 26.0f), 11.5f, day_w, day_col, DWRITE_TEXT_ALIGNMENT_CENTER);
+            flyout_draw_text(ctx, std::to_string(d), D2D1::RectF(cx, cy, cx + cw, cy + 21.0f), 11.0f, day_w, day_col, DWRITE_TEXT_ALIGNMENT_CENTER);
+
+            int day_val = d;
+            ctrls.push_back({ did, RectF{ cx, cy, cw, row_h }, false, false, [&st, day_val]() {
+                st.mini_cal_selected_day = (st.mini_cal_selected_day == day_val) ? 0 : day_val;
+            }, nullptr, nullptr });
         }
-        return 0.0f;
+
+        // Bottom Holidays & Google Calendar section
+        float div_y = grid_top + num_rows * row_h + 6.0f;
+        {
+            winrt::com_ptr<ID2D1SolidColorBrush> sep_br;
+            if (SUCCEEDED(ctx.dc->CreateSolidColorBrush(ctx.pal.separator, sep_br.put())) && sep_br) {
+                ctx.dc->DrawLine(D2D1::Point2F(x0, div_y), D2D1::Point2F(x1, div_y), sep_br.get(), 1.0f);
+            }
+        }
+
+        float bar_y = div_y + 7.0f;
+        if (st.mini_cal_selected_day > 0) {
+            std::string sel_lbl = std::to_string(st.mini_cal_selected_day) + " " + kShortMon[mon_idx] + "  x";
+            RectF clr_r{ x0, bar_y, 82.0f, 19.0f };
+            flyout_draw_chip(ctx, D2D1::RectF(clr_r.x, clr_r.y, clr_r.x + clr_r.width, clr_r.y + clr_r.height), 6.0f, ctx.hovered_id == "pop_cal_clr", true);
+            flyout_draw_text(ctx, sel_lbl, D2D1::RectF(clr_r.x + 6.0f, clr_r.y, clr_r.x + clr_r.width - 4.0f, clr_r.y + clr_r.height), 9.8f, DWRITE_FONT_WEIGHT_SEMI_BOLD, ctx.pal.accent_text, DWRITE_TEXT_ALIGNMENT_CENTER);
+            ctrls.push_back({ "pop_cal_clr", clr_r, false, false, [&st]() { st.mini_cal_selected_day = 0; }, nullptr, nullptr });
+        } else {
+            std::string region_lbl = st.mini_cal_country_code.empty()
+                ? tr("Hari Libur", "Holidays")
+                : (st.mini_cal_country_code + " · " + st.mini_cal_country_name);
+            flyout_draw_text(ctx, region_lbl, D2D1::RectF(x0, bar_y, x1 - 96.0f, bar_y + 19.0f), 10.2f, DWRITE_FONT_WEIGHT_SEMI_BOLD, ctx.pal.text_2);
+        }
+
+        // Right badge: Google Calendar connection status / quick connect
+        RectF gcal_r{ x1 - 92.0f, bar_y, 92.0f, 19.0f };
+        if (st.mini_cal_google_connected) {
+            winrt::com_ptr<ID2D1SolidColorBrush> gdot;
+            if (SUCCEEDED(ctx.dc->CreateSolidColorBrush(green_col, gdot.put())) && gdot) {
+                ctx.dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(gcal_r.x + 14.0f, bar_y + 9.5f), 2.8f, 2.8f), gdot.get());
+            }
+            flyout_draw_text(ctx, "Google Cal", D2D1::RectF(gcal_r.x + 21.0f, bar_y, gcal_r.x + gcal_r.width, bar_y + 19.0f), 9.8f, DWRITE_FONT_WEIGHT_SEMI_BOLD, ctx.pal.text_2, DWRITE_TEXT_ALIGNMENT_TRAILING);
+        } else {
+            flyout_draw_chip(ctx, D2D1::RectF(gcal_r.x, gcal_r.y, gcal_r.x + gcal_r.width, gcal_r.y + gcal_r.height), 6.0f, ctx.hovered_id == "pop_cal_gcal", false);
+            flyout_draw_text(ctx, "+ Google Cal", D2D1::RectF(gcal_r.x + 4.0f, gcal_r.y, gcal_r.x + gcal_r.width - 4.0f, gcal_r.y + gcal_r.height), 9.6f, DWRITE_FONT_WEIGHT_SEMI_BOLD, blue_col, DWRITE_TEXT_ALIGNMENT_CENTER);
+            ctrls.push_back({ "pop_cal_gcal", gcal_r, false, false, [emit_act]() {
+                if (emit_act) emit_act({ "module:kalender_mini", "open_cal_settings", "", "", 0.0, false, 0, 0 });
+            }, nullptr, nullptr });
+        }
+
+        // Filtered list of holidays & Google Calendar events for the viewed month (or selected day)
+        std::vector<const PopoverCalendarEntry*> visible_items;
+        if (data_matches_view) {
+            for (const auto& e : st.mini_cal_entries) {
+                if (st.mini_cal_selected_day > 0 && e.day != st.mini_cal_selected_day) continue;
+                visible_items.push_back(&e);
+            }
+        }
+
+        float list_top = bar_y + 24.0f;
+        float list_bottom = ctx.height - 10.0f;
+        float list_h = std::max(0.0f, list_bottom - list_top);
+        if (list_h < 20.0f) return 0.0f;
+
+        if (!data_matches_view) {
+            flyout_draw_text(ctx, tr("Memuat hari libur & agenda...", "Loading holidays & events..."),
+                D2D1::RectF(x0, list_top + 10.0f, x1, list_top + 34.0f), 10.5f, DWRITE_FONT_WEIGHT_REGULAR, ctx.pal.text_muted, DWRITE_TEXT_ALIGNMENT_CENTER);
+            return 0.0f;
+        }
+
+        if (visible_items.empty()) {
+            std::string empty_msg = st.mini_cal_selected_day > 0
+                ? tr("Tidak ada libur atau agenda di tanggal ini", "No holidays or events on this date")
+                : tr("Tidak ada hari libur atau acara bulan ini", "No holidays or events this month");
+            flyout_draw_text(ctx, empty_msg,
+                D2D1::RectF(x0, list_top + 14.0f, x1, list_top + 42.0f), 10.4f, DWRITE_FONT_WEIGHT_REGULAR, ctx.pal.text_muted, DWRITE_TEXT_ALIGNMENT_CENTER);
+            return 0.0f;
+        }
+
+        constexpr float kItemH = 28.0f;
+        constexpr float kItemGap = 4.0f;
+        constexpr float kStride = kItemH + kItemGap;
+        float total_h = static_cast<float>(visible_items.size()) * kStride - kItemGap;
+        float max_scroll = std::max(0.0f, total_h - list_h);
+        float scroll = std::clamp(ctx.scroll_y, 0.0f, max_scroll);
+
+        float list_r = (max_scroll > 0.5f) ? (x1 - 6.0f) : x1;
+        ctx.dc->PushAxisAlignedClip(D2D1::RectF(x0, list_top, x1, list_bottom), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        for (size_t i = 0; i < visible_items.size(); ++i) {
+            const auto& e = *visible_items[i];
+            float ry = list_top + static_cast<float>(i) * kStride - scroll;
+            if (ry + kItemH < list_top - 2.0f || ry > list_bottom + 2.0f) continue;
+
+            D2D1_RECT_F card_rc = D2D1::RectF(x0, ry, list_r, ry + kItemH);
+            flyout_draw_card(ctx, card_rc, 8.0f);
+
+            D2D1_COLOR_F tag_col = (e.kind == "google") ? blue_col : (e.kind == "local" ? green_col : (e.kind == "national" ? red_col : amber_col));
+            winrt::com_ptr<ID2D1SolidColorBrush> bar_br;
+            if (SUCCEEDED(ctx.dc->CreateSolidColorBrush(tag_col, bar_br.put())) && bar_br) {
+                ctx.dc->FillRoundedRectangle(
+                    D2D1::RoundedRect(D2D1::RectF(x0 + 6.0f, ry + 6.0f, x0 + 9.0f, ry + kItemH - 6.0f), 1.5f, 1.5f),
+                    bar_br.get()
+                );
+            }
+
+            std::string date_lbl = std::to_string(e.day) + " " + kShortMon[mon_idx];
+            flyout_draw_text(ctx, date_lbl, D2D1::RectF(x0 + 14.0f, ry, x0 + 56.0f, ry + kItemH), 10.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, tag_col);
+
+            std::string right_tag;
+            if (e.kind == "google" || e.kind == "local") {
+                right_tag = (e.time.empty() || e.time == "all_day") ? tr("Seharian", "All day") : e.time;
+            } else if (e.kind == "national") {
+                right_tag = tr("Nasional", "National");
+            } else {
+                right_tag = tr("Global", "Global");
+            }
+            flyout_draw_text(ctx, e.title, D2D1::RectF(x0 + 58.0f, ry, list_r - 56.0f, ry + kItemH), 10.6f, DWRITE_FONT_WEIGHT_MEDIUM, ctx.pal.text);
+            flyout_draw_text(ctx, right_tag, D2D1::RectF(list_r - 54.0f, ry, list_r - 8.0f, ry + kItemH), 9.4f, DWRITE_FONT_WEIGHT_MEDIUM, ctx.pal.text_muted, DWRITE_TEXT_ALIGNMENT_TRAILING);
+        }
+        ctx.dc->PopAxisAlignedClip();
+
+        // Subtle scrollbar thumb when more events are available below
+        if (max_scroll > 0.5f && list_h > 24.0f) {
+            float thumb_h = std::clamp(list_h * (list_h / std::max(list_h, total_h)), 18.0f, list_h * 0.75f);
+            float thumb_y = list_top + (list_h - thumb_h) * (scroll / max_scroll);
+            winrt::com_ptr<ID2D1SolidColorBrush> sb_br;
+            D2D1_COLOR_F sb_col = ctx.pal.text_muted;
+            sb_col.a *= 0.48f;
+            if (SUCCEEDED(ctx.dc->CreateSolidColorBrush(sb_col, sb_br.put())) && sb_br) {
+                ctx.dc->FillRoundedRectangle(
+                    D2D1::RoundedRect(D2D1::RectF(x1 - 3.0f, thumb_y, x1, thumb_y + thumb_h), 1.5f, 1.5f),
+                    sb_br.get()
+                );
+            }
+        }
+        return max_scroll;
     }
 
     // 8. streak_kebiasaan

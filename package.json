@@ -12,7 +12,8 @@
     "test": "node scripts/test-automation.mjs",
     "tauri": "tauri",
     "build:local": "node scripts/build-signed.js",
-    "build:nosign": "tauri build --no-sign"
+    "build:nosign": "tauri build --no-sign",
+    "build:msix": "powershell -ExecutionPolicy Bypass -File scripts/build-msix.ps1"
   },
   "dependencies": {
     "@crabnebula/tauri-plugin-drag": "^2.1.0",

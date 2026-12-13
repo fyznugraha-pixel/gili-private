@@ -100,9 +100,9 @@ void draw_idle_visualizer_bars(
     bool is_light,
     float alpha
 ) {
-    constexpr int kBars = 5;
-    float bar_w = 2.4f;
-    float gap = 2.2f;
+    constexpr int kBars = 4;
+    float bar_w = 2.2f;
+    float gap = 2.1f;
     float total_w = kBars * bar_w + (kBars - 1) * gap;
     float x = right_x - total_w;
     D2D1_COLOR_F col = media.is_playing
@@ -112,11 +112,11 @@ void draw_idle_visualizer_bars(
     if (FAILED(dc->CreateSolidColorBrush(col, br.put())) || !br) return;
     for (int i = 0; i < kBars; ++i) {
         float amp = media.is_playing
-            ? std::clamp(media.spectrum[static_cast<size_t>(i * 3)], 0.20f, 1.0f)
+            ? std::clamp(media.spectrum[static_cast<size_t>(i * 4)], 0.20f, 1.0f)
             : 0.22f;
         float bh = 4.0f + amp * 11.0f;
         dc->FillRoundedRectangle(
-            D2D1::RoundedRect(D2D1::RectF(x, cy - bh * 0.5f, x + bar_w, cy + bh * 0.5f), 1.2f, 1.2f),
+            D2D1::RoundedRect(D2D1::RectF(x, cy - bh * 0.5f, x + bar_w, cy + bh * 0.5f), 1.1f, 1.1f),
             br.get()
         );
         x += bar_w + gap;
@@ -248,8 +248,8 @@ void compute_idle_mode_dimensions(
         case NotchIdleMode::LyricsIdle: {
             bool compact = (cfg.idle_size_preset == NotchSizePreset::Compact);
             float art_sz = compact ? 26.0f : 30.0f;
-            // Exact chrome width in draw_notch_lyrics_idle_pill: pad_x(11) + art_sz + gap(9) + viz(28) + pad_x(11) + 24px breathing room
-            float base_pad = 11.0f + art_sz + 9.0f + 28.0f + 11.0f + 24.0f;
+            // Exact chrome width in draw_notch_lyrics_idle_pill: pad_x(11) + art_sz + gap(8) + viz_reserve(21) + pad_x(11) + 8px breathing room
+            float base_pad = 11.0f + art_sz + 8.0f + 21.0f + 11.0f + 8.0f;
 
             float max_txt = 180.0f;
             if (media.lyrics_loading) {
@@ -289,18 +289,18 @@ void compute_idle_mode_dimensions(
                 max_txt = std::max(cw, nw);
             }
 
-            out_w = std::clamp(std::ceil(max_txt + base_pad), 188.0f, kIdleLyricMaxPillW);
+            out_w = std::clamp(std::ceil(max_txt + base_pad), 172.0f, kIdleLyricMaxPillW);
             out_h = std::round((compact ? 42.0f : 46.0f) * (cfg.idle_size_preset == NotchSizePreset::Large ? 1.06f : 1.0f));
             out_rb = is_island ? (out_h * 0.5f) : 16.0f;
             out_re = (is_island || !cfg.ears_enabled) ? 0.0f : 14.0f;
             return;
         }
         case NotchIdleMode::MediaIdle: {
-            float tw = 228.0f;
+            float tw = 216.0f;
             if (dwrite) {
                 float w1 = measure_dwrite_text_width(dwrite, utf8_to_wide_idle(media.title), L"Segoe UI", 13.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD);
                 float w2 = measure_dwrite_text_width(dwrite, utf8_to_wide_idle(media.artist), L"Segoe UI", 10.5f, DWRITE_FONT_WEIGHT_MEDIUM);
-                tw = std::clamp(std::ceil(std::max(w1, w2) + 106.0f), 180.0f, 300.0f);
+                tw = std::clamp(std::ceil(std::max(w1, w2) + 88.0f), 170.0f, 296.0f);
             }
             out_w = std::round(tw * (cfg.idle_size_preset == NotchSizePreset::Compact ? 0.96f : (cfg.idle_size_preset == NotchSizePreset::Large ? 1.08f : 1.0f)));
             out_h = std::round(46.0f * scale);
@@ -340,8 +340,8 @@ void draw_notch_media_idle_pill(
     );
     draw_rounded_cover_art(dc, art_rc, compact ? 7.0f : 9.0f, cover_bitmap, alpha);
 
-    float txt_l = art_rc.right + 10.0f;
-    float txt_r = body_rect.right - pad_x - 28.0f;
+    float txt_l = art_rc.right + 9.0f;
+    float txt_r = body_rect.right - pad_x - 21.0f;
     if (txt_r > txt_l + 20.0f) {
         D2D1_COLOR_F fg = is_light ? D2D1::ColorF(0.11f, 0.11f, 0.12f, alpha) : D2D1::ColorF(1, 1, 1, 0.96f * alpha);
         D2D1_COLOR_F sub = is_light ? D2D1::ColorF(0.32f, 0.34f, 0.40f, alpha) : D2D1::ColorF(1, 1, 1, 0.56f * alpha);
@@ -385,8 +385,8 @@ void draw_notch_lyrics_idle_pill(
     draw_idle_visualizer_bars(dc, body_rect.right - pad_x, cy, media, is_light, alpha);
 
     // 3) Center 2-line Synced Lyrics (1:1 IdleLyrics.tsx + WordFillLyricsLine.tsx)
-    float txt_l = art_rc.right + 9.0f;
-    float txt_r = body_rect.right - pad_x - 28.0f;
+    float txt_l = art_rc.right + 8.0f;
+    float txt_r = body_rect.right - pad_x - 21.0f;
     if (txt_r <= txt_l + 20.0f) return;
 
     // 1:1 IdleLyrics.tsx:233-253 loading pulse state

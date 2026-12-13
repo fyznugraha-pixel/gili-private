@@ -18,7 +18,21 @@ if (-not $vsPath) {
 
 $vcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvars64.bat"
 $cmake = Join-Path $vsPath "Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe"
+if (-not (Test-Path $cmake)) {
+    $cmakeCmd = Get-Command cmake -ErrorAction SilentlyContinue
+    if ($cmakeCmd) { $cmake = $cmakeCmd.Source }
+}
 $ninja = Join-Path $vsPath "Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja\ninja.exe"
+if (-not (Test-Path $ninja)) {
+    $ninjaCmd = Get-Command ninja -ErrorAction SilentlyContinue
+    if ($ninjaCmd) { $ninja = $ninjaCmd.Source }
+}
+if (-not (Test-Path $cmake)) {
+    throw "cmake.exe not found in Visual Studio Build Tools or PATH."
+}
+if (-not (Test-Path $ninja)) {
+    throw "ninja.exe not found in Visual Studio Build Tools or PATH."
+}
 
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $buildDir = Join-Path $projectRoot "build"

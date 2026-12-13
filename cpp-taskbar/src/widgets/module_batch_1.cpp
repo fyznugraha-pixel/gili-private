@@ -1,5 +1,4 @@
 #include "widgets/module_batch_1.h"
-#include "core/i18n.h"
 
 #include <Windows.h>
 #include <algorithm>
@@ -9,24 +8,6 @@
 namespace gili {
 
 namespace {
-
-void get_local_calendar_labels(std::string& out_month_short, std::string& out_day_num) {
-    static const char* kMonthsId[12] = {
-        "JAN", "FEB", "MAR", "APR", "MEI", "JUN",
-        "JUL", "AGU", "SEP", "OKT", "NOV", "DES"
-    };
-    static const char* kMonthsEn[12] = {
-        "JAN", "FEB", "MAR", "APR", "MAY", "JUN",
-        "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"
-    };
-    SYSTEMTIME st{};
-    GetLocalTime(&st);
-    int m = std::clamp<int>(st.wMonth - 1, 0, 11);
-    out_month_short = is_id_ui() ? kMonthsId[m] : kMonthsEn[m];
-    char buf[8]{};
-    std::snprintf(buf, sizeof(buf), "%02d", static_cast<int>(st.wDay));
-    out_day_num = buf;
-}
 
 void draw_mini_calendar_tile(ModuleDrawCtx& ctx, const D2D1_RECT_F& tile_r, const std::string& month_lbl, const std::string& day_lbl, float day_font_px) {
     const float th = tile_r.bottom - tile_r.top;
@@ -297,16 +278,12 @@ bool try_draw_module_batch_1(
 
     // 7. Kalender mini (iOS red-header white-body tear-off calendar)
     if (id == "kalender_mini") {
-        std::string month_lbl, day_lbl;
-        get_local_calendar_labels(month_lbl, day_lbl);
-        if (!snap.compact_text.empty() && snap.compact_text.size() <= 2 && std::isdigit(static_cast<unsigned char>(snap.compact_text[0]))) {
-            day_lbl = snap.compact_text;
-        }
+        const auto cal = current_local_calendar_labels();
         if (!ctx.is_pill) {
-            draw_mini_calendar_tile(ctx, r, month_lbl, day_lbl, ctx.is_dense ? 13.0f : 15.5f);
+            draw_mini_calendar_tile(ctx, r, cal.month_short, cal.day_num, ctx.is_dense ? 13.0f : 15.5f);
         } else {
             const float tile_w = ctx.is_dense ? 30.0f : 38.0f;
-            draw_mini_calendar_tile(ctx, D2D1::RectF(r.left, r.top, r.left + tile_w, r.bottom), month_lbl, day_lbl, ctx.is_dense ? 12.5f : 15.0f);
+            draw_mini_calendar_tile(ctx, D2D1::RectF(r.left, r.top, r.left + tile_w, r.bottom), cal.month_short, cal.day_num, ctx.is_dense ? 12.5f : 15.0f);
             if (ctx.is_follow_light) {
                 winrt::com_ptr<ID2D1SolidColorBrush> sep;
                 if (SUCCEEDED(ctx.dc->CreateSolidColorBrush(D2D1::ColorF(0.06f, 0.09f, 0.16f, 0.12f), sep.put())) && sep) {
@@ -317,8 +294,12 @@ bool try_draw_module_batch_1(
             const float tx1 = r.right - pad_x;
             const float top_p = ctx.is_dense ? 2.0f : 4.5f;
             const float bot_p = ctx.is_dense ? 2.0f : 3.5f;
-            mod_draw_text(ctx, snap.primary_text, D2D1::RectF(tx0, r.top + top_p, tx1, cy + 1.0f), 11.5f, DWRITE_FONT_WEIGHT_BOLD, ctx.ink_col);
-            mod_draw_text(ctx, snap.secondary_text, D2D1::RectF(tx0, cy - 0.5f, tx1, r.bottom - bot_p), 9.5f, DWRITE_FONT_WEIGHT_REGULAR, ctx.sub_col);
+            const bool has_live_agenda = !snap.secondary_text.empty()
+                && snap.secondary_text.rfind("Week ", 0) != 0
+                && snap.secondary_text.rfind("Minggu ", 0) != 0;
+            const std::string& sub_label = has_live_agenda ? snap.secondary_text : cal.secondary_text;
+            mod_draw_text(ctx, cal.primary_text, D2D1::RectF(tx0, r.top + top_p, tx1, cy + 1.0f), 11.5f, DWRITE_FONT_WEIGHT_BOLD, ctx.ink_col);
+            mod_draw_text(ctx, sub_label, D2D1::RectF(tx0, cy - 0.5f, tx1, r.bottom - bot_p), 9.5f, DWRITE_FONT_WEIGHT_REGULAR, ctx.sub_col);
         }
         return true;
     }

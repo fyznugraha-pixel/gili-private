@@ -128,6 +128,16 @@ const CatalogModuleTheme* find_catalog_module_theme(const std::string& id);
 // Returns all 40 catalog module definitions in canonical order.
 const std::vector<CatalogModuleTheme>& all_catalog_module_themes();
 
+struct LocalCalendarLabels {
+    std::string month_short;
+    std::string day_num;
+    std::string primary_text;
+    std::string secondary_text;
+};
+
+// Computes live local date labels (month badge, day number, formatted date, ISO week).
+LocalCalendarLabels current_local_calendar_labels();
+
 // Builds a rich fallback/demo snapshot for a catalog module ID when live IPC data hasn't arrived yet.
 ModuleSnapshot make_default_module_snapshot(const std::string& id);
 

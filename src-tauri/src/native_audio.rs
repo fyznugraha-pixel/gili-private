@@ -2,17 +2,17 @@ use std::collections::HashMap;
 use std::f32::consts::PI;
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Mutex, OnceLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
 
 const SAMPLE_RATE: u32 = 44_100;
 const WAVE_FORMAT_PCM: u16 = 1;
 const WAVE_MAPPER: u32 = 0xFFFF_FFFF;
 const WHDR_DONE: u32 = 0x0000_0001;
-const MAX_CONCURRENT_VOICES: usize = 4;
+const MAX_MIXER_VOICES: usize = 8;
 
-static ACTIVE_VOICES: AtomicUsize = AtomicUsize::new(0);
 static LAST_VOLUME_TICK_MS: AtomicU64 = AtomicU64::new(0);
 static LAST_NOTIF_SOUND_MS: AtomicU64 = AtomicU64::new(0);
 
@@ -238,72 +238,315 @@ pub fn delete_native_custom_sound(id: String) -> Result<bool, String> {
     Ok(true)
 }
 
-// --- Polyphonic Win32 waveOut PCM playback (zero-dependency iOS/Sonoma synthesizer) ---
+// --- Persistent single-threaded Win32 waveOut PCM mixer ---
+// Keeps one warm HWAVEOUT stream and heap-pinned WaveHdr/buffers so rapid volume
+// ticks have ~10ms latency and wdmaud.drv never hits a stack use-after-free.
+
+struct ActivePcmVoice {
+    samples: Vec<i16>,
+    cursor: usize,
+}
+
+struct PcmSlot {
+    buf: Box<[u8]>,
+    hdr: Box<WaveHdr>,
+    prepared: bool,
+}
+
+impl PcmSlot {
+    fn new(byte_len: usize) -> Self {
+        Self {
+            buf: vec![0u8; byte_len].into_boxed_slice(),
+            hdr: Box::new(WaveHdr {
+                lp_data: std::ptr::null_mut(),
+                dw_buffer_length: byte_len as u32,
+                dw_bytes_recorded: 0,
+                dw_user: 0,
+                dw_flags: WHDR_DONE,
+                dw_loops: 0,
+                lp_next: std::ptr::null_mut(),
+                reserved: 0,
+            }),
+            prepared: false,
+        }
+    }
+}
+
+unsafe fn safe_close_waveout_slots(hwo: isize, slots: &mut [PcmSlot]) {
+    if hwo == 0 {
+        return;
+    }
+    let _ = waveOutReset(hwo);
+    let deadline = Instant::now() + Duration::from_millis(1200);
+    loop {
+        let all_done = slots.iter().all(|s| {
+            !s.prepared || (std::ptr::read_volatile(&s.hdr.dw_flags) & WHDR_DONE) != 0
+        });
+        if all_done || Instant::now() >= deadline {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    for slot in slots.iter_mut() {
+        if !slot.prepared {
+            continue;
+        }
+        let mut unprepared = false;
+        for _ in 0..20 {
+            if waveOutUnprepareHeader(
+                hwo,
+                slot.hdr.as_mut() as *mut WaveHdr,
+                std::mem::size_of::<WaveHdr>() as u32,
+            ) == 0
+            {
+                unprepared = true;
+                break;
+            }
+            let _ = waveOutReset(hwo);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        slot.prepared = false;
+        if !unprepared {
+            // Leak the stubborn slot rather than freeing memory still referenced by wdmaud.drv
+            let replacement = PcmSlot::new(slot.buf.len());
+            let leaked = std::mem::replace(slot, replacement);
+            std::mem::forget(leaked);
+        }
+    }
+
+    let _ = waveOutClose(hwo);
+}
+
+static PCM_MIXER_TX: OnceLock<mpsc::Sender<Vec<i16>>> = OnceLock::new();
+
+fn pcm_mixer_sender() -> &'static mpsc::Sender<Vec<i16>> {
+    PCM_MIXER_TX.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<Vec<i16>>();
+        let _ = std::thread::Builder::new()
+            .name("gili-pcm-mixer".to_string())
+            .spawn(move || run_pcm_mixer_loop(rx));
+        tx
+    })
+}
+
+fn run_pcm_mixer_loop(rx: mpsc::Receiver<Vec<i16>>) {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+    }
+
+    const CHUNK_SAMPLES: usize = 441; // 10ms @ 44.1 kHz
+    const CHUNK_BYTES: usize = CHUNK_SAMPLES * 2;
+    const IDLE_CLOSE_MS: u64 = 4000;
+
+    let fmt = WaveFormatEx {
+        w_format_tag: WAVE_FORMAT_PCM,
+        n_channels: 1,
+        n_samples_per_sec: SAMPLE_RATE,
+        n_avg_bytes_per_sec: SAMPLE_RATE * 2,
+        n_block_align: 2,
+        w_bits_per_sample: 16,
+        cb_size: 0,
+    };
+
+    let mut hwo: isize = 0;
+    let mut slots = [
+        PcmSlot::new(CHUNK_BYTES),
+        PcmSlot::new(CHUNK_BYTES),
+        PcmSlot::new(CHUNK_BYTES),
+    ];
+    let mut voices: Vec<ActivePcmVoice> = Vec::with_capacity(MAX_MIXER_VOICES);
+    let mut next_slot: usize = 0;
+    let mut silent_tail_chunks: u32 = 0;
+    let mut last_active_at = Instant::now();
+
+    loop {
+        if voices.is_empty() && silent_tail_chunks == 0 {
+            if hwo == 0 {
+                match rx.recv() {
+                    Ok(samples) => {
+                        if !samples.is_empty() {
+                            voices.push(ActivePcmVoice { samples, cursor: 0 });
+                            last_active_at = Instant::now();
+                        }
+                    }
+                    Err(_) => break,
+                }
+            } else {
+                let elapsed = last_active_at.elapsed().as_millis() as u64;
+                if elapsed >= IDLE_CLOSE_MS {
+                    unsafe { safe_close_waveout_slots(hwo, &mut slots) };
+                    hwo = 0;
+                    next_slot = 0;
+                    continue;
+                }
+                let wait = Duration::from_millis((IDLE_CLOSE_MS - elapsed).min(200));
+                match rx.recv_timeout(wait) {
+                    Ok(samples) => {
+                        if !samples.is_empty() {
+                            voices.push(ActivePcmVoice { samples, cursor: 0 });
+                            last_active_at = Instant::now();
+                        }
+                    }
+                    Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+            }
+        } else {
+            while let Ok(samples) = rx.try_recv() {
+                if !samples.is_empty() {
+                    if voices.len() >= MAX_MIXER_VOICES {
+                        voices.remove(0);
+                    }
+                    voices.push(ActivePcmVoice { samples, cursor: 0 });
+                    last_active_at = Instant::now();
+                }
+            }
+        }
+
+        if voices.is_empty() && silent_tail_chunks == 0 {
+            continue;
+        }
+
+        if hwo == 0 {
+            let open_res = unsafe { waveOutOpen(&mut hwo, WAVE_MAPPER, &fmt, 0, 0, 0) };
+            if open_res != 0 || hwo == 0 {
+                hwo = 0;
+                voices.clear();
+                silent_tail_chunks = 0;
+                continue;
+            }
+            next_slot = 0;
+        }
+
+        // Wait until the next slot is free (keeping the driver queue short for ~10ms response)
+        let wait_deadline = Instant::now() + Duration::from_millis(400);
+        let mut slot_ready = false;
+        loop {
+            let s = &slots[next_slot];
+            if !s.prepared || (unsafe { std::ptr::read_volatile(&s.hdr.dw_flags) } & WHDR_DONE) != 0 {
+                slot_ready = true;
+                break;
+            }
+            if Instant::now() >= wait_deadline {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        if !slot_ready {
+            // Audio endpoint stalled or switched — reset & reopen cleanly
+            unsafe { safe_close_waveout_slots(hwo, &mut slots) };
+            hwo = 0;
+            next_slot = 0;
+            continue;
+        }
+
+        // Absorb any newly arrived voices right before mixing this 10ms chunk
+        while let Ok(samples) = rx.try_recv() {
+            if !samples.is_empty() {
+                if voices.len() >= MAX_MIXER_VOICES {
+                    voices.remove(0);
+                }
+                voices.push(ActivePcmVoice { samples, cursor: 0 });
+                last_active_at = Instant::now();
+            }
+        }
+
+        let slot = &mut slots[next_slot];
+        if slot.prepared {
+            let unprep = unsafe {
+                waveOutUnprepareHeader(
+                    hwo,
+                    slot.hdr.as_mut() as *mut WaveHdr,
+                    std::mem::size_of::<WaveHdr>() as u32,
+                )
+            };
+            if unprep != 0 {
+                unsafe { safe_close_waveout_slots(hwo, &mut slots) };
+                hwo = 0;
+                next_slot = 0;
+                continue;
+            }
+            slot.prepared = false;
+        }
+
+        if voices.is_empty() {
+            slot.buf.fill(0);
+            silent_tail_chunks = silent_tail_chunks.saturating_sub(1);
+        } else {
+            for i in 0..CHUNK_SAMPLES {
+                let mut acc: i32 = 0;
+                for v in voices.iter_mut() {
+                    if v.cursor < v.samples.len() {
+                        acc += v.samples[v.cursor] as i32;
+                        v.cursor += 1;
+                    }
+                }
+                let sample = acc.clamp(-32767, 32767) as i16;
+                let le = sample.to_le_bytes();
+                slot.buf[i * 2] = le[0];
+                slot.buf[i * 2 + 1] = le[1];
+            }
+            voices.retain(|v| v.cursor < v.samples.len());
+            last_active_at = Instant::now();
+            if voices.is_empty() {
+                // Flush 2 short zero chunks so the driver drains cleanly without pop
+                silent_tail_chunks = 2;
+            }
+        }
+
+        slot.hdr.lp_data = slot.buf.as_mut_ptr();
+        slot.hdr.dw_buffer_length = CHUNK_BYTES as u32;
+        slot.hdr.dw_bytes_recorded = 0;
+        slot.hdr.dw_user = 0;
+        slot.hdr.dw_flags = 0;
+        slot.hdr.dw_loops = 0;
+        slot.hdr.lp_next = std::ptr::null_mut();
+        slot.hdr.reserved = 0;
+
+        let ok = unsafe {
+            if waveOutPrepareHeader(
+                hwo,
+                slot.hdr.as_mut() as *mut WaveHdr,
+                std::mem::size_of::<WaveHdr>() as u32,
+            ) == 0
+            {
+                slot.prepared = true;
+                let wrote = waveOutWrite(
+                    hwo,
+                    slot.hdr.as_mut() as *mut WaveHdr,
+                    std::mem::size_of::<WaveHdr>() as u32,
+                ) == 0;
+                if !wrote {
+                    slot.hdr.dw_flags |= WHDR_DONE;
+                }
+                wrote
+            } else {
+                false
+            }
+        };
+
+        if !ok {
+            unsafe { safe_close_waveout_slots(hwo, &mut slots) };
+            hwo = 0;
+            next_slot = 0;
+            continue;
+        }
+
+        next_slot = (next_slot + 1) % slots.len();
+    }
+
+    unsafe {
+        safe_close_waveout_slots(hwo, &mut slots);
+        CoUninitialize();
+    }
+}
 
 fn play_pcm_async(samples: Vec<i16>) {
     if samples.is_empty() {
         return;
     }
-    if ACTIVE_VOICES.load(Ordering::Relaxed) >= MAX_CONCURRENT_VOICES {
-        return;
-    }
-    ACTIVE_VOICES.fetch_add(1, Ordering::Relaxed);
-    if std::thread::Builder::new()
-        .name("gili-pcm-voice".to_string())
-        .spawn(move || {
-            let mut hwo: isize = 0;
-            let fmt = WaveFormatEx {
-                w_format_tag: WAVE_FORMAT_PCM,
-                n_channels: 1,
-                n_samples_per_sec: SAMPLE_RATE,
-                n_avg_bytes_per_sec: SAMPLE_RATE * 2,
-                n_block_align: 2,
-                w_bits_per_sample: 16,
-                cb_size: 0,
-            };
-            let mut raw_bytes: Vec<u8> = Vec::with_capacity(samples.len() * 2);
-            for s in &samples {
-                raw_bytes.extend_from_slice(&s.to_le_bytes());
-            }
-            unsafe {
-                if waveOutOpen(&mut hwo, WAVE_MAPPER, &fmt, 0, 0, 0) == 0 && hwo != 0 {
-                    let mut hdr = WaveHdr {
-                        lp_data: raw_bytes.as_mut_ptr(),
-                        dw_buffer_length: raw_bytes.len() as u32,
-                        dw_bytes_recorded: 0,
-                        dw_user: 0,
-                        dw_flags: 0,
-                        dw_loops: 0,
-                        lp_next: std::ptr::null_mut(),
-                        reserved: 0,
-                    };
-                    if waveOutPrepareHeader(hwo, &mut hdr, std::mem::size_of::<WaveHdr>() as u32) == 0
-                    {
-                        if waveOutWrite(hwo, &mut hdr, std::mem::size_of::<WaveHdr>() as u32) == 0 {
-                            let max_wait_ms = ((samples.len() as u64 * 1000) / SAMPLE_RATE as u64) + 350;
-                            let start = now_epoch_ms();
-                            while (std::ptr::read_volatile(&hdr.dw_flags) & WHDR_DONE) == 0 {
-                                if now_epoch_ms().saturating_sub(start) > max_wait_ms {
-                                    break;
-                                }
-                                std::thread::sleep(Duration::from_millis(8));
-                            }
-                        }
-                        let _ = waveOutUnprepareHeader(
-                            hwo,
-                            &mut hdr,
-                            std::mem::size_of::<WaveHdr>() as u32,
-                        );
-                    }
-                    let _ = waveOutClose(hwo);
-                }
-            }
-            ACTIVE_VOICES.fetch_sub(1, Ordering::Relaxed);
-        })
-        .is_err()
-    {
-        ACTIVE_VOICES.fetch_sub(1, Ordering::Relaxed);
-    }
+    let _ = pcm_mixer_sender().send(samples);
 }
 
 struct GlassBellNote {
@@ -469,7 +712,7 @@ pub fn play_volume_tick(level_0_100: u32) {
     }
     let now = now_epoch_ms();
     let prev = LAST_VOLUME_TICK_MS.load(Ordering::Relaxed);
-    if now.saturating_sub(prev) < 36 {
+    if now.saturating_sub(prev) < 12 {
         return;
     }
     LAST_VOLUME_TICK_MS.store(now, Ordering::Relaxed);
@@ -639,6 +882,9 @@ fn next_prng(seed: &mut u64) -> f32 {
 }
 
 fn run_ambient_mixer_loop() {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+    }
     let mut hwo: isize = 0;
     let fmt = WaveFormatEx {
         w_format_tag: WAVE_FORMAT_PCM,
@@ -651,35 +897,13 @@ fn run_ambient_mixer_loop() {
     };
 
     if unsafe { waveOutOpen(&mut hwo, WAVE_MAPPER, &fmt, 0, 0, 0) } != 0 || hwo == 0 {
+        unsafe { CoUninitialize() };
         AMBIENT_THREAD_RUNNING.store(false, Ordering::SeqCst);
         return;
     }
 
     const CHUNK_SAMPLES: usize = 4410; // 100ms chunks
-    let mut bufs: [Vec<u8>; 2] = [vec![0u8; CHUNK_SAMPLES * 2], vec![0u8; CHUNK_SAMPLES * 2]];
-    let mut hdrs: [WaveHdr; 2] = [
-        WaveHdr {
-            lp_data: std::ptr::null_mut(),
-            dw_buffer_length: (CHUNK_SAMPLES * 2) as u32,
-            dw_bytes_recorded: 0,
-            dw_user: 0,
-            dw_flags: WHDR_DONE,
-            dw_loops: 0,
-            lp_next: std::ptr::null_mut(),
-            reserved: 0,
-        },
-        WaveHdr {
-            lp_data: std::ptr::null_mut(),
-            dw_buffer_length: (CHUNK_SAMPLES * 2) as u32,
-            dw_bytes_recorded: 0,
-            dw_user: 0,
-            dw_flags: WHDR_DONE,
-            dw_loops: 0,
-            lp_next: std::ptr::null_mut(),
-            reserved: 0,
-        },
-    ];
-    let mut prepared = [false; 2];
+    let mut slots = [PcmSlot::new(CHUNK_SAMPLES * 2), PcmSlot::new(CHUNK_SAMPLES * 2)];
 
     let mut seed: u64 = 0x9E37_79B9_7F4A_7C15;
     let mut rain_b0 = 0.0f32;
@@ -712,17 +936,33 @@ fn run_ambient_mixer_loop() {
             .copied()
             .unwrap_or(0.0);
 
+        let mut device_stalled = false;
         unsafe {
-            while prepared[slot] && (std::ptr::read_volatile(&hdrs[slot].dw_flags) & WHDR_DONE) == 0 {
+            let mut waited_ms = 0u32;
+            while slots[slot].prepared
+                && (std::ptr::read_volatile(&slots[slot].hdr.dw_flags) & WHDR_DONE) == 0
+            {
+                if waited_ms >= 2500 {
+                    device_stalled = true;
+                    break;
+                }
                 std::thread::sleep(Duration::from_millis(10));
+                waited_ms += 10;
             }
-            if prepared[slot] {
-                let _ = waveOutUnprepareHeader(hwo, &mut hdrs[slot], std::mem::size_of::<WaveHdr>() as u32);
-                prepared[slot] = false;
+            if device_stalled {
+                break;
+            }
+            if slots[slot].prepared {
+                let _ = waveOutUnprepareHeader(
+                    hwo,
+                    slots[slot].hdr.as_mut() as *mut WaveHdr,
+                    std::mem::size_of::<WaveHdr>() as u32,
+                );
+                slots[slot].prepared = false;
             }
         }
 
-        let buf = &mut bufs[slot];
+        let buf = &mut slots[slot].buf;
         for i in 0..CHUNK_SAMPLES {
             let t = sample_clock as f32 / SAMPLE_RATE as f32;
             sample_clock = sample_clock.wrapping_add(1);
@@ -765,27 +1005,40 @@ fn run_ambient_mixer_loop() {
             buf[i * 2 + 1] = bytes[1];
         }
 
-        hdrs[slot].lp_data = bufs[slot].as_mut_ptr();
-        hdrs[slot].dw_buffer_length = (CHUNK_SAMPLES * 2) as u32;
-        hdrs[slot].dw_flags = 0;
+        slots[slot].hdr.lp_data = slots[slot].buf.as_mut_ptr();
+        slots[slot].hdr.dw_buffer_length = (CHUNK_SAMPLES * 2) as u32;
+        slots[slot].hdr.dw_flags = 0;
 
-        unsafe {
-            if waveOutPrepareHeader(hwo, &mut hdrs[slot], std::mem::size_of::<WaveHdr>() as u32) == 0 {
-                prepared[slot] = true;
-                let _ = waveOutWrite(hwo, &mut hdrs[slot], std::mem::size_of::<WaveHdr>() as u32);
+        let write_ok = unsafe {
+            if waveOutPrepareHeader(
+                hwo,
+                slots[slot].hdr.as_mut() as *mut WaveHdr,
+                std::mem::size_of::<WaveHdr>() as u32,
+            ) == 0
+            {
+                slots[slot].prepared = true;
+                let ok = waveOutWrite(
+                    hwo,
+                    slots[slot].hdr.as_mut() as *mut WaveHdr,
+                    std::mem::size_of::<WaveHdr>() as u32,
+                ) == 0;
+                if !ok {
+                    slots[slot].hdr.dw_flags |= WHDR_DONE;
+                }
+                ok
+            } else {
+                false
             }
+        };
+        if !write_ok {
+            break;
         }
         slot = 1 - slot;
     }
 
     unsafe {
-        let _ = waveOutReset(hwo);
-        for s in 0..2 {
-            if prepared[s] {
-                let _ = waveOutUnprepareHeader(hwo, &mut hdrs[s], std::mem::size_of::<WaveHdr>() as u32);
-            }
-        }
-        let _ = waveOutClose(hwo);
+        safe_close_waveout_slots(hwo, &mut slots);
+        CoUninitialize();
     }
     AMBIENT_THREAD_RUNNING.store(false, Ordering::SeqCst);
 }

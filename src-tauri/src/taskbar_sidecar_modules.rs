@@ -109,6 +109,7 @@ pub fn handle_sidecar_module_action(app: &AppHandle, val: &Value) {
                 "notifications": { "dndActive": next }
             }));
             crate::taskbar_sidecar_flyouts::handle_flyout_request_data(app.clone(), "quickSettings".to_string());
+            crate::taskbar_sidecar_flyouts::sync_notifications_to_all_surfaces();
             let _ = app.emit("taskbar-sidecar-module-action", val);
             return;
         }
@@ -163,6 +164,23 @@ fn build_focus_snapshot(dnd: bool) -> Value {
 
 pub(crate) fn push_focus_dnd_snapshot_now(dnd: bool) {
     merge_and_push_module_snapshots(&[build_focus_snapshot(dnd)]);
+}
+
+pub(crate) fn push_privacy_mic_snapshot_now(mic_muted: bool) {
+    let procs = crate::privacy::get_running_process_entries();
+    let (cam_on, _, _) = crate::privacy::check_cam_active_with_procs(&procs);
+    let (mic_on, _, _) = crate::privacy::check_mic_active_with_procs(&procs, true, false);
+    let mask = (if cam_on { 1 } else { 0 }) | (if mic_on { 2 } else { 0 });
+    merge_and_push_module_snapshots(&[json!({
+        "id": "privasi_kamera_mic",
+        "primaryText": if cam_on { "Cam ON" } else { "Cam" },
+        "secondaryText": if mic_on { "Mic ON" } else if mic_muted { "Mic Mute" } else { "Mic" },
+        "compactText": if cam_on || mic_on { "ON" } else { tr_os("Aman", "Safe") },
+        "badgeText": if mic_muted { "muted" } else { "" },
+        "activeIndex": mask,
+        "active": cam_on || mic_on,
+        "alert": cam_on || mic_on
+    })]);
 }
 
 fn format_rate_mbps(mbps: f32) -> String {
@@ -400,13 +418,21 @@ pub fn ensure_native_os_feeder_started() {
                     "bars": net_bars
                 }));
 
+                let sys_temp_is_f = crate::native_settings_sync::get_setting_str("opt_sys_temp_unit", "celsius")
+                    .eq_ignore_ascii_case("fahrenheit");
                 let gpu_temp = m.gpu_temp_c;
+                let gpu_temp_disp = if sys_temp_is_f {
+                    ((gpu_temp as f32) * 9.0 / 5.0 + 32.0).round() as i32
+                } else {
+                    gpu_temp as i32
+                };
+                let temp_unit = if sys_temp_is_f { "°F" } else { "°C" };
                 let gpu_pct = (m.gpu_usage / 100.0).clamp(0.02, 1.0);
                 batch.push(json!({
                     "id": "gpu_suhu",
-                    "primaryText": if gpu_temp > 0 { format!("{}°C", gpu_temp) } else { format!("{:.0}%", m.gpu_usage) },
+                    "primaryText": if gpu_temp > 0 { format!("{}{}", gpu_temp_disp, temp_unit) } else { format!("{:.0}%", m.gpu_usage) },
                     "secondaryText": format!("GPU {:.0}%", m.gpu_usage.clamp(0.0, 100.0)),
-                    "compactText": if gpu_temp > 0 { format!("{}°", gpu_temp) } else { format!("{:.0}%", m.gpu_usage) },
+                    "compactText": if gpu_temp > 0 { format!("{}°", gpu_temp_disp) } else { format!("{:.0}%", m.gpu_usage) },
                     "progress": gpu_pct
                 }));
 

@@ -1,4 +1,5 @@
 pub mod audio_fft;
+pub mod football_provider;
 pub mod ical_provider;
 pub mod local_stores;
 pub mod network_providers;
@@ -154,5 +155,6 @@ pub struct WidgetDataHub {
     pub countdowns: Vec<local_stores::CountdownMoment>,
     pub snippets: Vec<local_stores::QuickSnippetItem>,
     pub world_clocks: Vec<local_stores::WorldClockZone>,
+    pub calendar_month_offsets: std::collections::HashMap<String, i32>,
     pub mascot_poke_count: u64,
 }

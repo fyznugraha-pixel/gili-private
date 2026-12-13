@@ -33,13 +33,60 @@ pub fn first_weekday_of_month(year: i32, month: u32) -> u32 {
     ((y + y / 4 - y / 100 + y / 400 + OFFSETS[m_idx] + 1).rem_euclid(7)) as u32
 }
 
+fn shift_year_month(year: i32, month: u32, offset: i32) -> (i32, u32) {
+    let total = year * 12 + (month as i32 - 1) + offset;
+    let ny = total.div_euclid(12);
+    let nm = (total.rem_euclid(12) + 1) as u32;
+    (ny, nm)
+}
+
+fn push_month_nav_buttons(
+    ctx: &WidgetBuildCtx<'_>,
+    nodes: &mut Vec<SceneNode>,
+    right_edge: f32,
+    y: f32,
+    h: f32,
+    slot_id: &str,
+) {
+    let bw = 18.0_f32;
+    let bh = h.min(18.0).max(15.0);
+    let by = y + (h - bh) * 0.5;
+    let next_x = right_edge - bw;
+    let prev_x = next_x - bw - 4.0;
+    let pill_stroke = ctx.pal.inner_border.map(|b| (b.with_alpha(b.a * 0.55), 0.7));
+
+    for (x, glyph, act) in [
+        (prev_x, "<", format!("cal_month_prev:{slot_id}")),
+        (next_x, ">", format!("cal_month_next:{slot_id}")),
+    ] {
+        let rc = RectF::new(x, by, bw, bh);
+        nodes.push(SceneNode::RoundedRect {
+            rect: rc,
+            radius: 5.5,
+            smoothing: 0.4,
+            fill: Some(ctx.pal.surface_chip),
+            stroke: pill_stroke,
+            interactive_action: Some(act),
+        });
+        nodes.push(text_node(
+            RectF::new(x, by - 0.5, bw, bh),
+            glyph,
+            10.5,
+            700,
+            ctx.pal.secondary,
+            TextAlign::Center,
+            false,
+        ));
+    }
+}
+
 fn push_month_grid_nodes(
     ctx: &WidgetBuildCtx<'_>,
     nodes: &mut Vec<SceneNode>,
     grid_rect: RectF,
     year: i32,
     month: u32,
-    today: u32,
+    today_opt: Option<u32>,
     mark_events: bool,
 ) {
     let total_days = days_in_month(year, month);
@@ -105,7 +152,7 @@ fn push_month_grid_nodes(
         let cx = grid_rect.x + col as f32 * col_w;
         let cy = grid_rect.y + row as f32 * row_h;
 
-        let is_today = d == today;
+        let is_today = today_opt == Some(d);
         let is_sunday = col == 0;
         let cur_fs = if is_today { day_fs + 1.4 } else { day_fs };
         let day_box_h = (cur_fs * 1.35).min(row_h);
@@ -134,19 +181,13 @@ fn push_month_grid_nodes(
             && (!ctx.hub.frontend.events.is_empty() || !ctx.hub.ical_calendar.events.is_empty())
         {
             let full_key = format!("{:04}-{:02}-{:02}", year, month, d);
-            let day_suffix = format!("-{:02}-{:02}", month, d);
             let has_ev = ctx
                 .hub
                 .frontend
                 .events
                 .iter()
                 .chain(ctx.hub.ical_calendar.events.iter())
-                .any(|ev| {
-                    ev.date_key
-                        .as_deref()
-                        .map(|k| k == full_key || k.ends_with(&day_suffix))
-                        .unwrap_or(false)
-                });
+                .any(|ev| ev.date_key.as_deref() == Some(full_key.as_str()));
             if has_ev {
                 nodes.push(SceneNode::RoundedRect {
                     rect: RectF::new(cx + col_w * 0.5 - 1.5, cy + row_h - 3.5, 3.0, 3.0),
@@ -182,25 +223,34 @@ fn format_agenda_time(ev: &AgendaItem, today_key: &str, en: bool) -> String {
 
 fn merged_calendar_agenda(
     ctx: &WidgetBuildCtx<'_>,
-    year: i32,
-    month: u32,
-    day: u32,
+    view_year: i32,
+    view_month: u32,
+    today_ymd: (i32, u32, u32),
+    viewing_current_month: bool,
     en: bool,
 ) -> Vec<AgendaItem> {
-    if ctx.hub.ical_calendar.events.is_empty() {
-        return ctx.hub.frontend.events.clone();
-    }
-    let today_key = format!("{:04}-{:02}-{:02}", year, month, day);
+    let today_key = format!("{:04}-{:02}-{:02}", today_ymd.0, today_ymd.1, today_ymd.2);
+    let month_prefix = format!("{:04}-{:02}-", view_year, view_month);
     let mut rows: Vec<(String, String, AgendaItem)> = Vec::new();
 
-    for ev in &ctx.hub.frontend.events {
+    for ev in ctx
+        .hub
+        .frontend
+        .events
+        .iter()
+        .chain(ctx.hub.ical_calendar.events.iter())
+    {
         let dk = ev
             .date_key
             .as_deref()
             .filter(|k| !k.trim().is_empty())
             .unwrap_or(&today_key)
             .to_string();
-        if dk < today_key {
+        if viewing_current_month {
+            if dk < today_key {
+                continue;
+            }
+        } else if !dk.starts_with(&month_prefix) {
             continue;
         }
         let sort_t = if ev.time == "all_day" {
@@ -213,28 +263,135 @@ fn merged_calendar_agenda(
         rows.push((dk, sort_t, item));
     }
 
-    for ev in &ctx.hub.ical_calendar.events {
-        let Some(dk) = ev.date_key.as_deref() else {
-            continue;
-        };
-        if dk < today_key.as_str() {
-            continue;
-        }
-        let sort_t = if ev.time == "all_day" {
-            "00:00".to_string()
-        } else {
-            ev.time.clone()
-        };
-        let mut item = ev.clone();
-        item.time = format_agenda_time(ev, &today_key, en);
-        rows.push((dk.to_string(), sort_t, item));
-    }
-
     rows.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
     rows.into_iter().map(|(_, _, item)| item).collect()
 }
 
+fn push_agenda_cards(
+    ctx: &WidgetBuildCtx<'_>,
+    nodes: &mut Vec<SceneNode>,
+    area: RectF,
+    events: &[AgendaItem],
+    max_items: usize,
+    compact_rows: bool,
+    viewing_current: bool,
+    en: bool,
+) {
+    if events.is_empty() {
+        nodes.push(text_node(
+            RectF::new(area.x, area.y + 8.0, area.w, 36.0),
+            if viewing_current {
+                if en {
+                    "No events. Tap to add in Gili."
+                } else {
+                    "Agenda kosong. Ketuk untuk menambah di Gili."
+                }
+            } else if en {
+                "No events in this month."
+            } else {
+                "Belum ada agenda di bulan ini."
+            },
+            11.5,
+            400,
+            ctx.pal.secondary,
+            TextAlign::Left,
+            false,
+        ));
+        return;
+    }
+
+    let row_h = if compact_rows { 24.0_f32 } else { 30.0_f32 };
+    let row_gap = if compact_rows { 3.5_f32 } else { 4.0_f32 };
+    let stride = row_h + row_gap;
+    let pill_stroke = ctx.pal.inner_border.map(|b| (b.with_alpha(b.a * 0.55), 0.7));
+    let mut rendered = 0usize;
+
+    for (i, ev) in events.iter().take(max_items).enumerate() {
+        let y = area.y + i as f32 * stride;
+        let reserve_more = if events.len() > i + 1 { 15.0 } else { 0.0 };
+        if y + row_h + reserve_more > area.y + area.h {
+            break;
+        }
+        nodes.push(SceneNode::RoundedRect {
+            rect: RectF::new(area.x, y, area.w, row_h),
+            radius: if compact_rows { 8.0 } else { 10.0 },
+            smoothing: 0.60,
+            fill: Some(ctx.pal.surface_chip),
+            stroke: pill_stroke,
+            interactive_action: None,
+        });
+        nodes.push(SceneNode::Line {
+            x1: area.x + 6.5,
+            y1: y + 5.0,
+            x2: area.x + 6.5,
+            y2: y + row_h - 5.0,
+            color: ctx.pal.accent,
+            width: 2.3,
+        });
+        if compact_rows {
+            let time_w = (area.w * 0.36).clamp(44.0, 74.0);
+            nodes.push(crate::widgets::text_node_line(
+                RectF::new(area.x + 12.5, y + 4.5, (area.w - time_w - 18.0).max(30.0), 15.0),
+                &ev.title,
+                10.8,
+                600,
+                ctx.pal.primary,
+                TextAlign::Left,
+                false,
+            ));
+            nodes.push(crate::widgets::text_node_line(
+                RectF::new(area.x + area.w - time_w - 6.0, y + 5.0, time_w, 14.0),
+                &ev.time,
+                9.2,
+                500,
+                ctx.pal.secondary,
+                TextAlign::Right,
+                true,
+            ));
+        } else {
+            nodes.push(crate::widgets::text_node_line(
+                RectF::new(area.x + 14.0, y + 2.0, area.w - 20.0, 15.0),
+                &ev.title,
+                11.8,
+                600,
+                ctx.pal.primary,
+                TextAlign::Left,
+                false,
+            ));
+            nodes.push(crate::widgets::text_node_line(
+                RectF::new(area.x + 14.0, y + 16.0, area.w - 20.0, 13.0),
+                &ev.time,
+                9.8,
+                500,
+                ctx.pal.secondary,
+                TextAlign::Left,
+                true,
+            ));
+        }
+        rendered += 1;
+    }
+
+    if events.len() > rendered {
+        let more_y = (area.y + rendered as f32 * stride).min(area.y + area.h - 14.0);
+        let rem = events.len() - rendered;
+        nodes.push(crate::widgets::text_node_line(
+            RectF::new(area.x + 2.0, more_y, area.w - 4.0, 14.0),
+            if en {
+                format!("+{rem} more events")
+            } else {
+                format!("+{rem} agenda lainnya")
+            },
+            9.5,
+            600,
+            ctx.pal.accent,
+            TextAlign::Left,
+            false,
+        ));
+    }
+}
+
 /// 1. Kalender multi-tipe (Bulan Minimalis, Bulan + Judul, Tanggal Fokus, Tanggal + Agenda)
+///    Mendukung navigasi bulan (< >) dan 3 tingkat detail (compact / standard / detailed).
 pub fn build_calendar_agenda(ctx: &WidgetBuildCtx<'_>) -> Vec<SceneNode> {
     let inner = ctx.frame.inset(16.0);
     let (year, month, day, _, _, _, dow) = local_datetime_parts();
@@ -245,7 +402,34 @@ pub fn build_calendar_agenda(ctx: &WidgetBuildCtx<'_>) -> Vec<SceneNode> {
         .get("calendar_style")
         .and_then(|v| v.as_str())
         .unwrap_or("bulan_minimal");
-    let events = merged_calendar_agenda(ctx, year, month, day, en_lang);
+    let detail = ctx
+        .instance
+        .settings
+        .get("calendar_detail")
+        .and_then(|v| v.as_str())
+        .unwrap_or("standard");
+    let is_compact_detail = detail == "compact";
+    let is_detailed = detail == "detailed";
+
+    let month_offset = ctx
+        .hub
+        .calendar_month_offsets
+        .get(&ctx.instance.instance_id)
+        .copied()
+        .unwrap_or(0)
+        .clamp(-12, 12);
+    let (view_year, view_month) = shift_year_month(year, month, month_offset);
+    let viewing_current = month_offset == 0;
+    let today_opt = if viewing_current { Some(day) } else { None };
+    let events = merged_calendar_agenda(
+        ctx,
+        view_year,
+        view_month,
+        (year, month, day),
+        viewing_current,
+        en_lang,
+    );
+    let show_dots = !is_compact_detail;
     let is_sunday_today = dow == 0;
     let sunday_red = if crate::contrast::relative_luminance(ctx.pal.primary) > 0.45 {
         crate::config::RgbaColor::new(0xF8, 0x71, 0x71, 1.0)
@@ -253,15 +437,15 @@ pub fn build_calendar_agenda(ctx: &WidgetBuildCtx<'_>) -> Vec<SceneNode> {
         crate::config::RgbaColor::new(0xC8, 0x1E, 0x1E, 1.0)
     };
     let mut nodes = Vec::new();
+    let slot_id = &ctx.instance.instance_id;
 
     match style {
         "bulan_minimal" => {
             if ctx.size == WidgetSize::Medium {
-                let en = is_english(ctx);
                 let left_w = (inner.w * 0.34).clamp(74.0, 108.0);
                 nodes.push(text_node(
                     RectF::new(inner.x, inner.y + 4.0, left_w, 16.0),
-                    localized_day_name(dow, en).to_uppercase(),
+                    localized_day_name(dow, en_lang).to_uppercase(),
                     10.5,
                     600,
                     if is_sunday_today {
@@ -285,61 +469,162 @@ pub fn build_calendar_agenda(ctx: &WidgetBuildCtx<'_>) -> Vec<SceneNode> {
                     TextAlign::Left,
                     true,
                 ));
+                nodes.push(SceneNode::RoundedRect {
+                    rect: RectF::new(inner.x, inner.y + 64.0, left_w, 20.0),
+                    radius: 5.0,
+                    smoothing: 0.2,
+                    fill: None,
+                    stroke: None,
+                    interactive_action: (!viewing_current)
+                        .then(|| format!("cal_month_today:{slot_id}")),
+                });
                 nodes.push(text_node(
                     RectF::new(inner.x, inner.y + 66.0, left_w, 18.0),
-                    localized_month_name(month, en),
+                    if viewing_current {
+                        localized_month_name(view_month, en_lang).to_string()
+                    } else {
+                        format!("{} {}", localized_short_month_name(view_month, en_lang), view_year)
+                    },
                     11.5,
-                    500,
-                    ctx.pal.secondary,
+                    600,
+                    if viewing_current { ctx.pal.secondary } else { ctx.pal.accent },
                     TextAlign::Left,
                     false,
                 ));
+                if is_detailed {
+                    nodes.push(text_node(
+                        RectF::new(inner.x, inner.y + 85.0, left_w, 15.0),
+                        if en_lang {
+                            format!("{} events", events.len())
+                        } else {
+                            format!("{} agenda", events.len())
+                        },
+                        9.8,
+                        600,
+                        ctx.pal.accent,
+                        TextAlign::Left,
+                        true,
+                    ));
+                }
+                push_month_nav_buttons(ctx, &mut nodes, inner.x + 42.0, inner.y + inner.h - 20.0, 18.0, slot_id);
                 let grid_x = inner.x + left_w + 6.0;
                 let grid_rect = RectF::new(grid_x, inner.y, inner.w - left_w - 6.0, inner.h);
-                push_month_grid_nodes(ctx, &mut nodes, grid_rect, year, month, day, false);
+                push_month_grid_nodes(ctx, &mut nodes, grid_rect, view_year, view_month, today_opt, show_dots);
             } else {
-                let grid_pad = if ctx.size == WidgetSize::Large {
-                    6.0
+                let grid_pad = if ctx.size == WidgetSize::Large { 6.0 } else { 0.0 };
+                let grid_h = if ctx.size == WidgetSize::Large && is_detailed {
+                    inner.h * 0.60
                 } else {
-                    0.0
+                    inner.h
                 };
                 push_month_grid_nodes(
                     ctx,
                     &mut nodes,
-                    inner.inset(grid_pad),
-                    year,
-                    month,
-                    day,
-                    false,
+                    RectF::new(inner.x + grid_pad, inner.y + grid_pad, inner.w - grid_pad * 2.0, grid_h - grid_pad),
+                    view_year,
+                    view_month,
+                    today_opt,
+                    show_dots,
                 );
+                if ctx.size == WidgetSize::Large && is_detailed {
+                    let ag_top = inner.y + grid_h + 6.0;
+                    push_agenda_cards(
+                        ctx,
+                        &mut nodes,
+                        RectF::new(inner.x, ag_top, inner.w, (inner.y + inner.h - ag_top).max(28.0)),
+                        &events,
+                        4,
+                        true,
+                        viewing_current,
+                        en_lang,
+                    );
+                }
             }
         }
         "bulan_header" => {
-            let head_h = if inner.h < 120.0 { 18.0 } else { 24.0 };
-            let en = is_english(ctx);
+            let head_h = if inner.h < 120.0 { 18.0 } else { 22.0 };
+            let nav_reserve = if ctx.size == WidgetSize::Small { 42.0 } else { 46.0 };
+            let title_rc = RectF::new(inner.x + 2.0, inner.y, (inner.w - nav_reserve - 4.0).max(50.0), head_h);
+            if !viewing_current {
+                nodes.push(SceneNode::RoundedRect {
+                    rect: title_rc,
+                    radius: 5.0,
+                    smoothing: 0.2,
+                    fill: None,
+                    stroke: None,
+                    interactive_action: Some(format!("cal_month_today:{slot_id}")),
+                });
+            }
             nodes.push(text_node(
-                RectF::new(inner.x + 2.0, inner.y, inner.w - 4.0, head_h),
-                format!("{} {}", localized_month_name(month, en), year),
-                if ctx.size == WidgetSize::Large {
-                    16.0
-                } else {
-                    12.5
-                },
+                title_rc,
+                format!("{} {}", localized_month_name(view_month, en_lang), view_year),
+                if ctx.size == WidgetSize::Large { 15.5 } else { 12.2 },
                 700,
-                ctx.pal.primary,
+                if viewing_current { ctx.pal.primary } else { ctx.pal.accent },
                 TextAlign::Left,
                 false,
             ));
-            let grid_rect = RectF::new(
-                inner.x,
-                inner.y + head_h + 2.0,
-                inner.w,
-                (inner.h - head_h - 2.0).max(40.0),
-            );
-            push_month_grid_nodes(ctx, &mut nodes, grid_rect, year, month, day, true);
+            push_month_nav_buttons(ctx, &mut nodes, inner.x + inner.w, inner.y, head_h, slot_id);
+
+            let body_top = inner.y + head_h + 3.0;
+            let body_h = (inner.h - head_h - 3.0).max(40.0);
+            if is_detailed && ctx.size == WidgetSize::Medium {
+                let grid_w = inner.w * 0.52;
+                push_month_grid_nodes(
+                    ctx,
+                    &mut nodes,
+                    RectF::new(inner.x, body_top, grid_w, body_h),
+                    view_year,
+                    view_month,
+                    today_opt,
+                    true,
+                );
+                let ag_x = inner.x + grid_w + 8.0;
+                push_agenda_cards(
+                    ctx,
+                    &mut nodes,
+                    RectF::new(ag_x, body_top + 2.0, (inner.w - grid_w - 8.0).max(60.0), body_h - 2.0),
+                    &events,
+                    4,
+                    true,
+                    viewing_current,
+                    en_lang,
+                );
+            } else if is_detailed && ctx.size == WidgetSize::Large {
+                let grid_h = body_h * 0.58;
+                push_month_grid_nodes(
+                    ctx,
+                    &mut nodes,
+                    RectF::new(inner.x, body_top, inner.w, grid_h),
+                    view_year,
+                    view_month,
+                    today_opt,
+                    true,
+                );
+                let ag_top = body_top + grid_h + 6.0;
+                push_agenda_cards(
+                    ctx,
+                    &mut nodes,
+                    RectF::new(inner.x, ag_top, inner.w, (body_top + body_h - ag_top).max(30.0)),
+                    &events,
+                    5,
+                    true,
+                    viewing_current,
+                    en_lang,
+                );
+            } else {
+                push_month_grid_nodes(
+                    ctx,
+                    &mut nodes,
+                    RectF::new(inner.x, body_top, inner.w, body_h),
+                    view_year,
+                    view_month,
+                    today_opt,
+                    show_dots,
+                );
+            }
         }
         "tanggal_fokus" => {
-            let en = is_english(ctx);
             let big_num_fs = if ctx.size == WidgetSize::Large {
                 92.0
             } else if inner.h < 120.0 {
@@ -349,7 +634,7 @@ pub fn build_calendar_agenda(ctx: &WidgetBuildCtx<'_>) -> Vec<SceneNode> {
             };
             nodes.push(text_node(
                 RectF::new(inner.x, inner.y + 4.0, inner.w, 18.0),
-                localized_day_name(dow, en).to_uppercase(),
+                localized_day_name(dow, en_lang).to_uppercase(),
                 12.0,
                 600,
                 if is_sunday_today {
@@ -373,10 +658,20 @@ pub fn build_calendar_agenda(ctx: &WidgetBuildCtx<'_>) -> Vec<SceneNode> {
                 TextAlign::Center,
                 true,
             ));
-            nodes.push(text_node(
+            let footer_text = if is_detailed && !events.is_empty() {
+                format!(
+                    "{} {} . {}",
+                    localized_short_month_name(month, en_lang),
+                    year,
+                    events[0].title
+                )
+            } else {
+                format!("{} {}", localized_month_name(month, en_lang), year)
+            };
+            nodes.push(crate::widgets::text_node_line(
                 RectF::new(inner.x, inner.y + inner.h - 20.0, inner.w, 18.0),
-                format!("{} {}", localized_month_name(month, en), year),
-                12.5,
+                footer_text,
+                12.0,
                 500,
                 ctx.pal.secondary,
                 TextAlign::Center,
@@ -384,23 +679,32 @@ pub fn build_calendar_agenda(ctx: &WidgetBuildCtx<'_>) -> Vec<SceneNode> {
             ));
         }
         _ => {
-            let en = is_english(ctx);
             let header_w = if ctx.size == WidgetSize::Small {
                 inner.w
             } else {
                 inner.w * 0.40
             };
-            // "tanggal_agenda": Tanggal & daftar agenda dari modul Kalender Gili
+            // "tanggal_agenda": Tanggal & daftar agenda dari modul Kalender + Google iCal
             nodes.push(crate::widgets::text_node_line(
                 RectF::new(inner.x, inner.y, header_w, 16.0),
-                format!(
-                    "{}, {}",
-                    localized_day_name(dow, en).to_uppercase(),
-                    localized_month_name(month, en).to_uppercase()
-                ),
+                if viewing_current {
+                    format!(
+                        "{}, {}",
+                        localized_day_name(dow, en_lang).to_uppercase(),
+                        localized_month_name(month, en_lang).to_uppercase()
+                    )
+                } else {
+                    format!(
+                        "{} {}",
+                        localized_month_name(view_month, en_lang).to_uppercase(),
+                        view_year
+                    )
+                },
                 11.0,
                 600,
-                if is_sunday_today {
+                if !viewing_current {
+                    ctx.pal.accent
+                } else if is_sunday_today {
                     sunday_red
                 } else {
                     ctx.pal.secondary
@@ -408,45 +712,96 @@ pub fn build_calendar_agenda(ctx: &WidgetBuildCtx<'_>) -> Vec<SceneNode> {
                 TextAlign::Left,
                 false,
             ));
-            nodes.push(text_node(
-                RectF::new(inner.x, inner.y + 15.0, 72.0, 44.0),
-                format!("{}", day),
-                if inner.h < 120.0 { 32.0 } else { 38.0 },
-                700,
-                if is_sunday_today {
-                    sunday_red
-                } else {
-                    ctx.pal.primary
-                },
-                TextAlign::Left,
-                true,
-            ));
+            if viewing_current {
+                nodes.push(text_node(
+                    RectF::new(inner.x, inner.y + 15.0, 72.0, 44.0),
+                    format!("{}", day),
+                    if inner.h < 120.0 { 32.0 } else { 38.0 },
+                    700,
+                    if is_sunday_today {
+                        sunday_red
+                    } else {
+                        ctx.pal.primary
+                    },
+                    TextAlign::Left,
+                    true,
+                ));
+            } else {
+                let back_rc = RectF::new(inner.x, inner.y + 18.0, header_w.min(96.0), 22.0);
+                nodes.push(SceneNode::RoundedRect {
+                    rect: back_rc,
+                    radius: 8.0,
+                    smoothing: 0.4,
+                    fill: Some(ctx.pal.surface_chip),
+                    stroke: None,
+                    interactive_action: Some(format!("cal_month_today:{slot_id}")),
+                });
+                nodes.push(text_node(
+                    back_rc,
+                    if en_lang { "Today" } else { "Hari ini" },
+                    10.5,
+                    600,
+                    ctx.pal.accent,
+                    TextAlign::Center,
+                    false,
+                ));
+            }
 
             match ctx.size {
                 WidgetSize::Small => {
                     if let Some(ev) = events.first() {
-                        nodes.push(crate::widgets::text_node_line(
-                            RectF::new(inner.x, inner.y + inner.h - 38.0, inner.w, 16.0),
-                            &ev.time,
-                            11.0,
-                            600,
-                            ctx.pal.secondary,
-                            TextAlign::Left,
-                            true,
-                        ));
-                        nodes.push(crate::widgets::text_node_line(
-                            RectF::new(inner.x, inner.y + inner.h - 22.0, inner.w, 20.0),
-                            &ev.title,
-                            12.5,
-                            600,
-                            ctx.pal.primary,
-                            TextAlign::Left,
-                            false,
-                        ));
+                        if is_detailed && events.len() > 1 {
+                            nodes.push(crate::widgets::text_node_line(
+                                RectF::new(inner.x, inner.y + inner.h - 46.0, inner.w, 14.0),
+                                format!("{} . +{}", ev.time, events.len() - 1),
+                                10.2,
+                                600,
+                                ctx.pal.accent,
+                                TextAlign::Left,
+                                true,
+                            ));
+                            nodes.push(crate::widgets::text_node_line(
+                                RectF::new(inner.x, inner.y + inner.h - 32.0, inner.w, 16.0),
+                                &ev.title,
+                                11.8,
+                                600,
+                                ctx.pal.primary,
+                                TextAlign::Left,
+                                false,
+                            ));
+                            nodes.push(crate::widgets::text_node_line(
+                                RectF::new(inner.x, inner.y + inner.h - 16.0, inner.w, 15.0),
+                                &events[1].title,
+                                10.5,
+                                500,
+                                ctx.pal.secondary,
+                                TextAlign::Left,
+                                false,
+                            ));
+                        } else {
+                            nodes.push(crate::widgets::text_node_line(
+                                RectF::new(inner.x, inner.y + inner.h - 38.0, inner.w, 16.0),
+                                &ev.time,
+                                11.0,
+                                600,
+                                ctx.pal.secondary,
+                                TextAlign::Left,
+                                true,
+                            ));
+                            nodes.push(crate::widgets::text_node_line(
+                                RectF::new(inner.x, inner.y + inner.h - 22.0, inner.w, 20.0),
+                                &ev.title,
+                                12.5,
+                                600,
+                                ctx.pal.primary,
+                                TextAlign::Left,
+                                false,
+                            ));
+                        }
                     } else {
                         nodes.push(text_node(
                             RectF::new(inner.x, inner.y + inner.h - 28.0, inner.w, 26.0),
-                            if en {
+                            if en_lang {
                                 "No events today"
                             } else {
                                 "Tidak ada agenda hari ini"
@@ -462,87 +817,67 @@ pub fn build_calendar_agenda(ctx: &WidgetBuildCtx<'_>) -> Vec<SceneNode> {
                 WidgetSize::Medium | WidgetSize::Large => {
                     let right_x = inner.x + inner.w * 0.42;
                     let right_w = inner.w * 0.58;
-                    nodes.push(crate::widgets::text_node_line(
-                        RectF::new(inner.x, inner.y + 56.0, inner.w * 0.38, 18.0),
-                        format!("{} {}", localized_month_name(month, en), year),
-                        11.5,
-                        500,
-                        ctx.pal.secondary,
-                        TextAlign::Left,
-                        false,
-                    ));
-
-                    if events.is_empty() {
-                        nodes.push(text_node(
-                            RectF::new(right_x, inner.y + 18.0, right_w, 36.0),
-                            if en {
-                                "No events. Tap to add in Gili."
-                            } else {
-                                "Agenda kosong. Ketuk untuk menambah di Gili."
-                            },
-                            12.0,
-                            400,
+                    if viewing_current {
+                        nodes.push(crate::widgets::text_node_line(
+                            RectF::new(inner.x, inner.y + 56.0, inner.w * 0.38, 18.0),
+                            format!("{} {}", localized_month_name(view_month, en_lang), view_year),
+                            11.5,
+                            500,
                             ctx.pal.secondary,
                             TextAlign::Left,
                             false,
                         ));
-                    } else {
-                        let max_items = if ctx.size == WidgetSize::Large { 6 } else { 3 };
-                        let pill_stroke = ctx
-                            .pal
-                            .inner_border
-                            .map(|b| (b.with_alpha(b.a * 0.55), 0.7));
-                        for (i, ev) in events.iter().take(max_items).enumerate() {
-                            let y = inner.y + 8.0 + i as f32 * 34.0;
-                            if y + 30.0 > inner.y + inner.h {
-                                break;
-                            }
-                            nodes.push(SceneNode::RoundedRect {
-                                rect: RectF::new(right_x, y, right_w, 30.0),
-                                radius: 10.0,
-                                smoothing: 0.60,
-                                fill: Some(ctx.pal.surface_chip),
-                                stroke: pill_stroke,
-                                interactive_action: None,
-                            });
-                            nodes.push(SceneNode::Line {
-                                x1: right_x + 7.0,
-                                y1: y + 6.0,
-                                x2: right_x + 7.0,
-                                y2: y + 24.0,
-                                color: ctx.pal.accent,
-                                width: 2.5,
-                            });
-                            nodes.push(crate::widgets::text_node_line(
-                                RectF::new(right_x + 14.0, y + 2.0, right_w - 20.0, 15.0),
-                                &ev.title,
-                                12.0,
-                                600,
-                                ctx.pal.primary,
-                                TextAlign::Left,
-                                false,
-                            ));
-                            nodes.push(crate::widgets::text_node_line(
-                                RectF::new(right_x + 14.0, y + 16.0, right_w - 20.0, 13.0),
-                                &ev.time,
-                                10.0,
-                                500,
-                                ctx.pal.secondary,
-                                TextAlign::Left,
-                                true,
-                            ));
-                        }
                     }
+                    let nav_y = if ctx.size == WidgetSize::Large {
+                        inner.y + 76.0
+                    } else {
+                        inner.y + inner.h - 20.0
+                    };
+                    push_month_nav_buttons(ctx, &mut nodes, inner.x + 42.0, nav_y, 18.0, slot_id);
+                    if is_detailed {
+                        nodes.push(text_node(
+                            RectF::new(inner.x + 48.0, nav_y + 1.0, (right_x - inner.x - 54.0).max(40.0), 16.0),
+                            if en_lang {
+                                format!("{} total", events.len())
+                            } else {
+                                format!("{} agenda", events.len())
+                            },
+                            9.6,
+                            600,
+                            ctx.pal.accent,
+                            TextAlign::Left,
+                            true,
+                        ));
+                    }
+
+                    let max_items = match (ctx.size, is_compact_detail, is_detailed) {
+                        (WidgetSize::Large, true, _) => 4,
+                        (WidgetSize::Large, _, true) => 8,
+                        (WidgetSize::Large, _, _) => 6,
+                        (_, true, _) => 2,
+                        (_, _, true) => 4,
+                        _ => 3,
+                    };
+                    push_agenda_cards(
+                        ctx,
+                        &mut nodes,
+                        RectF::new(right_x, inner.y + 4.0, right_w, (inner.h - 4.0).max(40.0)),
+                        &events,
+                        max_items,
+                        is_detailed,
+                        viewing_current,
+                        en_lang,
+                    );
 
                     if ctx.size == WidgetSize::Large {
                         let max_left_w = (right_x - inner.x - 10.0).max(96.0);
                         let grid_rect = RectF::new(
                             inner.x,
-                            inner.y + 88.0,
+                            inner.y + 100.0,
                             (inner.w * 0.39).min(max_left_w),
-                            (inner.h - 90.0).max(96.0),
+                            (inner.h - 102.0).max(96.0),
                         );
-                        push_month_grid_nodes(ctx, &mut nodes, grid_rect, year, month, day, false);
+                        push_month_grid_nodes(ctx, &mut nodes, grid_rect, view_year, view_month, today_opt, show_dots);
                     }
                 }
             }

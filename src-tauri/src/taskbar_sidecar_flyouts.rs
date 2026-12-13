@@ -626,6 +626,19 @@ pub fn handle_flyout_request_data(app: AppHandle, target: String) {
                     }),
                 );
             }
+            "module:kalender_mini" | "kalender_mini" => {
+                if let Ok(payload) = tauri::async_runtime::spawn_blocking(
+                    crate::calendar_holidays::build_mini_calendar_payload_current,
+                )
+                .await
+                {
+                    crate::taskbar_sidecar::send_flyout_data(
+                        "module:kalender_mini",
+                        &json!({ "miniCalendar": payload }),
+                    );
+                    crate::taskbar_native_feeder::push_stateful_module_snapshots_now();
+                }
+            }
             _ => {}
         }
     });
@@ -743,6 +756,7 @@ pub fn handle_flyout_action(app: AppHandle, val: Value) {
                 crate::taskbar_sidecar_notch::push_notch_sidecar_data(json!({
                     "mixer": { "micMuted": flag }
                 }));
+                crate::taskbar_sidecar_modules::push_privacy_mic_snapshot_now(flag);
             }
             ("volume", "set_app_volume") => {
                 crate::sidecar_set_app_volume(pid, value as f32, (!extra.is_empty()).then_some(extra));
@@ -758,15 +772,18 @@ pub fn handle_flyout_action(app: AppHandle, val: Value) {
             }
             ("quickSettings", "toggle_wifi") => {
                 let _ = crate::connectivity::toggle_wifi(flag).await;
-                handle_flyout_request_data(app, "quickSettings".to_string());
+                handle_flyout_request_data(app.clone(), "quickSettings".to_string());
+                crate::taskbar_sidecar_notch::spawn_push_notch_os_data(app, "control".to_string());
             }
             ("quickSettings", "connect_wifi") => {
                 let _ = crate::connectivity::connect_wifi(id).await;
-                handle_flyout_request_data(app, "quickSettings".to_string());
+                handle_flyout_request_data(app.clone(), "quickSettings".to_string());
+                crate::taskbar_sidecar_notch::spawn_push_notch_os_data(app, "control".to_string());
             }
             ("quickSettings", "toggle_bluetooth") => {
                 let _ = crate::connectivity::toggle_bluetooth(flag).await;
-                handle_flyout_request_data(app, "quickSettings".to_string());
+                handle_flyout_request_data(app.clone(), "quickSettings".to_string());
+                crate::taskbar_sidecar_notch::spawn_push_notch_os_data(app, "control".to_string());
             }
             ("quickSettings", "toggle_bt_device") => {
                 crate::system_quick_state::open_windows_uri("ms-settings:bluetooth");
@@ -782,11 +799,13 @@ pub fn handle_flyout_action(app: AppHandle, val: Value) {
             }
             ("quickSettings", "toggle_night_light") => {
                 let _ = crate::system_quick_state::toggle_night_light(Some(flag)).await;
-                handle_flyout_request_data(app, "quickSettings".to_string());
+                handle_flyout_request_data(app.clone(), "quickSettings".to_string());
+                crate::taskbar_sidecar_notch::spawn_push_notch_os_data(app, "control".to_string());
             }
             ("quickSettings", "toggle_hotspot") => {
                 let _ = crate::connectivity::toggle_hotspot(flag).await;
-                handle_flyout_request_data(app, "quickSettings".to_string());
+                handle_flyout_request_data(app.clone(), "quickSettings".to_string());
+                crate::taskbar_sidecar_notch::spawn_push_notch_os_data(app, "control".to_string());
             }
             ("quickSettings", "toggle_a11y") => {
                 let _ = crate::accessibility_toggles::toggle_accessibility_feature(id, None).await;
@@ -826,6 +845,7 @@ pub fn handle_flyout_action(app: AppHandle, val: Value) {
                 crate::taskbar_sidecar_notch::push_notch_sidecar_data(json!({
                     "mixer": { "micMuted": flag }
                 }));
+                crate::taskbar_sidecar_modules::push_privacy_mic_snapshot_now(flag);
             }
             (t, a) if t.starts_with("module:") => {
                 // Persist core module popover mutations directly in Rust native_stores (works in zero-WebView native mode)
@@ -1002,10 +1022,14 @@ pub fn handle_flyout_action(app: AppHandle, val: Value) {
                                     .max()
                                     .unwrap_or(0)
                                     + 1;
+                                let (_, _, _, hh, mm, _, _) =
+                                    gili_widgets::widgets::local_datetime_parts();
                                 recs.push(json!({
                                     "id": next_rec_id,
                                     "amountMl": delta,
-                                    "timeLabel": current_hhmm()
+                                    "hour": hh,
+                                    "minute": mm,
+                                    "timeLabel": format!("{:02}:{:02}", hh, mm)
                                 }));
                                 obj.insert("todayRecords".to_string(), Value::Array(recs));
                             }
@@ -1182,6 +1206,28 @@ pub fn handle_flyout_action(app: AppHandle, val: Value) {
                                 "doneToday": flag,
                             }));
                         }
+                        let done_today_count = items
+                            .iter()
+                            .filter(|it| it.get("doneToday").and_then(|v| v.as_bool()).unwrap_or(false))
+                            .count() as u64;
+                        let (hy, hm, hd, _, _, _, _) =
+                            gili_widgets::widgets::local_datetime_parts();
+                        let today_key = format!("{:04}-{:02}-{:02}", hy, hm, hd);
+                        let mut hist = obj
+                            .get("history")
+                            .and_then(|v| v.as_object())
+                            .cloned()
+                            .unwrap_or_default();
+                        if done_today_count > 0 {
+                            hist.insert(today_key.clone(), json!(done_today_count));
+                            obj.insert("lastChecked".to_string(), json!(today_key));
+                        } else {
+                            hist.remove(&today_key);
+                            if obj.get("lastChecked").and_then(|v| v.as_str()) == Some(today_key.as_str()) {
+                                obj.remove("lastChecked");
+                            }
+                        }
+                        obj.insert("history".to_string(), Value::Object(hist));
                         obj.insert("items".to_string(), Value::Array(items));
                         obj.insert("count".to_string(), json!(value.round().max(0.0) as u64));
                         let _ = crate::native_stores::update_store_section("habit", Value::Object(obj));
@@ -1236,6 +1282,27 @@ pub fn handle_flyout_action(app: AppHandle, val: Value) {
                                 &json!({ "aiQuota": snap }),
                             );
                         }
+                    }
+                    ("module:kalender_mini", "load_month") => {
+                        let req_y = id.trim().parse::<i32>().unwrap_or(0);
+                        let req_m = extra.trim().parse::<u32>().unwrap_or(0);
+                        if req_y >= 1970 && (1..=12).contains(&req_m) {
+                            tauri::async_runtime::spawn(async move {
+                                if let Ok(payload) = tauri::async_runtime::spawn_blocking(move || {
+                                    crate::calendar_holidays::build_mini_calendar_payload(req_y, req_m)
+                                })
+                                .await
+                                {
+                                    crate::taskbar_sidecar::send_flyout_data(
+                                        "module:kalender_mini",
+                                        &json!({ "miniCalendar": payload }),
+                                    );
+                                }
+                            });
+                        }
+                    }
+                    ("module:kalender_mini", "open_cal_settings") => {
+                        crate::show_or_create_settings_window(&app, Some("widgets".to_string()));
                     }
                     (_, "play_sound") => {
                         let cue = if id.is_empty() { "notification" } else { id.as_str() };

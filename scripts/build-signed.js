@@ -16,7 +16,18 @@ if (!fs.existsSync(keyPath)) {
 const key = fs.readFileSync(keyPath, "utf8").trim();
 
 console.log("\x1b[32m✔ Loaded private key from:", keyPath, "\x1b[0m");
-console.log("Building signed Tauri bundle...\n");
+console.log("Building native C++ UI engine (gili_ui.dll, Release)...\n");
+
+const cppResult = spawnSync(
+  "powershell",
+  ["-ExecutionPolicy", "Bypass", "-File", "cpp-taskbar/scripts/build.ps1", "-Config", "Release"],
+  { stdio: "inherit", shell: true }
+);
+if ((cppResult.status ?? 1) !== 0) {
+  process.exit(cppResult.status ?? 1);
+}
+
+console.log("\nBuilding signed Tauri bundle...\n");
 
 const result = spawnSync("npx", ["tauri", "build", ...process.argv.slice(2)], {
   stdio: "inherit",

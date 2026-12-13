@@ -17,7 +17,10 @@ void get_catalog_popover_size(const std::string& canonical_id, float& out_w, flo
     if (canonical_id == "cuaca" || canonical_id == "gpu_suhu") {
         out_w = 316.0f; out_h = 318.0f; return;
     }
-    if (canonical_id == "kalender_mini" || canonical_id == "waktu_sholat" || canonical_id == "check_in_mood") {
+    if (canonical_id == "kalender_mini") {
+        out_w = 312.0f; out_h = 432.0f; return;
+    }
+    if (canonical_id == "waktu_sholat" || canonical_id == "check_in_mood") {
         out_w = 306.0f; out_h = 318.0f; return;
     }
     if (canonical_id == "pantau_sistem" || canonical_id == "jaringan") {

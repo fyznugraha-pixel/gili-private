@@ -56,6 +56,7 @@ import { clearShelfPreviewCache } from "../../services/shelfService";
 import { clearWeatherCache, getCachedWeather } from "../../services/weatherService";
 import { useTemperatureUnit } from "../../hooks/useTemperatureUnit";
 import { formatTemperature } from "../../utils/temperatureUnit";
+import { runLegacyLocalStorageMigrationIfNeeded } from "../../services/legacyLocalStorageMigrator";
 import { NotchPosition, isValidNotchPosition } from "../../utils/notchGeometry";
 
 import {
@@ -64,14 +65,12 @@ import {
   SIDEBAR_SECTIONS,
 } from "./SettingsSidebar";
 import { TactileIconWell } from "./SettingsTactileIcons";
+import { AboutView } from "./AboutView";
 const TabsManagerView = React.lazy(() =>
   import("./TabsManagerView").then((m) => ({ default: m.TabsManagerView }))
 );
 const SupportView = React.lazy(() =>
   import("./SupportView").then((m) => ({ default: m.SupportView }))
-);
-const AboutView = React.lazy(() =>
-  import("./AboutView").then((m) => ({ default: m.AboutView }))
 );
 const NavbarSettingsTab = React.lazy(() =>
   import("./navbar/NavbarSettingsTab").then((m) => ({ default: m.NavbarSettingsTab }))
@@ -123,6 +122,10 @@ const sectionVariants = {
 export const SettingsWindowApp: React.FC = () => {
   const initialSection = useMemo<SettingsWindowSection>(() => {
     try {
+      const injected = (window as any).__INITIAL_SETTINGS_SECTION__ as SettingsWindowSection | null | undefined;
+      if (injected && SIDEBAR_SECTIONS.some((s) => s.id === injected)) {
+        return injected;
+      }
       const params = new URLSearchParams(window.location.search);
       const sec = params.get("section") as SettingsWindowSection | null;
       if (sec && SIDEBAR_SECTIONS.some((s) => s.id === sec)) {
@@ -130,6 +133,20 @@ export const SettingsWindowApp: React.FC = () => {
       }
     } catch {}
     return "about";
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    runLegacyLocalStorageMigrationIfNeeded();
+    const rafId = window.requestAnimationFrame(() => {
+      if (!cancelled) {
+        invoke("settings_window_ready").catch(() => {});
+      }
+    });
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(rafId);
+    };
   }, []);
 
   const [activeSection, setActiveSection] = useState<SettingsWindowSection>(initialSection);
@@ -731,6 +748,50 @@ export const SettingsWindowApp: React.FC = () => {
             setOptSoundFx(Boolean(value));
             setSoundEffectsEnabled(Boolean(value));
             break;
+          case "opt_temp_unit":
+            if (value === "celsius" || value === "fahrenheit") {
+              try { localStorage.setItem("island_temperature_unit", value); } catch {}
+              window.dispatchEvent(new CustomEvent("island_temperature_unit_changed", { detail: value }));
+            }
+            break;
+          case "opt_sys_temp_unit":
+            if (value === "celsius" || value === "fahrenheit") {
+              try { localStorage.setItem("island_system_temperature_unit", value); } catch {}
+              window.dispatchEvent(new CustomEvent("island_system_temperature_unit_changed", { detail: value }));
+            }
+            break;
+          case "opt_weather_custom_city":
+            if (typeof value === "string") {
+              const trimmed = value.trim();
+              try {
+                if (!trimmed) {
+                  localStorage.removeItem("island_weather_custom_city");
+                } else {
+                  const existingRaw = localStorage.getItem("island_weather_custom_city");
+                  let existingName = "";
+                  if (existingRaw) {
+                    try {
+                      const parsed = JSON.parse(existingRaw);
+                      if (parsed && typeof parsed.name === "string" && typeof parsed.latitude === "number") {
+                        existingName = parsed.name.trim();
+                      }
+                    } catch {}
+                  }
+                  // Preserve existing valid WeatherLocation JSON when the city name already matches
+                  if (existingName.toLowerCase() !== trimmed.toLowerCase()) {
+                    localStorage.removeItem("island_weather_custom_city");
+                  }
+                }
+              } catch {}
+              window.dispatchEvent(new CustomEvent("island_weather_location_changed"));
+            }
+            break;
+          case "opt_follow_system_text_scale": {
+            const follow = Boolean(value);
+            try { localStorage.setItem("gili_follow_system_text_scale", String(follow)); } catch {}
+            window.dispatchEvent(new CustomEvent("gili_follow_system_text_scale_updated", { detail: follow }));
+            break;
+          }
           default:
             break;
         }
@@ -1254,7 +1315,7 @@ export const SettingsWindowApp: React.FC = () => {
       await handleResumeShortcuts().catch(() => {});
     }
     const win = getCurrentWindow();
-    win.destroy().catch(() => win.close().catch(() => {}));
+    invoke("hide_settings_window").catch(() => win.hide().catch(() => win.close().catch(() => {})));
   };
 
   const isPinnedNavbarView = activeSection === "navbar" && !searchQuery.trim();

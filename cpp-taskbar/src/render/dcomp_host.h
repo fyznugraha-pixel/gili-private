@@ -155,6 +155,9 @@ private:
     int optical_stage_ = 0;
     float last_optical_ox_px_ = 0.0f;
     float last_optical_oy_px_ = 0.0f;
+    float last_offset_x_px_ = 0.0f;
+    float last_offset_y_px_ = 0.0f;
+    float last_opacity_ = 1.0f;
 
     LiquidGlassShaderPass liquid_shader_;
     SurfaceGlassRenderer glass_renderer_;

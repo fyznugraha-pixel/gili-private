@@ -94,7 +94,7 @@ pub fn widget_catalog() -> Vec<WidgetCatalogEntry> {
         entry("currency_gold", "B", "Produktif", "Kurs & Harga Emas", "Kurs mata uang & harga spot emas XAU real-time via API publik.", &[Small, Medium], Medium, "open.er-api.com & api.gold-api.com", false, Some("currency")),
         entry("hijri_holidays", "D", "Estetik & Gaya Hidup", "Kalender Hijriyah & Libur", "Tanggal Hijriyah offline (+/-1 hari) & daftar hari libur.", &[Small, Medium], Medium, "Konverter Hijriyah offline + berkas JSON hari libur", false, None),
         entry("quick_expense", "B", "Produktif", "Catat Pengeluaran Cepat", "Catatan pengeluaran lokal terenkripsi DPAPI dengan bar anggaran bulanan.", &[Small, Medium], Medium, "Penyimpanan lokal terenkripsi Windows DPAPI (nol telemetri)", false, None),
-        entry("football_scores", "D", "Estetik & Gaya Hidup", "Papan Skor Bola", "Skor pertandingan melalui antarmuka penyedia data berlisensi.", &[Medium], Medium, "Kontrak FootballScoreProvider (butuh API berlisensi)", true, None),
+        entry("football_scores", "D", "Estetik & Gaya Hidup", "Papan Skor Bola", "Skor pertandingan live (ESPN instan tanpa key, atau BYOK football-data.org / API-Football).", &[Medium, Large], Medium, "ESPN Public JSON / football-data.org / API-Football", false, None),
         entry("ai_quick_ask", "A", "Modul Gili", "Tanya Cepat AI", "Kirim pertanyaan singkat lewat router & kunci API BYOK Gili.", &[Medium], Medium, "aiRouterService & Windows Credential Manager Gili", true, Some("ai_chat")),
     ]
 }

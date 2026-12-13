@@ -99,6 +99,8 @@ void draw_standby_right_slot(
     }
 
     D2D1_RECT_F wr = D2D1::RectF(slot_rect.left, slot_rect.top, slot_rect.right - 44.0f, slot_rect.bottom);
+    float w = wr.right - wr.left;
+    float h = wr.bottom - wr.top;
     float a = in.alpha;
     bool is_id = data.is_id_lang;
 
@@ -111,27 +113,29 @@ void draw_standby_right_slot(
     switch (cfg.right_widget) {
         case StandbyRightWidget::WeatherPrayer: {
             float cy = (wr.top + wr.bottom) * 0.5f;
-            float top_y = cy - 135.0f;
-            float loc_fs = std::clamp(std::min(in.width * 0.012f, in.height * 0.021f), 13.0f, 17.0f);
-            sb_draw_icon(dc, StandbyIcon::MapPin, wr.left + 20.0f, top_y + 12.0f, 15.0f, sb_with_alpha(pal.text_secondary, a), 1.6f);
+            float temp_fs = std::clamp(std::min(w * 0.21f, h * 0.23f), 62.0f, 134.0f);
+            float block_est = 30.0f + temp_fs + 168.0f;
+            float top_y = cy - block_est * 0.5f;
+            float loc_fs = std::clamp(std::min(in.width * 0.014f, in.height * 0.024f), 14.0f, 20.0f);
+            sb_draw_icon(dc, StandbyIcon::MapPin, wr.left + 20.0f, top_y + 13.0f, 17.0f, sb_with_alpha(pal.text_secondary, a), 1.7f);
             sb_draw_text(dc, dwrite, sb_utf8_to_wide(data.weather_city), L"Segoe UI", loc_fs, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                D2D1::RectF(wr.left + 34.0f, top_y, wr.right - 84.0f, top_y + 24.0f), sb_with_alpha(pal.text_secondary, a));
+                D2D1::RectF(wr.left + 36.0f, top_y, wr.right - 96.0f, top_y + 26.0f), sb_with_alpha(pal.text_secondary, a));
 
-            float temp_fs = std::clamp(std::min(in.width * 0.066f, in.height * 0.115f), 54.0f, 98.0f);
             sb_draw_text(dc, dwrite, sb_utf8_to_wide(data.weather_temp), L"Segoe UI", temp_fs, DWRITE_FONT_WEIGHT_BOLD,
-                D2D1::RectF(wr.left + 12.0f, top_y + 26.0f, wr.right - 80.0f, top_y + 30.0f + temp_fs),
+                D2D1::RectF(wr.left + 12.0f, top_y + 28.0f, wr.right - 96.0f, top_y + 34.0f + temp_fs),
                 sb_with_alpha(pal.text_primary, a));
 
-            float cond_fs = std::clamp(std::min(in.width * 0.016f, in.height * 0.028f), 15.0f, 22.0f);
+            float cond_fs = std::clamp(std::min(w * 0.044f, h * 0.046f), 17.0f, 28.0f);
             sb_draw_text(dc, dwrite, sb_utf8_to_wide(data.weather_cond), L"Segoe UI", cond_fs, DWRITE_FONT_WEIGHT_MEDIUM,
-                D2D1::RectF(wr.left + 14.0f, top_y + 34.0f + temp_fs, wr.right - 20.0f, top_y + 66.0f + temp_fs),
+                D2D1::RectF(wr.left + 14.0f, top_y + 40.0f + temp_fs, wr.right - 20.0f, top_y + 76.0f + temp_fs),
                 sb_with_alpha(pal.text_secondary, a));
 
             bool is_night_hr = (in.local_hour >= 18 || in.local_hour < 6);
-            sb_draw_weather_icon(dc, data.weather_code, is_night_hr, wr.right - 46.0f, top_y + 54.0f, 54.0f,
+            float wx_sz = std::clamp(temp_fs * 0.72f, 58.0f, 92.0f);
+            sb_draw_weather_icon(dc, data.weather_code, is_night_hr, wr.right - wx_sz * 0.5f - 18.0f, top_y + 34.0f + temp_fs * 0.48f, wx_sz,
                 sb_with_alpha(pal.night ? pal.text_primary : pal.amber, a), pal.night);
 
-            float div_y = top_y + 78.0f + temp_fs;
+            float div_y = top_y + 88.0f + temp_fs;
             winrt::com_ptr<ID2D1SolidColorBrush> br_div;
             if (SUCCEEDED(dc->CreateSolidColorBrush(sb_with_alpha(pal.card_border, a), br_div.put())) && br_div) {
                 dc->DrawLine(D2D1::Point2F(wr.left + 12.0f, div_y), D2D1::Point2F(wr.right - 12.0f, div_y), br_div.get(), 1.0f);
@@ -140,26 +144,26 @@ void draw_standby_right_slot(
             int now_min = in.local_hour * 60 + in.local_min;
             int diff_min = 0;
             int next_p = sb_find_next_prayer(data, now_min, diff_min);
-            float py = div_y + 20.0f;
+            float py = div_y + 24.0f;
             sb_draw_text(dc, dwrite, sb_utf8_to_wide(is_id ? "SHALAT BERIKUTNYA" : "NEXT PRAYER"),
-                L"Segoe UI", 11.5f, DWRITE_FONT_WEIGHT_BOLD,
-                D2D1::RectF(wr.left + 12.0f, py, wr.right - 140.0f, py + 18.0f),
+                L"Segoe UI", 12.5f, DWRITE_FONT_WEIGHT_BOLD,
+                D2D1::RectF(wr.left + 12.0f, py, wr.right - 150.0f, py + 20.0f),
                 sb_with_alpha(pal.night ? pal.text_primary : pal.green, a));
-            float pn_fs = std::clamp(std::min(in.width * 0.022f, in.height * 0.04f), 20.0f, 32.0f);
+            float pn_fs = std::clamp(std::min(w * 0.056f, h * 0.062f), 22.0f, 40.0f);
             sb_draw_text(dc, dwrite, sb_utf8_to_wide(sb_prayer_name(next_p, is_id)),
                 L"Segoe UI", pn_fs, DWRITE_FONT_WEIGHT_BOLD,
-                D2D1::RectF(wr.left + 12.0f, py + 20.0f, wr.right - 150.0f, py + 24.0f + pn_fs),
+                D2D1::RectF(wr.left + 12.0f, py + 22.0f, wr.right - 170.0f, py + 28.0f + pn_fs),
                 sb_with_alpha(pal.text_primary, a));
 
-            float pt_fs = std::clamp(std::min(in.width * 0.025f, in.height * 0.044f), 22.0f, 36.0f);
+            float pt_fs = std::clamp(std::min(w * 0.064f, h * 0.07f), 26.0f, 46.0f);
             sb_draw_text(dc, dwrite, sb_utf8_to_wide(data.prayer_times[next_p]),
                 L"Segoe UI", pt_fs, DWRITE_FONT_WEIGHT_BOLD,
-                D2D1::RectF(wr.right - 160.0f, py, wr.right - 12.0f, py + pt_fs + 4.0f),
+                D2D1::RectF(wr.right - 180.0f, py, wr.right - 12.0f, py + pt_fs + 6.0f),
                 sb_with_alpha(pal.text_primary, a), DWRITE_TEXT_ALIGNMENT_TRAILING);
             std::string cd_lbl = (is_id ? "dalam " : "in ") + sb_format_countdown(diff_min, is_id);
             sb_draw_text(dc, dwrite, sb_utf8_to_wide(cd_lbl),
-                L"Segoe UI", 13.5f, DWRITE_FONT_WEIGHT_MEDIUM,
-                D2D1::RectF(wr.right - 180.0f, py + pt_fs + 4.0f, wr.right - 12.0f, py + pt_fs + 26.0f),
+                L"Segoe UI", 14.5f, DWRITE_FONT_WEIGHT_MEDIUM,
+                D2D1::RectF(wr.right - 190.0f, py + pt_fs + 6.0f, wr.right - 12.0f, py + pt_fs + 30.0f),
                 sb_with_alpha(pal.text_secondary, a), DWRITE_TEXT_ALIGNMENT_TRAILING);
             break;
         }
@@ -181,8 +185,8 @@ void draw_standby_right_slot(
                 break;
             }
 
-            float art_sz = std::clamp(in.height * 0.075f, 58.0f, 84.0f);
-            float hdr_y = wr.top + 28.0f;
+            float art_sz = std::clamp(h * 0.145f, 68.0f, 112.0f);
+            float hdr_y = wr.top + 20.0f;
             D2D1_RECT_F art_rc = D2D1::RectF(wr.left + 12.0f, hdr_y, wr.left + 12.0f + art_sz, hdr_y + art_sz);
             if (cover_bmp) {
                 winrt::com_ptr<ID2D1Factory> f;
@@ -209,13 +213,13 @@ void draw_standby_right_slot(
                 L"Segoe UI", 11.0f, DWRITE_FONT_WEIGHT_BOLD,
                 D2D1::RectF(tx + 18.0f, hdr_y, wr.right - 12.0f, hdr_y + 18.0f),
                 sb_with_alpha(pal.text_secondary, a));
-            float title_fs = std::clamp(in.width * 0.02f, 18.0f, 26.0f);
+            float title_fs = std::clamp(w * 0.044f, 20.0f, 30.0f);
             sb_draw_text(dc, dwrite, sb_utf8_to_wide(media.title), L"Segoe UI", title_fs, DWRITE_FONT_WEIGHT_BOLD,
-                D2D1::RectF(tx, hdr_y + 20.0f, wr.right - 12.0f, hdr_y + 24.0f + title_fs),
+                D2D1::RectF(tx, hdr_y + 20.0f, wr.right - 12.0f, hdr_y + 26.0f + title_fs),
                 sb_with_alpha(pal.text_primary, a));
-            float art_fs = std::clamp(in.width * 0.0125f, 13.0f, 17.0f);
+            float art_fs = std::clamp(w * 0.026f, 14.0f, 19.0f);
             sb_draw_text(dc, dwrite, sb_utf8_to_wide(media.artist), L"Segoe UI", art_fs, DWRITE_FONT_WEIGHT_MEDIUM,
-                D2D1::RectF(tx, hdr_y + 26.0f + title_fs, wr.right - 12.0f, hdr_y + 48.0f + title_fs),
+                D2D1::RectF(tx, hdr_y + 28.0f + title_fs, wr.right - 12.0f, hdr_y + 52.0f + title_fs),
                 sb_with_alpha(pal.text_secondary, a));
 
             // Middle lyrics preview
@@ -228,11 +232,11 @@ void draw_standby_right_slot(
                     if (active_idx < 0) active_idx = 0;
                     float cur_line = (smooth_lyrics_line >= 0.0f) ? smooth_lyrics_line : static_cast<float>(active_idx);
                     float mid_y = (lyr_top + lyr_bot) * 0.5f;
-                    float pitch = 34.0f;
-                    float fs_small = std::clamp(in.width * 0.013f, 14.0f, 18.0f);
-                    float fs_large = std::clamp(in.width * 0.0155f, 16.0f, 22.0f);
+                    float pitch = std::clamp((lyr_bot - lyr_top) / 7.5f, 36.0f, 48.0f);
+                    float fs_small = std::clamp(w * 0.03f, 15.0f, 22.0f);
+                    float fs_large = std::clamp(w * 0.036f, 18.0f, 26.0f);
                     int center_i = static_cast<int>(std::round(cur_line));
-                    for (int idx = center_i - 3; idx <= center_i + 3; ++idx) {
+                    for (int idx = center_i - 4; idx <= center_i + 4; ++idx) {
                         if (idx < 0 || idx >= static_cast<int>(media.lyrics.size())) continue;
                         float delta = static_cast<float>(idx) - cur_line;
                         float ry = mid_y + delta * pitch;
@@ -241,7 +245,7 @@ void draw_standby_right_slot(
                         float fs = fs_small + (fs_large - fs_small) * focus_t;
                         float base_la = (delta < 0.0f) ? 0.34f : 0.56f;
                         float la = base_la + (1.0f - base_la) * focus_t;
-                        D2D1_RECT_F lrc = D2D1::RectF(wr.left + 12.0f, ry - 15.0f, wr.right - 12.0f, ry + 17.0f);
+                        D2D1_RECT_F lrc = D2D1::RectF(wr.left + 12.0f, ry - pitch * 0.5f, wr.right - 12.0f, ry + pitch * 0.5f);
                         sb_draw_text(dc, dwrite, sb_utf8_to_wide(media.lyrics[static_cast<size_t>(idx)].text),
                             L"Segoe UI", fs, focus_t > 0.5f ? DWRITE_FONT_WEIGHT_BOLD : DWRITE_FONT_WEIGHT_SEMI_BOLD,
                             lrc, sb_with_alpha(pal.text_primary, la * a),
@@ -321,22 +325,22 @@ void draw_standby_right_slot(
             float grid_l = wr.left + 12.0f;
             float grid_w = (wr.right - 12.0f) - grid_l;
             float cell_w = grid_w / 7.0f;
-            float cell_h = std::clamp(std::min(in.width * 0.04f, in.height * 0.042f), 26.0f, 40.0f);
-            float gy = top_y + 42.0f;
+            float cell_h = std::clamp((h - 118.0f) / 6.2f, 32.0f, 64.0f);
+            float gy = top_y + 44.0f;
 
             for (int c = 0; c < 7; ++c) {
                 D2D1_COLOR_F wc = (c == 0 && !pal.night)
                     ? sb_with_alpha(D2D1::ColorF(1.0f, 90.0f / 255.0f, 95.0f / 255.0f, 1.0f), a)
                     : sb_with_alpha(pal.text_secondary, a);
-                sb_draw_text(dc, dwrite, sb_utf8_to_wide(is_id ? kWkId[c] : kWkEn[c]), L"Segoe UI", 11.5f, DWRITE_FONT_WEIGHT_BOLD,
-                    D2D1::RectF(grid_l + c * cell_w, gy, grid_l + (c + 1) * cell_w, gy + 20.0f), wc, DWRITE_TEXT_ALIGNMENT_CENTER);
+                sb_draw_text(dc, dwrite, sb_utf8_to_wide(is_id ? kWkId[c] : kWkEn[c]), L"Segoe UI", 13.0f, DWRITE_FONT_WEIGHT_BOLD,
+                    D2D1::RectF(grid_l + c * cell_w, gy, grid_l + (c + 1) * cell_w, gy + 22.0f), wc, DWRITE_TEXT_ALIGNMENT_CENTER);
             }
 
-            gy += 26.0f;
+            gy += 28.0f;
             int total_d = days_in_month(in.local_year, in.local_month);
             int first_wd = first_weekday_of_month(in.local_day, in.local_wday);
-            float day_fs = std::clamp(std::min(in.width * 0.0125f, in.height * 0.021f), 12.5f, 17.0f);
-            float circ_r = std::clamp(std::min(in.width * 0.019f, in.height * 0.02f), 13.0f, 19.0f);
+            float day_fs = std::clamp(std::min(cell_w * 0.30f, cell_h * 0.42f), 14.0f, 22.0f);
+            float circ_r = std::clamp(std::min(cell_w, cell_h) * 0.38f, 15.0f, 24.0f);
 
             for (int d = 1; d <= total_d; ++d) {
                 int slot = first_wd + (d - 1);
@@ -360,7 +364,8 @@ void draw_standby_right_slot(
         }
         case StandbyRightWidget::Hydration: {
             float cy = (wr.top + wr.bottom) * 0.5f;
-            float top_y = cy - 108.0f;
+            float val_fs = std::clamp(std::min(w * 0.16f, h * 0.18f), 54.0f, 104.0f);
+            float top_y = cy - std::max(108.0f, val_fs * 1.18f);
             D2D1_COLOR_F sky = sb_with_alpha(pal.night ? pal.text_primary : pal.sky, a);
             sb_draw_icon(dc, StandbyIcon::Droplets, wr.left + 20.0f, top_y + 12.0f, 15.0f, sky, 1.7f);
             sb_draw_text(dc, dwrite, sb_utf8_to_wide(is_id ? "HIDRASI HARIAN" : "DAILY HYDRATION"),
@@ -374,18 +379,17 @@ void draw_standby_right_slot(
             char lbuf[32]{}, gbuf[32]{};
             std::snprintf(lbuf, sizeof(lbuf), "%.2f", static_cast<float>(data.water_ml) / 1000.0f);
             std::snprintf(gbuf, sizeof(gbuf), "/ %.1f L", static_cast<float>(data.water_goal_ml) / 1000.0f);
-            float val_fs = std::clamp(std::min(in.width * 0.055f, in.height * 0.095f), 44.0f, 80.0f);
             std::wstring wv = sb_utf8_to_wide(lbuf);
             float vw = sb_measure_text_width(dwrite, wv, L"Segoe UI", val_fs, DWRITE_FONT_WEIGHT_BOLD);
             sb_draw_text(dc, dwrite, wv, L"Segoe UI", val_fs, DWRITE_FONT_WEIGHT_BOLD,
-                D2D1::RectF(wr.left + 12.0f, cy - val_fs * 0.55f, wr.left + 16.0f + vw, cy + val_fs * 0.55f),
+                D2D1::RectF(wr.left + 12.0f, cy - val_fs * 0.55f, wr.left + 18.0f + vw, cy + val_fs * 0.55f),
                 sb_with_alpha(pal.text_primary, a));
-            float sub_fs = std::clamp(std::min(in.width * 0.016f, in.height * 0.028f), 15.0f, 22.0f);
+            float sub_fs = std::clamp(val_fs * 0.28f, 17.0f, 28.0f);
             sb_draw_text(dc, dwrite, sb_utf8_to_wide(gbuf), L"Segoe UI", sub_fs, DWRITE_FONT_WEIGHT_SEMI_BOLD,
                 D2D1::RectF(wr.left + 22.0f + vw, cy - sub_fs * 0.3f, wr.right - 12.0f, cy + val_fs * 0.5f),
                 sb_with_alpha(pal.text_secondary, a));
 
-            float foot_y = cy + 66.0f;
+            float foot_y = cy + std::max(72.0f, val_fs * 0.80f);
             float bar_r = wr.right - 126.0f;
             D2D1_RECT_F bar_rc = D2D1::RectF(wr.left + 12.0f, foot_y + 13.0f, std::max(wr.left + 80.0f, bar_r), foot_y + 23.0f);
             float ratio = std::clamp(static_cast<float>(data.water_ml) / static_cast<float>(std::max(250, data.water_goal_ml)), 0.0f, 1.0f);
@@ -416,7 +420,7 @@ void draw_standby_right_slot(
                 sb_with_alpha(pal.text_secondary, a), DWRITE_TEXT_ALIGNMENT_TRAILING);
 
             float mid_x = (wr.left + wr.right) * 0.5f;
-            float big_fs = std::clamp(std::min(in.width * 0.046f, in.height * 0.08f), 38.0f, 68.0f);
+            float big_fs = std::clamp(std::min(w * 0.14f, h * 0.16f), 48.0f, 92.0f);
             float col_y = top_y + 48.0f;
 
             sb_draw_text(dc, dwrite, L"CPU", L"Segoe UI", 12.5f, DWRITE_FONT_WEIGHT_BOLD,

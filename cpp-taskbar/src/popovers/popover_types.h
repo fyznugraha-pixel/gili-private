@@ -73,6 +73,16 @@ struct PopoverClassItem {
     std::string room;
 };
 
+struct PopoverCalendarEntry {
+    int year = 0;
+    int month = 0;
+    int day = 0;
+    std::string date;
+    std::string title;
+    std::string kind; // "national" | "international" | "google"
+    std::string time;
+};
+
 struct PopoverDriveInfo {
     std::string letter;
     uint64_t used_gb = 0;
@@ -105,6 +115,14 @@ struct CatalogPopoverState {
 
     int mini_cal_year = 0;
     int mini_cal_month = 0;
+    int mini_cal_selected_day = 0;
+    int mini_cal_loaded_year = 0;
+    int mini_cal_loaded_month = 0;
+    std::string mini_cal_country_code = "ID";
+    std::string mini_cal_country_name = "Indonesia";
+    bool mini_cal_google_connected = false;
+    bool mini_cal_loaded = false;
+    std::vector<PopoverCalendarEntry> mini_cal_entries;
 
     std::vector<PopoverHabitItem> habits = {
         { "h1", "Minum 2L Air", 7, true },
