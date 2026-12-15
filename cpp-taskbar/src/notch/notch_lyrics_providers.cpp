@@ -11,6 +11,7 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstdint>
+#include <memory>
 #include <mutex>
 #include <sstream>
 #include <thread>
@@ -27,10 +28,33 @@ std::mutex& active_http_mu() {
     return mu;
 }
 
+struct AsyncReqState {
+    HANDLE op_event = nullptr;
+    HANDLE cancel_event = nullptr;
+    std::wstring headers_w;
+    std::vector<char> read_buf;
+    std::atomic<DWORD> last_status{ 0 };
+    std::atomic<DWORD> bytes_info{ 0 };
+    std::atomic<bool> failed{ false };
+
+    AsyncReqState() {
+        op_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        cancel_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    }
+
+    ~AsyncReqState() {
+        if (op_event) CloseHandle(op_event);
+        if (cancel_event) CloseHandle(cancel_event);
+    }
+
+    AsyncReqState(const AsyncReqState&) = delete;
+    AsyncReqState& operator=(const AsyncReqState&) = delete;
+};
+
 struct ActiveHttpEntry {
     const std::atomic<bool>* stop_flag = nullptr;
     const std::atomic<bool>* race_cancel = nullptr;
-    HINTERNET h_req = nullptr;
+    std::shared_ptr<AsyncReqState> state;
 };
 
 thread_local const std::atomic<bool>* tl_race_cancel = nullptr;
@@ -45,24 +69,74 @@ std::vector<ActiveHttpEntry>& active_http_entries() {
     return v;
 }
 
-void register_active_http(const std::atomic<bool>* sf, const std::atomic<bool>* rc, HINTERNET h_req) {
+void register_active_http(
+    const std::atomic<bool>* sf,
+    const std::atomic<bool>* rc,
+    const std::shared_ptr<AsyncReqState>& state
+) {
     std::lock_guard<std::mutex> lk(active_http_mu());
-    active_http_entries().push_back({ sf, rc, h_req });
+    active_http_entries().push_back({ sf, rc, state });
 }
 
-bool unregister_active_http(HINTERNET h_req) {
+void unregister_active_http(const AsyncReqState* target) {
     std::lock_guard<std::mutex> lk(active_http_mu());
     auto& v = active_http_entries();
     for (auto it = v.begin(); it != v.end(); ++it) {
-        if (it->h_req == h_req) {
+        if (it->state.get() == target) {
             v.erase(it);
-            return true;
+            return;
         }
     }
-    return false;
 }
 
-// Reusing one WinHTTP session keeps TCP/TLS connection pools and proxy resolution warm across requests.
+void CALLBACK on_winhttp_status_callback(
+    HINTERNET /*hInternet*/,
+    DWORD_PTR dwContext,
+    DWORD dwInternetStatus,
+    LPVOID lpvStatusInformation,
+    DWORD dwStatusInformationLength
+) {
+    auto* holder = reinterpret_cast<std::shared_ptr<AsyncReqState>*>(dwContext);
+    if (!holder || !(*holder)) return;
+
+    if (dwInternetStatus == WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING) {
+        delete holder;
+        return;
+    }
+
+    AsyncReqState* st = holder->get();
+    switch (dwInternetStatus) {
+        case WINHTTP_CALLBACK_STATUS_SENDREQUEST_COMPLETE:
+        case WINHTTP_CALLBACK_STATUS_HEADERS_AVAILABLE:
+            st->last_status.store(dwInternetStatus, std::memory_order_release);
+            if (st->op_event) SetEvent(st->op_event);
+            break;
+        case WINHTTP_CALLBACK_STATUS_DATA_AVAILABLE:
+            if (lpvStatusInformation && dwStatusInformationLength >= sizeof(DWORD)) {
+                st->bytes_info.store(*reinterpret_cast<const DWORD*>(lpvStatusInformation), std::memory_order_release);
+            } else {
+                st->bytes_info.store(0, std::memory_order_release);
+            }
+            st->last_status.store(dwInternetStatus, std::memory_order_release);
+            if (st->op_event) SetEvent(st->op_event);
+            break;
+        case WINHTTP_CALLBACK_STATUS_READ_COMPLETE:
+            st->bytes_info.store(dwStatusInformationLength, std::memory_order_release);
+            st->last_status.store(dwInternetStatus, std::memory_order_release);
+            if (st->op_event) SetEvent(st->op_event);
+            break;
+        case WINHTTP_CALLBACK_STATUS_REQUEST_ERROR:
+        case WINHTTP_CALLBACK_STATUS_SECURE_FAILURE:
+            st->failed.store(true, std::memory_order_release);
+            st->last_status.store(dwInternetStatus, std::memory_order_release);
+            if (st->op_event) SetEvent(st->op_event);
+            break;
+        default:
+            break;
+    }
+}
+
+// Reusing one async WinHTTP session keeps TCP/TLS connection pools warm while allowing race-free cancellation.
 HINTERNET get_shared_winhttp_session() {
     static HINTERNET s_session = []() -> HINTERNET {
         HINTERNET h = WinHttpOpen(
@@ -70,7 +144,7 @@ HINTERNET get_shared_winhttp_session() {
             WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
             WINHTTP_NO_PROXY_NAME,
             WINHTTP_NO_PROXY_BYPASS,
-            0
+            WINHTTP_FLAG_ASYNC
         );
         if (!h) {
             h = WinHttpOpen(
@@ -78,7 +152,7 @@ HINTERNET get_shared_winhttp_session() {
                 WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
                 WINHTTP_NO_PROXY_NAME,
                 WINHTTP_NO_PROXY_BYPASS,
-                0
+                WINHTTP_FLAG_ASYNC
             );
         }
         if (h) {
@@ -161,41 +235,110 @@ HttpGetResult winhttp_get_result(
         WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags
     );
     if (hReq) {
-        const std::atomic<bool>* rc = tl_race_cancel;
-        register_active_http(&stop_flag, rc, hReq);
-        if (!is_cancelled(stop_flag)) {
-            LPCWSTR hdrs = extra_headers.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : extra_headers.c_str();
-            DWORD hdr_len = extra_headers.empty() ? 0 : static_cast<DWORD>(-1L);
-            bool ok = WinHttpSendRequest(hReq, hdrs, hdr_len, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
-                      WinHttpReceiveResponse(hReq, nullptr);
-            if (!ok) {
-                res.transport_error = true;
-            } else if (!is_cancelled(stop_flag)) {
-                DWORD status_sz = sizeof(res.status);
-                WinHttpQueryHeaders(
-                    hReq, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                    WINHTTP_HEADER_NAME_BY_INDEX, &res.status, &status_sz, WINHTTP_NO_HEADER_INDEX
-                );
-                if (res.status >= 200 && res.status < 300) {
-                    DWORD avail = 0;
-                    while (!is_cancelled(stop_flag) &&
-                           WinHttpQueryDataAvailable(hReq, &avail) && avail > 0) {
-                        if (res.body.size() + avail > max_bytes) break;
-                        size_t old_sz = res.body.size();
-                        res.body.resize(old_sz + avail);
-                        DWORD read = 0;
-                        if (!WinHttpReadData(hReq, res.body.data() + old_sz, avail, &read)) {
-                            res.body.resize(old_sz);
-                            break;
+        auto state = std::make_shared<AsyncReqState>();
+        state->headers_w = extra_headers;
+        bool cb_ready = false;
+        std::shared_ptr<AsyncReqState>* cb_ctx = nullptr;
+        if (state->op_event && state->cancel_event) {
+            cb_ctx = new std::shared_ptr<AsyncReqState>(state);
+            DWORD_PTR ctx_val = reinterpret_cast<DWORD_PTR>(cb_ctx);
+            WINHTTP_STATUS_CALLBACK prev_cb = WinHttpSetStatusCallback(
+                hReq,
+                on_winhttp_status_callback,
+                WINHTTP_CALLBACK_FLAG_ALL_COMPLETIONS | WINHTTP_CALLBACK_FLAG_HANDLES | WINHTTP_CALLBACK_FLAG_SECURE_FAILURE,
+                0
+            );
+            if (prev_cb != WINHTTP_INVALID_STATUS_CALLBACK &&
+                WinHttpSetOption(hReq, WINHTTP_OPTION_CONTEXT_VALUE, &ctx_val, sizeof(ctx_val))) {
+                cb_ready = true;
+            } else {
+                if (prev_cb != WINHTTP_INVALID_STATUS_CALLBACK) {
+                    WinHttpSetStatusCallback(hReq, nullptr, 0, 0);
+                }
+                delete cb_ctx;
+                cb_ctx = nullptr;
+            }
+        }
+
+        if (cb_ready) {
+            const std::atomic<bool>* rc = tl_race_cancel;
+            register_active_http(&stop_flag, rc, state);
+
+            auto wait_for_op = [&](DWORD expected_status, DWORD timeout_ms) -> bool {
+                HANDLE handles[2] = { state->op_event, state->cancel_event };
+                DWORD wr = WaitForMultipleObjects(2, handles, FALSE, timeout_ms);
+                if (wr != WAIT_OBJECT_0) return false;
+                if (is_cancelled(stop_flag)) return false;
+                if (state->failed.load(std::memory_order_acquire)) return false;
+                return state->last_status.load(std::memory_order_acquire) == expected_status;
+            };
+
+            if (!is_cancelled(stop_flag)) {
+                LPCWSTR hdrs = state->headers_w.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : state->headers_w.c_str();
+                DWORD hdr_len = state->headers_w.empty() ? 0 : static_cast<DWORD>(-1L);
+                ResetEvent(state->op_event);
+                state->last_status.store(0, std::memory_order_release);
+                state->failed.store(false, std::memory_order_release);
+
+                bool sent = WinHttpSendRequest(
+                    hReq, hdrs, hdr_len, WINHTTP_NO_REQUEST_DATA, 0, 0,
+                    reinterpret_cast<DWORD_PTR>(cb_ctx)
+                ) && wait_for_op(WINHTTP_CALLBACK_STATUS_SENDREQUEST_COMPLETE, 4000);
+
+                bool recvd = false;
+                if (sent) {
+                    ResetEvent(state->op_event);
+                    state->last_status.store(0, std::memory_order_release);
+                    recvd = WinHttpReceiveResponse(hReq, nullptr) &&
+                            wait_for_op(WINHTTP_CALLBACK_STATUS_HEADERS_AVAILABLE, 4500);
+                }
+
+                if (!recvd) {
+                    if (!is_cancelled(stop_flag)) {
+                        res.transport_error = true;
+                    }
+                } else {
+                    DWORD status_sz = sizeof(res.status);
+                    WinHttpQueryHeaders(
+                        hReq, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                        WINHTTP_HEADER_NAME_BY_INDEX, &res.status, &status_sz, WINHTTP_NO_HEADER_INDEX
+                    );
+                    if (res.status >= 200 && res.status < 300) {
+                        while (!is_cancelled(stop_flag)) {
+                            ResetEvent(state->op_event);
+                            state->last_status.store(0, std::memory_order_release);
+                            state->bytes_info.store(0, std::memory_order_release);
+                            if (!WinHttpQueryDataAvailable(hReq, nullptr) ||
+                                !wait_for_op(WINHTTP_CALLBACK_STATUS_DATA_AVAILABLE, 3500)) {
+                                break;
+                            }
+                            DWORD avail = state->bytes_info.load(std::memory_order_acquire);
+                            if (avail == 0) break;
+                            if (res.body.size() + avail > max_bytes) break;
+
+                            if (state->read_buf.size() < avail) {
+                                state->read_buf.resize(avail);
+                            }
+                            ResetEvent(state->op_event);
+                            state->last_status.store(0, std::memory_order_release);
+                            state->bytes_info.store(0, std::memory_order_release);
+                            if (!WinHttpReadData(hReq, state->read_buf.data(), avail, nullptr) ||
+                                !wait_for_op(WINHTTP_CALLBACK_STATUS_READ_COMPLETE, 3500)) {
+                                break;
+                            }
+                            DWORD read = state->bytes_info.load(std::memory_order_acquire);
+                            if (read == 0) break;
+                            res.body.append(state->read_buf.data(), static_cast<size_t>(read));
                         }
-                        res.body.resize(old_sz + read);
                     }
                 }
             }
+            unregister_active_http(state.get());
+        } else {
+            res.transport_error = true;
         }
-        if (unregister_active_http(hReq)) {
-            WinHttpCloseHandle(hReq);
-        }
+        // Only this worker thread owns hReq; HANDLE_CLOSING releases cb_ctx after WinHTTP drains all callbacks.
+        WinHttpCloseHandle(hReq);
     } else {
         res.transport_error = true;
     }
@@ -884,21 +1027,18 @@ FetchedLyricsResult fetch_lyrics_via_providers(
 }
 
 void abort_lyrics_http_requests(const std::atomic<bool>* stop_flag) {
-    std::vector<HINTERNET> to_close;
+    std::vector<std::shared_ptr<AsyncReqState>> to_signal;
     {
         std::lock_guard<std::mutex> lk(active_http_mu());
         auto& v = active_http_entries();
-        for (auto it = v.begin(); it != v.end();) {
-            if (!stop_flag || it->stop_flag == stop_flag || it->race_cancel == stop_flag) {
-                if (it->h_req) to_close.push_back(it->h_req);
-                it = v.erase(it);
-            } else {
-                ++it;
+        for (const auto& entry : v) {
+            if (!stop_flag || entry.stop_flag == stop_flag || entry.race_cancel == stop_flag) {
+                if (entry.state) to_signal.push_back(entry.state);
             }
         }
     }
-    for (HINTERNET h : to_close) {
-        WinHttpCloseHandle(h);
+    for (const auto& st : to_signal) {
+        if (st->cancel_event) SetEvent(st->cancel_event);
     }
 }
 

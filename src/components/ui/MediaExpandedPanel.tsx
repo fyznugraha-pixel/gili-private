@@ -129,7 +129,10 @@ export const MediaExpandedPanel: React.FC<MediaExpandedPanelProps> = ({
     const now = Date.now();
     if (now - lastVolInvokeRef.current >= 18) {
       lastVolInvokeRef.current = now;
-      if (volTimeoutRef.current) clearTimeout(volTimeoutRef.current);
+      if (volTimeoutRef.current) {
+        clearTimeout(volTimeoutRef.current);
+        volTimeoutRef.current = null;
+      }
       invoke("set_master_volume", { level: level / 100.0 }).catch(console.error);
     } else if (!volTimeoutRef.current) {
       volTimeoutRef.current = setTimeout(() => {
@@ -146,7 +149,10 @@ export const MediaExpandedPanel: React.FC<MediaExpandedPanelProps> = ({
     const clamped = Math.max(0, Math.min(100, Math.round(newLevel)));
     onSetSoundLevel(clamped);
     if (isFinal) {
-      if (volTimeoutRef.current) clearTimeout(volTimeoutRef.current);
+      if (volTimeoutRef.current) {
+        clearTimeout(volTimeoutRef.current);
+        volTimeoutRef.current = null;
+      }
       lastVolInvokeRef.current = Date.now();
       invoke("set_master_volume", { level: clamped / 100.0 }).catch(console.error);
     } else {

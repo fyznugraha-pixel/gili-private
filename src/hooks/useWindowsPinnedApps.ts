@@ -10,6 +10,7 @@ export interface WindowsPinnedAppItem {
   icon_base64?: string | null;
   icon_type?: string | null;
   lnk_path: string;
+  aumid?: string | null;
 }
 
 export function useWindowsPinnedApps(enabled: boolean = true) {

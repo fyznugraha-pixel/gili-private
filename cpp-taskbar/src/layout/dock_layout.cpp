@@ -458,10 +458,6 @@ DockLayoutResult compute_dock_layout(
         };
 
         if (!zones[0].empty()) place_zone(0, pad);
-        if (!zones[2].empty()) {
-            float span2 = z_spans[2] * res.content_scale;
-            place_zone(2, std::max(pad, total_main - pad - span2));
-        }
         if (!zones[1].empty()) {
             float span1 = z_spans[1] * res.content_scale;
             float left_end = zones[0].empty() ? pad : (pad + z_spans[0] * res.content_scale + 10.0f);
@@ -469,6 +465,10 @@ DockLayoutResult compute_dock_layout(
             float centered = (total_main - span1) * 0.5f;
             float clamped = std::clamp(centered, left_end, std::max(left_end, right_start - span1));
             place_zone(1, clamped, right_start);
+        }
+        if (!zones[2].empty()) {
+            float span2 = z_spans[2] * res.content_scale;
+            place_zone(2, std::max(pad, total_main - pad - span2));
         }
     } else {
         float raw_main = pad * 2.0f;

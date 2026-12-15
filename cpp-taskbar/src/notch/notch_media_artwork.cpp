@@ -5,6 +5,7 @@
 #include <wincodec.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <vector>
@@ -78,6 +79,9 @@ uint32_t fnv1a_hash(const std::string& s) {
 
 void NotchMediaArtworkCache::clear() {
     cached_key_.clear();
+    top_luma_ = 0.0f;
+    bottom_luma_ = 0.0f;
+    avg_luma_ = 0.0f;
     ambient_brush_ = nullptr;
     ambient_bmp_ = nullptr;
     cover_bmp_ = nullptr;
@@ -128,6 +132,36 @@ bool NotchMediaArtworkCache::load_cover_from_source(ID2D1DeviceContext* dc, cons
     bp.bitmapOptions = D2D1_BITMAP_OPTIONS_NONE;
     winrt::com_ptr<ID2D1Bitmap1> bmp;
     if (FAILED(dc->CreateBitmapFromWicBitmap(conv.get(), &bp, bmp.put())) || !bmp) return false;
+
+    // Sample downscaled 16x16 grid once per track to compute top/bottom/overall perceived luminance
+    top_luma_ = 0.0f;
+    bottom_luma_ = 0.0f;
+    avg_luma_ = 0.0f;
+    winrt::com_ptr<IWICBitmapScaler> scaler;
+    if (SUCCEEDED(wic->CreateBitmapScaler(scaler.put())) && scaler &&
+        SUCCEEDED(scaler->Initialize(conv.get(), 16, 16, WICBitmapInterpolationModeFant))) {
+        std::array<uint8_t, 16 * 16 * 4> px{};
+        if (SUCCEEDED(scaler->CopyPixels(nullptr, 16 * 4, static_cast<UINT>(px.size()), px.data()))) {
+            double top_sum = 0.0, bot_sum = 0.0, all_sum = 0.0;
+            for (int y = 0; y < 16; ++y) {
+                for (int x = 0; x < 16; ++x) {
+                    const size_t idx = static_cast<size_t>((y * 16 + x) * 4);
+                    const float a = static_cast<float>(px[idx + 3]) / 255.0f;
+                    const float inv_a = (a > 0.01f) ? (1.0f / a) : 0.0f;
+                    const float b = std::clamp((static_cast<float>(px[idx + 0]) / 255.0f) * inv_a, 0.0f, 1.0f);
+                    const float g = std::clamp((static_cast<float>(px[idx + 1]) / 255.0f) * inv_a, 0.0f, 1.0f);
+                    const float r = std::clamp((static_cast<float>(px[idx + 2]) / 255.0f) * inv_a, 0.0f, 1.0f);
+                    const double l = (0.299 * r + 0.587 * g + 0.114 * b) * a;
+                    all_sum += l;
+                    if (y < 4) top_sum += l;
+                    if (y >= 12) bot_sum += l;
+                }
+            }
+            top_luma_ = static_cast<float>(top_sum / 64.0);
+            bottom_luma_ = static_cast<float>(bot_sum / 64.0);
+            avg_luma_ = static_cast<float>(all_sum / 256.0);
+        }
+    }
 
     cover_bmp_ = std::move(bmp);
     return true;
@@ -243,14 +277,24 @@ bool NotchMediaArtworkCache::build_procedural_cover(ID2D1DeviceContext* dc, cons
     dc->SetTarget(prev_target.get());
     if (FAILED(hr)) return false;
 
+    auto col_luma = [](const D2D1_COLOR_F& c) { return 0.299f * c.r + 0.587f * c.g + 0.114f * c.b; };
+    top_luma_ = std::clamp(col_luma(c_top) * 0.7f + col_luma(c_accent) * 0.3f, 0.0f, 1.0f);
+    bottom_luma_ = std::clamp(col_luma(c_bot) * 0.45f + 0.05f, 0.0f, 1.0f);
+    avg_luma_ = std::clamp((top_luma_ + col_luma(c_mid) + bottom_luma_) / 3.0f, 0.0f, 1.0f);
+
     cover_bmp_ = std::move(bmp);
     return true;
 }
 
 bool NotchMediaArtworkCache::bake_ambient_mesh(ID2D1DeviceContext* dc) {
     if (!dc || !cover_bmp_) return false;
-    constexpr UINT32 kAmbW = 384;
-    constexpr UINT32 kAmbH = 384;
+    D2D1_SIZE_F src_sz = cover_bmp_->GetSize();
+    float sw = std::max(1.0f, src_sz.width);
+    float sh = std::max(1.0f, src_sz.height);
+    constexpr float kMaxDim = 384.0f;
+    float fit = kMaxDim / std::max(sw, sh);
+    const UINT32 amb_w = static_cast<UINT32>(std::clamp(std::round(sw * fit), 64.0f, kMaxDim));
+    const UINT32 amb_h = static_cast<UINT32>(std::clamp(std::round(sh * fit), 64.0f, kMaxDim));
 
     D2D1_BITMAP_PROPERTIES1 bp{};
     bp.pixelFormat = D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED);
@@ -258,10 +302,10 @@ bool NotchMediaArtworkCache::bake_ambient_mesh(ID2D1DeviceContext* dc) {
     bp.dpiY = 96.0f;
     bp.bitmapOptions = D2D1_BITMAP_OPTIONS_TARGET;
 
-    // 1) Normalize cover art into a 256x256 intermediate so blur radius is deterministic regardless of source resolution
+    // 1) Normalize cover art preserving its true aspect ratio so blur radius stays deterministic without stretching
     winrt::com_ptr<ID2D1Bitmap1> norm_bmp, amb_bmp;
-    if (FAILED(dc->CreateBitmap(D2D1::SizeU(kAmbW, kAmbH), nullptr, 0, bp, norm_bmp.put())) || !norm_bmp) return false;
-    if (FAILED(dc->CreateBitmap(D2D1::SizeU(kAmbW, kAmbH), nullptr, 0, bp, amb_bmp.put())) || !amb_bmp) return false;
+    if (FAILED(dc->CreateBitmap(D2D1::SizeU(amb_w, amb_h), nullptr, 0, bp, norm_bmp.put())) || !norm_bmp) return false;
+    if (FAILED(dc->CreateBitmap(D2D1::SizeU(amb_w, amb_h), nullptr, 0, bp, amb_bmp.put())) || !amb_bmp) return false;
 
     winrt::com_ptr<ID2D1Image> prev_target;
     dc->GetTarget(prev_target.put());
@@ -272,7 +316,7 @@ bool NotchMediaArtworkCache::bake_ambient_mesh(ID2D1DeviceContext* dc) {
     dc->SetDpi(96.0f, 96.0f);
     dc->SetTransform(D2D1::Matrix3x2F::Identity());
     dc->Clear(D2D1::ColorF(0, 0, 0, 1));
-    D2D1_RECT_F full_rc = D2D1::RectF(0.0f, 0.0f, static_cast<float>(kAmbW), static_cast<float>(kAmbH));
+    D2D1_RECT_F full_rc = D2D1::RectF(0.0f, 0.0f, static_cast<float>(amb_w), static_cast<float>(amb_h));
     dc->DrawBitmap(cover_bmp_.get(), &full_rc, 1.0f, D2D1_INTERPOLATION_MODE_LINEAR);
     if (FAILED(dc->EndDraw())) {
         dc->SetTarget(prev_target.get());

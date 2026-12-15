@@ -277,8 +277,32 @@ export const NavbarModulesOrderCard: React.FC<NavbarModulesOrderCardProps> = ({
     setDragOverIndex(null);
     if (fromIndex === null || fromIndex === targetIndex) return;
 
-    const items = [...config.modules];
+    const items = config.modules.map((m) => ({ ...m }));
+    const targetNeighbor = items[targetIndex];
     const [moved] = items.splice(fromIndex, 1);
+    const syncCoreApps = moved.id === "pinnedApps" || moved.id === "runningApps";
+    if (targetNeighbor) {
+      if (config.shape === "fullWidth") {
+        const targetZone = resolveModuleFullWidthZone(targetNeighbor, fullWidthAlign);
+        moved.fwZone = targetZone;
+        if (syncCoreApps) {
+          for (const m of items) {
+            if (m.id === "pinnedApps" || m.id === "runningApps") {
+              m.fwZone = targetZone;
+            }
+          }
+        }
+      } else {
+        moved.group = targetNeighbor.group;
+        if (syncCoreApps) {
+          for (const m of items) {
+            if (m.id === "pinnedApps" || m.id === "runningApps") {
+              m.group = targetNeighbor.group;
+            }
+          }
+        }
+      }
+    }
     items.splice(targetIndex, 0, moved);
     onChange({ modules: items });
   };

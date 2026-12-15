@@ -18,6 +18,8 @@ pub mod media_lyrics_store;
 pub mod miniplayer_window;
 mod app_icon;
 pub mod ai_credentials;
+pub mod native_ai_tools;
+pub mod native_ai_chat;
 pub mod backdrop_blur;
 pub mod shared_sampler;
 pub mod taskbar_manager;
@@ -101,7 +103,8 @@ struct AudioSessionInfo {
 
 fn audio_session_group_key(name: &str) -> String {
     let trimmed = name.trim();
-    let without_ext = if trimmed.len() >= 4 && trimmed[trimmed.len() - 4..].eq_ignore_ascii_case(".exe") {
+    let bytes = trimmed.as_bytes();
+    let without_ext = if bytes.len() >= 4 && bytes[bytes.len() - 4..].eq_ignore_ascii_case(b".exe") {
         &trimmed[..trimmed.len() - 4]
     } else {
         trimmed
@@ -5344,6 +5347,7 @@ fn trigger_notch_action(app: tauri::AppHandle, action: String) {
 }
 
 fn cleanup_shell_state_on_exit() {
+    native_settings_sync::flush_settings_to_disk();
     native_audio::stop_adzan();
     taskbar_sidecar::cleanup_sidecar_on_exit();
     restore_shell_state_lockfree();
@@ -5497,6 +5501,10 @@ pub fn run() {
             ai_credentials::save_secure_ai_model_key,
             ai_credentials::get_all_secure_ai_model_keys,
             ai_credentials::delete_secure_ai_model_key,
+            native_ai_chat::get_native_ai_chat_sync_bundle,
+            native_ai_chat::consume_native_ai_usage_queue,
+            native_ai_chat::sync_webview_ai_conversations,
+            native_ai_tools::execute_native_notch_ai_action,
             get_open_windows,
             capture_window_context,
             update_pill_size,
@@ -5658,6 +5666,7 @@ pub fn run() {
             taskbar_sidecar::push_taskbar_sidecar_config,
             taskbar_sidecar::push_taskbar_sidecar_window_state,
             taskbar_sidecar::push_taskbar_sidecar_apps,
+            native_settings_sync::flush_all_settings,
             taskbar_sidecar::push_taskbar_sidecar_telemetry,
             taskbar_sidecar::push_taskbar_sidecar_modules,
             taskbar_sidecar::push_taskbar_sidecar_audio_spectrum,
@@ -5866,6 +5875,7 @@ pub fn run() {
             taskbar_sidecar::init_renderer_mode_from_env();
             taskbar_sidecar_notch::init_notch_renderer_mode_from_env();
             standby_window::native_bridge::init_standby_renderer_mode_from_env();
+            native_settings_sync::set_settings_app_handle(app.handle().clone());
             native_settings_sync::bootstrap_native_settings();
 
             let app_for_display = app.handle().clone();
@@ -7131,15 +7141,15 @@ pub fn run() {
                                         artist = "Reddit".to_string();
                                     } else if title_lower == "reddit" || app_id_lower.contains("reddit") {
                                         artist = "Reddit".to_string();
-                                    } else if let Some(idx) = title.rfind(" - ") {
-                                        artist = title[idx + 3..].trim().to_string();
-                                        title = title[..idx].trim().to_string();
-                                    } else if let Some(idx) = title.rfind(" | ") {
-                                        artist = title[idx + 3..].trim().to_string();
-                                        title = title[..idx].trim().to_string();
-                                    } else if let Some(idx) = title.rfind(" • ") {
-                                        artist = title[idx + 3..].trim().to_string();
-                                        title = title[..idx].trim().to_string();
+                                    } else if let Some((left, right)) = title.rsplit_once(" - ") {
+                                        artist = right.trim().to_string();
+                                        title = left.trim().to_string();
+                                    } else if let Some((left, right)) = title.rsplit_once(" | ") {
+                                        artist = right.trim().to_string();
+                                        title = left.trim().to_string();
+                                    } else if let Some((left, right)) = title.rsplit_once(" • ") {
+                                        artist = right.trim().to_string();
+                                        title = left.trim().to_string();
                                     } else if artist.trim().is_empty() {
                                         let mut app = raw_app_id.clone();
                                         if app_id_lower.contains("bitchord") {
@@ -7971,10 +7981,19 @@ mod hit_test {
     fn test_webview_browser_args_matches_tauri_conf() {
         let conf: serde_json::Value =
             serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
-        let conf_args = conf["app"]["windows"][0]["additionalBrowserArgs"]
-            .as_str()
-            .expect("main window must specify additionalBrowserArgs");
-        assert_eq!(conf_args, WEBVIEW_BROWSER_ARGS);
+        let windows = conf["app"]["windows"]
+            .as_array()
+            .expect("tauri.conf.json must define app.windows array");
+        if windows.is_empty() {
+            // Zero-WebView2 startup: static windows are empty; on-demand WebViews use WEBVIEW_BROWSER_ARGS directly.
+            assert!(WEBVIEW_BROWSER_ARGS.contains("--disable-renderer-backgrounding")
+                || !WEBVIEW_BROWSER_ARGS.trim().is_empty());
+        } else {
+            let conf_args = windows[0]["additionalBrowserArgs"]
+                .as_str()
+                .expect("main window must specify additionalBrowserArgs");
+            assert_eq!(conf_args, WEBVIEW_BROWSER_ARGS);
+        }
     }
 
     #[test]

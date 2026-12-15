@@ -107,9 +107,9 @@ float draw_popover_batch_1(
         float y = 56.0f;
         const float ev_limit = ctx.height - 54.0f;
         if (st.events.empty()) {
-            flyout_draw_card(ctx, D2D1::RectF(x0, 62.0f, x1, 178.0f), 14.0f);
-            flyout_draw_text(ctx, tr("Belum ada agenda hari ini", "No events today"), D2D1::RectF(x0 + 14.0f, 92.0f, x1 - 14.0f, 118.0f), 12.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, ctx.pal.text, DWRITE_TEXT_ALIGNMENT_CENTER);
-            flyout_draw_text(ctx, tr("Klik tombol di bawah untuk menambah agenda cepat.", "Click below to add a quick event."), D2D1::RectF(x0 + 14.0f, 120.0f, x1 - 14.0f, 146.0f), 10.5f, DWRITE_FONT_WEIGHT_REGULAR, ctx.pal.text_muted, DWRITE_TEXT_ALIGNMENT_CENTER);
+            flyout_draw_card(ctx, D2D1::RectF(x0, 58.0f, x1, 154.0f), 14.0f);
+            flyout_draw_text(ctx, tr("Belum ada agenda hari ini", "No events today"), D2D1::RectF(x0 + 14.0f, 80.0f, x1 - 14.0f, 104.0f), 12.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, ctx.pal.text, DWRITE_TEXT_ALIGNMENT_CENTER);
+            flyout_draw_text(ctx, tr("Klik tombol di bawah untuk menambah agenda cepat.", "Click below to add a quick event."), D2D1::RectF(x0 + 14.0f, 106.0f, x1 - 14.0f, 132.0f), 10.5f, DWRITE_FONT_WEIGHT_REGULAR, ctx.pal.text_muted, DWRITE_TEXT_ALIGNMENT_CENTER);
         } else {
             // Render active events first, then completed events cleanly below
             std::vector<size_t> ordered;
@@ -413,9 +413,9 @@ float draw_popover_batch_1(
         const float list_h = std::max(0.0f, list_bottom - list_top);
         float max_scroll = 0.0f;
         if (st.clipboard_items.empty()) {
-            flyout_draw_card(ctx, D2D1::RectF(x0, 58.0f, x1, 210.0f), 14.0f);
-            flyout_draw_text(ctx, tr("Riwayat clipboard kosong", "Clipboard history empty"), D2D1::RectF(x0 + 14.0f, 108.0f, x1 - 14.0f, 134.0f), 12.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, ctx.pal.text, DWRITE_TEXT_ALIGNMENT_CENTER);
-            flyout_draw_text(ctx, tr("Salin teks apa saja (Ctrl+C) untuk muncul di sini", "Copy any text (Ctrl+C) to show it here"), D2D1::RectF(x0 + 14.0f, 136.0f, x1 - 14.0f, 162.0f), 10.5f, DWRITE_FONT_WEIGHT_REGULAR, ctx.pal.text_muted, DWRITE_TEXT_ALIGNMENT_CENTER);
+            flyout_draw_card(ctx, D2D1::RectF(x0, 58.0f, x1, 156.0f), 14.0f);
+            flyout_draw_text(ctx, tr("Riwayat clipboard kosong", "Clipboard history empty"), D2D1::RectF(x0 + 14.0f, 84.0f, x1 - 14.0f, 108.0f), 12.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, ctx.pal.text, DWRITE_TEXT_ALIGNMENT_CENTER);
+            flyout_draw_text(ctx, tr("Salin teks apa saja (Ctrl+C) untuk muncul di sini", "Copy any text (Ctrl+C) to show it here"), D2D1::RectF(x0 + 14.0f, 110.0f, x1 - 14.0f, 136.0f), 10.5f, DWRITE_FONT_WEIGHT_REGULAR, ctx.pal.text_muted, DWRITE_TEXT_ALIGNMENT_CENTER);
         } else {
             constexpr float kClipH = 40.0f;
             constexpr float kClipGap = 6.0f;

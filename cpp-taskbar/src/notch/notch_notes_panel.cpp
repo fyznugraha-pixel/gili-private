@@ -299,8 +299,8 @@ void draw_notch_notes_panel(
     if (!dc || !dwrite || alpha <= 0.02f) return;
 
     D2D1_COLOR_F fg = is_light ? D2D1::ColorF(0.08f, 0.10f, 0.14f, alpha) : D2D1::ColorF(1, 1, 1, alpha);
-    D2D1_COLOR_F sub = D2D1::ColorF(0.631f, 0.631f, 0.667f, alpha); // #a1a1aa
-    D2D1_COLOR_F dim = D2D1::ColorF(0.443f, 0.443f, 0.478f, alpha); // #71717a
+    D2D1_COLOR_F sub = is_light ? D2D1::ColorF(0.32f, 0.36f, 0.44f, alpha) : D2D1::ColorF(1, 1, 1, 0.72f * alpha);
+    D2D1_COLOR_F dim = is_light ? D2D1::ColorF(0.45f, 0.49f, 0.56f, alpha) : D2D1::ColorF(1, 1, 1, 0.56f * alpha);
     D2D1_COLOR_F blue = D2D1::ColorF(0.220f, 0.510f, 0.965f, alpha); // #3882F6
     D2D1_COLOR_F emerald = D2D1::ColorF(0.204f, 0.765f, 0.627f, alpha);
     D2D1_COLOR_F coral = D2D1::ColorF(1.000f, 0.482f, 0.447f, alpha);
@@ -313,13 +313,13 @@ void draw_notch_notes_panel(
     if (active) {
         EditorRects er = compute_editor_rects(content_rect);
         winrt::com_ptr<ID2D1SolidColorBrush> circ_bg, blue_br, blue_tint, rose_br, bar_bg, bar_brd, active_fmt, white_br;
-        dc->CreateSolidColorBrush(D2D1::ColorF(0.090f, 0.090f, 0.110f, alpha), circ_bg.put());
+        dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.06f * alpha) : D2D1::ColorF(1, 1, 1, 0.12f * alpha), circ_bg.put());
         dc->CreateSolidColorBrush(blue, blue_br.put());
         dc->CreateSolidColorBrush(D2D1::ColorF(0.220f, 0.510f, 0.965f, 0.20f * alpha), blue_tint.put());
         dc->CreateSolidColorBrush(D2D1::ColorF(0.882f, 0.114f, 0.282f, alpha), rose_br.put());
-        dc->CreateSolidColorBrush(D2D1::ColorF(0.071f, 0.071f, 0.086f, alpha), bar_bg.put());
-        dc->CreateSolidColorBrush(D2D1::ColorF(0.118f, 0.118f, 0.145f, alpha), bar_brd.put());
-        dc->CreateSolidColorBrush(D2D1::ColorF(0.137f, 0.137f, 0.165f, alpha), active_fmt.put());
+        dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.05f * alpha) : D2D1::ColorF(0.06f, 0.07f, 0.10f, 0.34f * alpha), bar_bg.put());
+        dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.12f * alpha) : D2D1::ColorF(1, 1, 1, 0.14f * alpha), bar_brd.put());
+        dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.12f * alpha) : D2D1::ColorF(1, 1, 1, 0.20f * alpha), active_fmt.put());
         dc->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, alpha), white_br.put());
 
         // Top Bar: [<] Note ... [Pin] [Copy] [Trash2] [Done]
@@ -418,16 +418,16 @@ void draw_notch_notes_panel(
     // 2. Horizontal Swipe Cards View (1:1 MiniNotePanel.tsx:645-881)
     CardsRects cr = compute_cards_rects(content_rect);
     winrt::com_ptr<ID2D1SolidColorBrush> bar_bg, bar_brd, card_bg, card_brd, pin_brd, blue_br, blue_tint, act_btn_bg, rose_br, dark_circ;
-    dc->CreateSolidColorBrush(D2D1::ColorF(0.071f, 0.071f, 0.086f, alpha), bar_bg.put());
-    dc->CreateSolidColorBrush(D2D1::ColorF(0.118f, 0.118f, 0.145f, alpha), bar_brd.put());
-    dc->CreateSolidColorBrush(D2D1::ColorF(0.063f, 0.063f, 0.082f, alpha), card_bg.put());
-    dc->CreateSolidColorBrush(D2D1::ColorF(0.118f, 0.118f, 0.145f, alpha), card_brd.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.05f * alpha) : D2D1::ColorF(0.06f, 0.07f, 0.10f, 0.34f * alpha), bar_bg.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.12f * alpha) : D2D1::ColorF(1, 1, 1, 0.14f * alpha), bar_brd.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.045f * alpha) : D2D1::ColorF(0.06f, 0.07f, 0.10f, 0.34f * alpha), card_bg.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.12f * alpha) : D2D1::ColorF(1, 1, 1, 0.14f * alpha), card_brd.put());
     dc->CreateSolidColorBrush(D2D1::ColorF(0.220f, 0.510f, 0.965f, 0.78f * alpha), pin_brd.put());
     dc->CreateSolidColorBrush(blue, blue_br.put());
     dc->CreateSolidColorBrush(D2D1::ColorF(0.220f, 0.510f, 0.965f, 0.20f * alpha), blue_tint.put());
-    dc->CreateSolidColorBrush(D2D1::ColorF(0.114f, 0.114f, 0.145f, alpha), act_btn_bg.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.08f * alpha) : D2D1::ColorF(1, 1, 1, 0.14f * alpha), act_btn_bg.put());
     dc->CreateSolidColorBrush(D2D1::ColorF(0.882f, 0.114f, 0.282f, alpha), rose_br.put());
-    dc->CreateSolidColorBrush(D2D1::ColorF(0.071f, 0.071f, 0.086f, 0.92f * alpha), dark_circ.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.08f * alpha) : D2D1::ColorF(0.06f, 0.07f, 0.10f, 0.55f * alpha), dark_circ.put());
 
     int pinned_cnt = 0;
     for (const auto& n : st.notes) if (n.pinned) ++pinned_cnt;

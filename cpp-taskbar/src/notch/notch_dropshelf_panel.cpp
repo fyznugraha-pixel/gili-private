@@ -27,6 +27,15 @@ std::wstring to_wide(const std::string& s) {
     return out;
 }
 
+std::string to_utf8_str(const std::wstring& w) {
+    if (w.empty()) return {};
+    int len = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
+    if (len <= 0) return {};
+    std::string out(static_cast<size_t>(len), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.c_str(), static_cast<int>(w.size()), out.data(), len, nullptr, nullptr);
+    return out;
+}
+
 std::string to_lower_ascii(std::string s) {
     for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     return s;
@@ -74,6 +83,9 @@ struct FileIconSpec {
 FileIconSpec get_file_icon_spec(const std::string& ext, bool is_light, float alpha) {
     std::string e = to_lower_ascii(ext);
     if (!e.empty() && e[0] == '.') e.erase(e.begin());
+    if (e == "folder") {
+        return { LucideIcon::Folder, is_light ? D2D1::ColorF(0.06f, 0.45f, 0.78f, alpha) : D2D1::ColorF(0.38f, 0.76f, 0.99f, alpha) };
+    }
     if (e == "mp4" || e == "mkv" || e == "avi" || e == "mov" || e == "webm") {
         return { LucideIcon::Film, is_light ? D2D1::ColorF(0.06f, 0.45f, 0.78f, alpha) : D2D1::ColorF(0.49f, 0.83f, 0.99f, alpha) };
     }
@@ -295,22 +307,44 @@ void populate_demo_dropshelf_state(NotchDropShelfState& st) {
 
 void shelf_add_file_path(NotchDropShelfState& st, const std::string& full_path) {
     if (full_path.empty()) return;
-    std::filesystem::path p(full_path);
-    std::string name = p.filename().string();
-    std::string ext = p.extension().string();
-    if (!ext.empty() && ext[0] == '.') ext.erase(ext.begin());
-    std::string size_fmt = "FILE";
-    std::error_code ec;
-    auto bytes = std::filesystem::file_size(p, ec);
-    if (!ec) {
-        char buf[32]{};
-        if (bytes < 1024) std::snprintf(buf, sizeof(buf), "%llu B", static_cast<unsigned long long>(bytes));
-        else if (bytes < 1024 * 1024) std::snprintf(buf, sizeof(buf), "%.1f KB", static_cast<double>(bytes) / 1024.0);
-        else std::snprintf(buf, sizeof(buf), "%.1f MB", static_cast<double>(bytes) / (1024.0 * 1024.0));
-        size_fmt = buf;
+    std::string low_in = to_lower_ascii(full_path);
+    for (auto it = st.files.begin(); it != st.files.end(); ++it) {
+        if (to_lower_ascii(it->path) == low_in) {
+            NotchShelfFile existing = std::move(*it);
+            existing.is_new = true;
+            st.files.erase(it);
+            st.files.insert(st.files.begin(), std::move(existing));
+            st.scroll_x = 0.0f;
+            st.scroll_target_x = 0.0f;
+            return;
+        }
     }
-    st.files.insert(st.files.begin(), { st.next_id++, name.empty() ? full_path : name, full_path, ext, size_fmt, false, true, false });
+
+    std::wstring wpath = to_wide(full_path);
+    std::filesystem::path p(wpath);
+    std::string name = to_utf8_str(p.filename().wstring());
+    if (name.empty()) name = full_path;
+
+    std::error_code ec;
+    bool is_dir = std::filesystem::is_directory(p, ec);
+    std::string ext = is_dir ? "folder" : to_utf8_str(p.extension().wstring());
+    if (!ext.empty() && ext[0] == '.') ext.erase(ext.begin());
+
+    std::string size_fmt = is_dir ? "FOLDER" : "FILE";
+    if (!is_dir) {
+        auto bytes = std::filesystem::file_size(p, ec);
+        if (!ec) {
+            char buf[32]{};
+            if (bytes < 1024) std::snprintf(buf, sizeof(buf), "%llu B", static_cast<unsigned long long>(bytes));
+            else if (bytes < 1024 * 1024) std::snprintf(buf, sizeof(buf), "%.1f KB", static_cast<double>(bytes) / 1024.0);
+            else if (bytes < 1024ULL * 1024ULL * 1024ULL) std::snprintf(buf, sizeof(buf), "%.1f MB", static_cast<double>(bytes) / (1024.0 * 1024.0));
+            else std::snprintf(buf, sizeof(buf), "%.2f GB", static_cast<double>(bytes) / (1024.0 * 1024.0 * 1024.0));
+            size_fmt = buf;
+        }
+    }
+    st.files.insert(st.files.begin(), { st.next_id++, name, full_path, ext, size_fmt, false, true, false });
     st.scroll_x = 0.0f;
+    st.scroll_target_x = 0.0f;
 }
 
 void shelf_remove_file(NotchDropShelfState& st, int file_id) {
@@ -371,13 +405,13 @@ void draw_notch_dropshelf_panel(
         ShelfSettingsRects sr = compute_shelf_settings_rects(content_rect);
         winrt::com_ptr<ID2D1SolidColorBrush> pill_br, card_br, brd_br, inner_br, blue_tint, em_tint, sw_on, sw_off, white_br;
         dc->CreateSolidColorBrush(D2D1::ColorF(ink, ink, ink, (inter.hovered == NotchShelfHitZone::SettingsBackBtn ? 0.12f : 0.06f) * alpha), pill_br.put());
-        dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0.95f, 0.96f, 0.98f, 0.94f * alpha) : D2D1::ColorF(0.078f, 0.078f, 0.094f, alpha), card_br.put());
-        dc->CreateSolidColorBrush(D2D1::ColorF(ink, ink, ink, (is_light ? 0.12f : 0.08f) * alpha), brd_br.put());
-        dc->CreateSolidColorBrush(D2D1::ColorF(ink, ink, ink, (is_light ? 0.045f : 0.035f) * alpha), inner_br.put());
+        dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(1, 1, 1, 0.56f * alpha) : D2D1::ColorF(0.06f, 0.07f, 0.10f, 0.34f * alpha), card_br.put());
+        dc->CreateSolidColorBrush(D2D1::ColorF(ink, ink, ink, (is_light ? 0.14f : 0.14f) * alpha), brd_br.put());
+        dc->CreateSolidColorBrush(D2D1::ColorF(ink, ink, ink, (is_light ? 0.045f : 0.06f) * alpha), inner_br.put());
         dc->CreateSolidColorBrush(D2D1::ColorF(0.22f, 0.51f, 0.96f, 0.14f * alpha), blue_tint.put());
         dc->CreateSolidColorBrush(D2D1::ColorF(0.20f, 0.83f, 0.60f, 0.14f * alpha), em_tint.put());
         dc->CreateSolidColorBrush(blue, sw_on.put());
-        dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0.75f, 0.78f, 0.84f, alpha) : D2D1::ColorF(0.18f, 0.18f, 0.22f, alpha), sw_off.put());
+        dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0.75f, 0.78f, 0.84f, alpha) : D2D1::ColorF(1, 1, 1, 0.20f * alpha), sw_off.put());
         dc->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, alpha), white_br.put());
 
         if (pill_br && brd_br) {
@@ -460,7 +494,7 @@ void draw_notch_dropshelf_panel(
     if (st.files.empty()) {
         EmptyRects er = compute_empty_rects(content_rect);
         winrt::com_ptr<ID2D1SolidColorBrush> box_bg, box_brd, icon_bg, btn_bg, btn_brd, blue_bg, blue_brd;
-        dc->CreateSolidColorBrush(st.is_drag_over ? D2D1::ColorF(0.22f, 0.51f, 0.96f, 0.08f * alpha) : (is_light ? D2D1::ColorF(0.94f, 0.95f, 0.98f, 0.90f * alpha) : D2D1::ColorF(0.051f, 0.051f, 0.071f, alpha)), box_bg.put());
+        dc->CreateSolidColorBrush(st.is_drag_over ? D2D1::ColorF(0.22f, 0.51f, 0.96f, 0.12f * alpha) : (is_light ? D2D1::ColorF(1, 1, 1, 0.44f * alpha) : D2D1::ColorF(0.06f, 0.07f, 0.10f, 0.28f * alpha)), box_bg.put());
         dc->CreateSolidColorBrush(st.is_drag_over ? blue : D2D1::ColorF(ink, ink, ink, (is_light ? 0.16f : 0.12f) * alpha), box_brd.put());
         dc->CreateSolidColorBrush(st.is_drag_over ? blue : D2D1::ColorF(ink, ink, ink, 0.06f * alpha), icon_bg.put());
         dc->CreateSolidColorBrush(D2D1::ColorF(ink, ink, ink, 0.05f * alpha), btn_bg.put());
@@ -575,8 +609,8 @@ void draw_notch_dropshelf_panel(
         float y = tr.row_clip.top;
 
         winrt::com_ptr<ID2D1SolidColorBrush> card_bg, card_brd, sel_bg, badge_bg, dark_pill, em_bg;
-        dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0.94f, 0.95f, 0.98f, 0.92f * alpha) : D2D1::ColorF(0.071f, 0.071f, 0.090f, alpha), card_bg.put());
-        dc->CreateSolidColorBrush(D2D1::ColorF(ink, ink, ink, (is_light ? 0.14f : 0.10f) * alpha), card_brd.put());
+        dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(1, 1, 1, 0.56f * alpha) : D2D1::ColorF(0.06f, 0.07f, 0.10f, 0.34f * alpha), card_bg.put());
+        dc->CreateSolidColorBrush(D2D1::ColorF(ink, ink, ink, (is_light ? 0.14f : 0.14f) * alpha), card_brd.put());
         dc->CreateSolidColorBrush(D2D1::ColorF(0.22f, 0.51f, 0.96f, 0.09f * alpha), sel_bg.put());
         dc->CreateSolidColorBrush(D2D1::ColorF(ink, ink, ink, 0.08f * alpha), badge_bg.put());
         dc->CreateSolidColorBrush(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.72f * alpha), dark_pill.put());
@@ -700,7 +734,7 @@ void draw_notch_dropshelf_panel(
     if (st.transfer_mode != NotchShelfTransferMode::Idle) {
         TransferModalRects mr = compute_transfer_rects(content_rect);
         winrt::com_ptr<ID2D1SolidColorBrush> ov_bg, ov_brd, pill_bg, blue_br, rose_bg;
-        dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0.96f, 0.97f, 0.99f, 0.97f * alpha) : D2D1::ColorF(0.045f, 0.045f, 0.058f, alpha), ov_bg.put());
+        dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(1, 1, 1, 0.88f * alpha) : D2D1::ColorF(0.06f, 0.07f, 0.10f, 0.82f * alpha), ov_bg.put());
         dc->CreateSolidColorBrush(D2D1::ColorF(ink, ink, ink, (is_light ? 0.14f : 0.10f) * alpha), ov_brd.put());
         dc->CreateSolidColorBrush(D2D1::ColorF(ink, ink, ink, 0.08f * alpha), pill_bg.put());
         dc->CreateSolidColorBrush(blue, blue_br.put());

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/json_lite.h"
+#include "notch/notch_ai_chat_types.h"
 #include "notch/notch_clipboard_panel.h"
 #include "notch/notch_control_panel.h"
 #include "notch/notch_dropshelf_panel.h"
@@ -59,7 +60,13 @@ void apply_notch_data_json(
     NotchWaterState* water = nullptr,
     NotchNotesState* notes = nullptr,
     NotchDropShelfState* shelf = nullptr,
-    NotchClipboardState* clip = nullptr
+    NotchClipboardState* clip = nullptr,
+    NotchAiChatState* ai_chat = nullptr
+);
+
+void apply_notch_ai_chat_json(
+    const JsonValue& ai_obj,
+    NotchAiChatState& ai_chat
 );
 
 JsonValue export_notch_todos_json(const NotchTodoState& todo);

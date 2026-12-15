@@ -27,6 +27,7 @@ struct NotchNotifItem {
     NotchNotifCategory category = NotchNotifCategory::Message;
     bool read = false;
     std::string raw_id;
+    std::string aumid;
 };
 
 struct NotchNotifState {

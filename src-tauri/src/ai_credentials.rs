@@ -135,6 +135,7 @@ pub fn save_secure_ai_key(provider: String, key: String) -> Result<(), String> {
     let res = write_target_credential(&target, clean_key);
     if res.is_ok() {
         crate::desktop_widgets_bridge::sync_native_stores_to_widgets();
+        crate::native_ai_chat::push_ai_chat_state_to_notch();
     }
     res
 }
@@ -165,6 +166,7 @@ pub fn delete_secure_ai_key(provider: String) -> Result<(), String> {
     let res = delete_target_credential(&target);
     if res.is_ok() {
         crate::desktop_widgets_bridge::sync_native_stores_to_widgets();
+        crate::native_ai_chat::push_ai_chat_state_to_notch();
     }
     res
 }
@@ -183,6 +185,7 @@ pub fn save_secure_ai_model_key(model_id: String, key: String) -> Result<(), Str
     let res = write_target_credential(&target, clean_key);
     if res.is_ok() {
         crate::desktop_widgets_bridge::sync_native_stores_to_widgets();
+        crate::native_ai_chat::push_ai_chat_state_to_notch();
     }
     res
 }
@@ -230,6 +233,7 @@ pub fn delete_secure_ai_model_key(model_id: String) -> Result<(), String> {
     let res = delete_target_credential(&target);
     if res.is_ok() {
         crate::desktop_widgets_bridge::sync_native_stores_to_widgets();
+        crate::native_ai_chat::push_ai_chat_state_to_notch();
     }
     res
 }
@@ -242,11 +246,13 @@ pub fn has_any_configured_ai_key() -> bool {
     }
     for provider in [
         "openai",
+        "claude",
         "anthropic",
         "gemini",
         "openrouter",
         "groq",
         "deepseek",
+        "grok",
         "xai",
         "mistral",
         "custom",

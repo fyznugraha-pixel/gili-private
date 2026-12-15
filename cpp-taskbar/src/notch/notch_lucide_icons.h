@@ -97,7 +97,10 @@ enum class LucideIcon {
     Zap,
     WifiOff,
     Mic,
-    MicOff
+    MicOff,
+    MessageCircle,
+    ArrowUp,
+    Bot
 };
 
 // Draws a Lucide icon centered at (cx, cy) with logical size (e.g. 15.0f, 16.0f, 22.0f) and stroke_width in 24px space (default 2.0f).

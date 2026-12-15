@@ -125,11 +125,11 @@ void draw_tile_card(
     D2D1_COLOR_F bg = active
         ? active_bg
         : (is_light ? D2D1::ColorF(0, 0, 0, (hovered ? 0.08f : 0.05f) * alpha)
-                    : D2D1::ColorF(0.063f, 0.063f, 0.082f, alpha));
+                    : D2D1::ColorF(0.06f, 0.07f, 0.10f, (hovered ? 0.46f : 0.34f) * alpha));
     D2D1_COLOR_F brd = active
         ? active_border
         : (is_light ? D2D1::ColorF(0, 0, 0, 0.12f * alpha)
-                    : (hovered ? D2D1::ColorF(0.165f, 0.165f, 0.20f, alpha) : D2D1::ColorF(0.118f, 0.118f, 0.145f, alpha)));
+                    : D2D1::ColorF(1.0f, 1.0f, 1.0f, (hovered ? 0.24f : 0.14f) * alpha));
 
     winrt::com_ptr<ID2D1SolidColorBrush> bg_br, brd_br, circ_br;
     dc->CreateSolidColorBrush(bg, bg_br.put());
@@ -173,8 +173,8 @@ void draw_pill_slider(
     float ratio = std::clamp(static_cast<float>(pct) / 100.0f, 0.0f, 1.0f);
 
     winrt::com_ptr<ID2D1SolidColorBrush> trk_br, fill_br;
-    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.10f * alpha) : D2D1::ColorF(0.082f, 0.082f, 0.106f, alpha), trk_br.put());
-    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0.10f, 0.12f, 0.18f, alpha) : D2D1::ColorF(0.894f, 0.894f, 0.906f, alpha), fill_br.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.10f * alpha) : D2D1::ColorF(0.06f, 0.07f, 0.10f, 0.38f * alpha), trk_br.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0.10f, 0.12f, 0.18f, alpha) : D2D1::ColorF(0.92f, 0.93f, 0.96f, 0.92f * alpha), fill_br.put());
 
     D2D1_ROUNDED_RECT rr{ rc, rad, rad };
     if (trk_br) dc->FillRoundedRectangle(rr, trk_br.get());
@@ -280,8 +280,8 @@ void draw_notch_control_center_panel(
     D2D1_COLOR_F blue_bg = D2D1::ColorF(0.22f, 0.51f, 0.96f, 0.16f * dim_other);
     D2D1_COLOR_F blue_brd = D2D1::ColorF(0.22f, 0.51f, 0.96f, 0.40f * dim_other);
     D2D1_COLOR_F blue_circ = D2D1::ColorF(0.22f, 0.51f, 0.96f, dim_other);
-    D2D1_COLOR_F off_circ = is_light ? D2D1::ColorF(0, 0, 0, 0.08f * dim_other) : D2D1::ColorF(0.114f, 0.114f, 0.145f, dim_other);
-    D2D1_COLOR_F sub_muted = is_light ? D2D1::ColorF(0.35f, 0.37f, 0.43f, dim_other) : D2D1::ColorF(0.68f, 0.68f, 0.72f, dim_other);
+    D2D1_COLOR_F off_circ = is_light ? D2D1::ColorF(0, 0, 0, 0.08f * dim_other) : D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.12f * dim_other);
+    D2D1_COLOR_F sub_muted = is_light ? D2D1::ColorF(0.35f, 0.37f, 0.43f, dim_other) : D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.72f * dim_other);
     D2D1_COLOR_F white_a = D2D1::ColorF(1, 1, 1, dim_other);
 
     // 1) Wi-Fi Tile
@@ -298,9 +298,9 @@ void draw_notch_control_center_panel(
     bool mode_hov = (inter.hovered == NotchControlHitZone::ModeQuickDndIcon || inter.hovered == NotchControlHitZone::ModeOpenDropdown);
     D2D1_COLOR_F m_bg = D2D1::ColorF(0.22f, 0.51f, 0.96f, 0.16f * mode_a);
     D2D1_COLOR_F m_brd = D2D1::ColorF(0.22f, 0.51f, 0.96f, 0.40f * mode_a);
-    D2D1_COLOR_F m_circ = is_light ? D2D1::ColorF(0, 0, 0, 0.08f * mode_a) : D2D1::ColorF(0.114f, 0.114f, 0.145f, mode_a);
+    D2D1_COLOR_F m_circ = is_light ? D2D1::ColorF(0, 0, 0, 0.08f * mode_a) : D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.12f * mode_a);
     D2D1_COLOR_F m_ic = D2D1::ColorF(0.984f, 0.749f, 0.141f, mode_a);
-    D2D1_COLOR_F m_sub = is_light ? D2D1::ColorF(0.35f, 0.37f, 0.43f, mode_a) : D2D1::ColorF(0.68f, 0.68f, 0.72f, mode_a);
+    D2D1_COLOR_F m_sub = is_light ? D2D1::ColorF(0.35f, 0.37f, 0.43f, mode_a) : D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.72f * mode_a);
     LucideIcon m_icon = LucideIcon::Bell;
     if (st.focus_mode == NotchFocusMode::Dnd) {
         m_bg = D2D1::ColorF(0.388f, 0.400f, 0.945f, 0.16f * mode_a);
@@ -348,8 +348,8 @@ void draw_notch_control_center_panel(
     // 5) Right Column Card Containers
     auto draw_card_box = [&](const D2D1_RECT_F& box, float ca) {
         winrt::com_ptr<ID2D1SolidColorBrush> bg, brd;
-        dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.05f * ca) : D2D1::ColorF(0.063f, 0.063f, 0.082f, ca), bg.put());
-        dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.12f * ca) : D2D1::ColorF(0.118f, 0.118f, 0.145f, ca), brd.put());
+        dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.05f * ca) : D2D1::ColorF(0.06f, 0.07f, 0.10f, 0.34f * ca), bg.put());
+        dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.12f * ca) : D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.14f * ca), brd.put());
         D2D1_ROUNDED_RECT rr{ box, 15.0f, 15.0f };
         if (bg) dc->FillRoundedRectangle(rr, bg.get());
         if (brd) dc->DrawRoundedRectangle(rr, brd.get(), 1.0f);
@@ -361,7 +361,7 @@ void draw_notch_control_center_panel(
         winrt::com_ptr<ID2D1SolidColorBrush> bg;
         D2D1_COLOR_F c = is_light
             ? D2D1::ColorF(0, 0, 0, (hov ? 0.12f : 0.07f) * ba)
-            : (hov ? D2D1::ColorF(0.153f, 0.153f, 0.196f, ba) : D2D1::ColorF(0.114f, 0.114f, 0.145f, ba));
+            : D2D1::ColorF(1.0f, 1.0f, 1.0f, (hov ? 0.20f : 0.11f) * ba);
         if (SUCCEEDED(dc->CreateSolidColorBrush(c, bg.put()))) {
             dc->FillRoundedRectangle(D2D1::RoundedRect(brc, 10.0f, 10.0f), bg.get());
         }
@@ -414,7 +414,7 @@ void draw_notch_control_center_panel(
         D2D1_COLOR_F bg_col = is_auto
             ? D2D1::ColorF(0.22f, 0.51f, 0.96f, 0.20f * dim_other)
             : (is_light ? D2D1::ColorF(0, 0, 0, (hov ? 0.12f : 0.07f) * dim_other)
-                        : D2D1::ColorF(hov ? 0.133f : 0.090f, hov ? 0.133f : 0.090f, hov ? 0.161f : 0.110f, dim_other));
+                        : D2D1::ColorF(0.06f, 0.07f, 0.10f, (hov ? 0.50f : 0.36f) * dim_other));
         dc->CreateSolidColorBrush(bg_col, bg.put());
         float cx = (r.bright_mode_btn.left + r.bright_mode_btn.right) * 0.5f;
         float cy = (r.bright_mode_btn.top + r.bright_mode_btn.bottom) * 0.5f;
@@ -439,7 +439,7 @@ void draw_notch_control_center_panel(
         winrt::com_ptr<ID2D1SolidColorBrush> bg;
         D2D1_COLOR_F bg_col = is_light
             ? D2D1::ColorF(0, 0, 0, (hov ? 0.12f : 0.07f) * dim_other)
-            : D2D1::ColorF(hov ? 0.133f : 0.090f, hov ? 0.133f : 0.090f, hov ? 0.161f : 0.110f, dim_other);
+            : D2D1::ColorF(0.06f, 0.07f, 0.10f, (hov ? 0.50f : 0.36f) * dim_other);
         float cx = (r.vol_mixer_btn.left + r.vol_mixer_btn.right) * 0.5f;
         float cy = (r.vol_mixer_btn.top + r.vol_mixer_btn.bottom) * 0.5f;
         if (SUCCEEDED(dc->CreateSolidColorBrush(bg_col, bg.put()))) {

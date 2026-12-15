@@ -116,9 +116,9 @@ void draw_nav_circle(ID2D1DeviceContext* dc, const D2D1_RECT_F& rc, bool enabled
     float cx = (rc.left + rc.right) * 0.5f;
     float cy = (rc.top + rc.bottom) * 0.5f;
     D2D1_COLOR_F bg = !enabled
-        ? (is_light ? D2D1::ColorF(0, 0, 0, 0.04f * alpha) : D2D1::ColorF(0.09f, 0.09f, 0.11f, 0.5f * alpha))
-        : (hov ? (is_light ? D2D1::ColorF(0, 0, 0, 0.14f * alpha) : D2D1::ColorF(0.14f, 0.14f, 0.17f, alpha))
-               : (is_light ? D2D1::ColorF(0, 0, 0, 0.08f * alpha) : D2D1::ColorF(0.09f, 0.09f, 0.11f, alpha)));
+        ? (is_light ? D2D1::ColorF(0, 0, 0, 0.04f * alpha) : D2D1::ColorF(1, 1, 1, 0.05f * alpha))
+        : (hov ? (is_light ? D2D1::ColorF(0, 0, 0, 0.14f * alpha) : D2D1::ColorF(1, 1, 1, 0.16f * alpha))
+               : (is_light ? D2D1::ColorF(0, 0, 0, 0.08f * alpha) : D2D1::ColorF(1, 1, 1, 0.09f * alpha)));
     D2D1_COLOR_F brd = is_light ? D2D1::ColorF(0, 0, 0, 0.10f * alpha) : D2D1::ColorF(1, 1, 1, (enabled ? 0.14f : 0.07f) * alpha);
     winrt::com_ptr<ID2D1SolidColorBrush> b1, b2;
     if (SUCCEEDED(dc->CreateSolidColorBrush(bg, b1.put()))) {
@@ -129,9 +129,10 @@ void draw_nav_circle(ID2D1DeviceContext* dc, const D2D1_RECT_F& rc, bool enabled
     }
 }
 
-void draw_ios_switch(ID2D1DeviceContext* dc, float x, float y, float w, float h, bool on, float alpha) {
+void draw_ios_switch(ID2D1DeviceContext* dc, float x, float y, float w, float h, bool on, bool is_light, float alpha) {
     winrt::com_ptr<ID2D1SolidColorBrush> trk, knob;
-    dc->CreateSolidColorBrush(on ? D2D1::ColorF(0.188f, 0.820f, 0.345f, alpha) : D2D1::ColorF(0.224f, 0.224f, 0.239f, alpha), trk.put());
+    D2D1_COLOR_F off_col = is_light ? D2D1::ColorF(0, 0, 0, 0.16f * alpha) : D2D1::ColorF(1, 1, 1, 0.20f * alpha);
+    dc->CreateSolidColorBrush(on ? D2D1::ColorF(0.188f, 0.820f, 0.345f, alpha) : off_col, trk.put());
     dc->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, alpha), knob.put());
     float r = h * 0.5f;
     if (trk) dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x, y, x + w, y + h), r, r), trk.get());
@@ -277,6 +278,7 @@ PrayerHeaderRects compute_prayer_header(const D2D1_RECT_F& cr) {
 
 const std::vector<NotchPrayerCity>& prayer_preset_cities() {
     static const std::vector<NotchPrayerCity> kCities = {
+        // First 10 power the 5x2 quick-preset grid; full list powers instant search
         { "Jakarta", "DKI Jakarta", 0 },
         { "Bandung", "Jawa Barat", -3 },
         { "Surabaya", "Jawa Timur", -23 },
@@ -286,7 +288,55 @@ const std::vector<NotchPrayerCity>& prayer_preset_cities() {
         { "Medan", "Sumatera Utara", 33 },
         { "Makassar", "Sulawesi Selatan", 12 },
         { "Denpasar", "Bali", 25 },
-        { "Balikpapan", "Kalimantan Timur", 18 }
+        { "Balikpapan", "Kalimantan Timur", 18 },
+        { "Pekalongan", "Jawa Tengah", -11 },
+        { "Tegal", "Jawa Tengah", -9 },
+        { "Solo", "Jawa Tengah", -16 },
+        { "Surakarta", "Jawa Tengah", -16 },
+        { "Purwokerto", "Jawa Tengah", -10 },
+        { "Magelang", "Jawa Tengah", -14 },
+        { "Kudus", "Jawa Tengah", -16 },
+        { "Salatiga", "Jawa Tengah", -15 },
+        { "Bogor", "Jawa Barat", 0 },
+        { "Depok", "Jawa Barat", 0 },
+        { "Bekasi", "Jawa Barat", -1 },
+        { "Tangerang", "Banten", 1 },
+        { "Serang", "Banten", 3 },
+        { "Cilegon", "Banten", 3 },
+        { "Cirebon", "Jawa Barat", -7 },
+        { "Tasikmalaya", "Jawa Barat", -5 },
+        { "Sukabumi", "Jawa Barat", 0 },
+        { "Karawang", "Jawa Barat", -2 },
+        { "Sidoarjo", "Jawa Timur", -23 },
+        { "Gresik", "Jawa Timur", -22 },
+        { "Kediri", "Jawa Timur", -21 },
+        { "Madiun", "Jawa Timur", -19 },
+        { "Jember", "Jawa Timur", -27 },
+        { "Banyuwangi", "Jawa Timur", -30 },
+        { "Palembang", "Sumatera Selatan", 8 },
+        { "Bandar Lampung", "Lampung", 6 },
+        { "Padang", "Sumatera Barat", 26 },
+        { "Pekanbaru", "Riau", 22 },
+        { "Batam", "Kepulauan Riau", 11 },
+        { "Banda Aceh", "Aceh", 46 },
+        { "Jambi", "Jambi", 13 },
+        { "Bengkulu", "Bengkulu", 18 },
+        { "Pangkalpinang", "Bangka Belitung", 3 },
+        { "Pontianak", "Kalimantan Barat", -10 },
+        { "Banjarmasin", "Kalimantan Selatan", 22 },
+        { "Samarinda", "Kalimantan Timur", 17 },
+        { "Palangkaraya", "Kalimantan Tengah", -28 },
+        { "Tarakan", "Kalimantan Utara", 14 },
+        { "Manado", "Sulawesi Utara", -12 },
+        { "Palu", "Sulawesi Tengah", 10 },
+        { "Kendari", "Sulawesi Tenggara", 3 },
+        { "Gorontalo", "Gorontalo", -4 },
+        { "Mataram", "Nusa Tenggara Barat", 21 },
+        { "Kupang", "Nusa Tenggara Timur", -6 },
+        { "Ambon", "Maluku", 29 },
+        { "Ternate", "Maluku Utara", 34 },
+        { "Jayapura", "Papua", -23 },
+        { "Sorong", "Papua Barat Daya", 15 }
     };
     return kCities;
 }
@@ -575,7 +625,7 @@ void draw_notch_prayer_panel(
         draw_p_text(dc, dwrite, trw(L"Pengingat", L"Reminders"), 16.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, h.row, fg, DWRITE_TEXT_ALIGNMENT_CENTER);
         draw_p_text(dc, dwrite, trw(L"Semua pengingat", L"All reminders"), 11.8f, DWRITE_FONT_WEIGHT_SEMI_BOLD,
             D2D1::RectF(h.all_switch.left - 114.0f, h.row.top, h.all_switch.left - 10.0f, h.row.bottom), sub, DWRITE_TEXT_ALIGNMENT_TRAILING);
-        draw_ios_switch(dc, h.all_switch.left, h.all_switch.top, 40.0f, 24.0f, st.settings.reminder_enabled, alpha);
+        draw_ios_switch(dc, h.all_switch.left, h.all_switch.top, 40.0f, 24.0f, st.settings.reminder_enabled, is_light, alpha);
         draw_notch_prayer_subview(dc, dwrite, h.body_rect, st, inter, is_light, alpha);
         return;
     } else {

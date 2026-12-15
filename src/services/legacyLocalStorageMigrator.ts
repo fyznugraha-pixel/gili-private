@@ -314,6 +314,7 @@ export async function runLegacyLocalStorageMigration(): Promise<void> {
     shelf: collectLegacyShelf(),
     pomodoro: collectLegacyPomodoro(),
     tabsPreferences: parseJsonSafe<Record<string, unknown>>("island_tabs_preferences_v1"),
+    mutedNotifApps: parseJsonSafe<string[]>("island_muted_apps"),
   };
 
   try {

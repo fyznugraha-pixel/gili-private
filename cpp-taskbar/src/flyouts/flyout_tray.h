@@ -17,7 +17,9 @@ struct TrayFlyoutState {
     bool feedback_is_error = false;
 };
 
-// Draws TrayFlyoutView 1:1 (260x300) and emits hit controls + content height for scrolling.
+void compute_tray_flyout_size(const TrayFlyoutState& state, float& out_w, float& out_h);
+
+// Draws TrayFlyoutView 1:1 and emits hit controls + content height for scrolling.
 float draw_tray_flyout(
     FlyoutDrawCtx& ctx,
     const TrayFlyoutState& state,

@@ -163,9 +163,12 @@ export function resolveMacOSIconSlug(app: NavbarAppItem): MacOSIconSlug | null {
     }
   }
 
-  // Only inspect executable stem if it is not a generic Chrome/Edge PWA proxy.
-  const isBrowserProxy = /^(chrome_proxy|msedge_proxy)\.exe$/i.test(exe);
-  if (exe && !isBrowserProxy) {
+  // Never replace browser PWAs / web shortcuts (sharing msedge.exe/chrome.exe/brave.exe) with the browser logo.
+  const isBrowserProxy = /^(chrome_proxy|msedge_proxy|brave_proxy)\.exe$/i.test(exe);
+  const isSharedBrowserExe = /^(chrome|msedge|brave|vivaldi|opera)\.exe$/i.test(exe);
+  const isBrowserName = /\b(chrome|edge|msedge|brave|vivaldi|opera|browser)\b/i.test(directText);
+  const isPwa = isBrowserProxy || (isSharedBrowserExe && !isBrowserName);
+  if (exe && !isPwa) {
     for (const rule of APP_MATCHERS) {
       if (rule.pattern.test(exe)) {
         return rule.slug;

@@ -273,8 +273,11 @@ void draw_notch_prayer_subview(
     float scy = (sbox.top + sbox.bottom) * 0.5f;
     draw_lucide_icon(dc, LucideIcon::Search, sbox.left + 17.0f, scy, 13.5f, sub, 2.0f);
     std::wstring qtxt = st.city_query.empty() ? std::wstring(trw(L"Cari nama kota (mis. Bandung, Surabaya, Medan)...", L"Search city name (e.g. Bandung, Surabaya, Medan)...")) : (to_wide(st.city_query) + (st.search_focused ? L"|" : L""));
+    if (st.city_query.empty() && st.search_focused && accent_br) {
+        dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(sbox.left + 32.0f, scy - 7.5f, sbox.left + 33.6f, scy + 7.5f), 0.8f, 0.8f), accent_br.get());
+    }
     draw_ps_text(dc, dwrite, qtxt, 12.0f, DWRITE_FONT_WEIGHT_NORMAL,
-        D2D1::RectF(sbox.left + 32.0f, sbox.top, sbox.right - 30.0f, sbox.bottom), st.city_query.empty() ? sub : fg);
+        D2D1::RectF(sbox.left + (st.city_query.empty() && st.search_focused ? 36.0f : 32.0f), sbox.top, sbox.right - 30.0f, sbox.bottom), st.city_query.empty() ? sub : fg);
     if (!st.city_query.empty()) {
         draw_lucide_icon(dc, LucideIcon::X, sbox.right - 16.0f, scy, 12.5f, sub, 2.0f);
     }
@@ -313,7 +316,17 @@ void draw_notch_prayer_subview(
     } else {
         auto idxs = prayer_filtered_city_indices(st.city_query);
         if (idxs.empty()) {
-            draw_ps_text(dc, dwrite, trw(L"Kota tidak ditemukan", L"No cities found"), 12.0f, DWRITE_FONT_WEIGHT_NORMAL, area, sub, DWRITE_TEXT_ALIGNMENT_CENTER);
+            D2D1_RECT_F rr = D2D1::RectF(area.left, area.top, area.right, area.top + 36.0f);
+            bool hov = (inter.hovered == NotchPrayerHitZone::LocCityItem && inter.hovered_index == -2);
+            if (hov ? btn_sub : card_bg) dc->FillRoundedRectangle(D2D1::RoundedRect(rr, 12.0f, 12.0f), (hov ? btn_sub : card_bg).get());
+            if (accent_brd) dc->DrawRoundedRectangle(D2D1::RoundedRect(rr, 12.0f, 12.0f), accent_brd.get(), 1.0f);
+            float rcy = (rr.top + rr.bottom) * 0.5f;
+            draw_lucide_icon(dc, LucideIcon::MapPin, rr.left + 16.0f, rcy, 13.0f, accent, 2.0f);
+            std::wstring lbl = std::wstring(trw(L"Gunakan lokasi: ", L"Use location: ")) + to_wide(st.city_query);
+            draw_ps_text(dc, dwrite, lbl, 12.2f, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                D2D1::RectF(rr.left + 30.0f, rr.top, rr.right - 68.0f, rr.bottom), fg);
+            draw_ps_text(dc, dwrite, trw(L"Enter", L"Enter"), 10.5f, DWRITE_FONT_WEIGHT_MEDIUM,
+                D2D1::RectF(rr.right - 64.0f, rr.top, rr.right - 12.0f, rr.bottom), accent, DWRITE_TEXT_ALIGNMENT_TRAILING);
         } else {
             dc->PushAxisAlignedClip(area, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
             float y = area.top - st.search_scroll_y;
@@ -413,10 +426,14 @@ NotchPrayerHitResult hit_test_notch_prayer_subview(
         }
     } else {
         auto idxs = prayer_filtered_city_indices(st.city_query);
-        float ry = area.top - st.search_scroll_y;
-        for (int ci : idxs) {
-            if (y >= ry && y <= ry + 34.0f) return { NotchPrayerHitZone::LocCityItem, ci, 0.0f };
-            ry += 38.0f;
+        if (idxs.empty()) {
+            if (y >= area.top && y <= area.top + 36.0f) return { NotchPrayerHitZone::LocCityItem, -2, 0.0f };
+        } else {
+            float ry = area.top - st.search_scroll_y;
+            for (int ci : idxs) {
+                if (y >= ry && y <= ry + 34.0f) return { NotchPrayerHitZone::LocCityItem, ci, 0.0f };
+                ry += 38.0f;
+            }
         }
     }
     return {};

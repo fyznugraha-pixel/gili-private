@@ -389,11 +389,12 @@ mod win_host {
     use windows::Win32::UI::WindowsAndMessaging::{
         AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
         DispatchMessageW, EnumWindows, FindWindowExW, FindWindowW, GetCursorPos, GetWindow,
-        GetWindowLongPtrW, IsIconic, IsWindowVisible, MsgWaitForMultipleObjects, PeekMessageW,
-        PostMessageW, RegisterClassExW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
-        ShowWindow, TrackPopupMenu, TranslateMessage, CS_DBLCLKS, GWLP_HWNDPARENT, GWL_EXSTYLE,
-        GW_HWNDPREV, HTCLIENT, HTTRANSPARENT, HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST,
-        MF_SEPARATOR, MF_STRING, MSG, PM_REMOVE, QS_ALLINPUT, SET_WINDOW_POS_FLAGS, SWP_HIDEWINDOW,
+        GetWindowLongPtrW, IsIconic, IsWindowVisible, LoadCursorW, MsgWaitForMultipleObjects,
+        PeekMessageW, PostMessageW, RegisterClassExW, SetForegroundWindow, SetWindowLongPtrW,
+        SetWindowPos, ShowWindow, TrackPopupMenu, TranslateMessage, CS_DBLCLKS, GWLP_HWNDPARENT,
+        GWL_EXSTYLE, GW_HWNDPREV, HTCLIENT, HTTRANSPARENT, HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOP,
+        HWND_TOPMOST, IDC_ARROW, MF_CHECKED, MF_SEPARATOR, MF_STRING, MSG, PM_REMOVE, QS_ALLINPUT,
+        SET_WINDOW_POS_FLAGS, SWP_HIDEWINDOW,
         SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE,
         SW_SHOWNOACTIVATE, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, WA_INACTIVE, WINDOWPOS,
         WM_ACTIVATE, WM_CAPTURECHANGED, WM_CHAR, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED,
@@ -413,6 +414,7 @@ mod win_host {
     const CMD_STACK_NEXT: i32 = 1006;
     const CMD_DELETE: i32 = 1007;
     const CMD_CYCLE_STYLE: i32 = 1008;
+    const CMD_LOCK_TOGGLE: i32 = 1009;
     const CMD_PHOTO_FOLDER: i32 = 1010;
     const CMD_PHOTO_NEXT: i32 = 1011;
     const CMD_STORAGE_FOLDER: i32 = 1012;
@@ -430,6 +432,7 @@ mod win_host {
     static DESKTOP_OWNER_RAW: AtomicIsize = AtomicIsize::new(0);
     static FORCE_REDRAW_FLAG: AtomicBool = AtomicBool::new(true);
     static SHOULD_EXIT_FLAG: AtomicBool = AtomicBool::new(false);
+    static DESTROYING_REMOVED_MONITOR: AtomicBool = AtomicBool::new(false);
     static REFRESH_ENV_FLAG: AtomicBool = AtomicBool::new(false);
     static SCREEN_OFF_FLAG: AtomicBool = AtomicBool::new(false);
     static DIRECT_EDIT_READY_FLAG: AtomicBool = AtomicBool::new(false);
@@ -677,7 +680,17 @@ mod win_host {
     }
 
     fn is_lbutton_down() -> bool {
-        unsafe { (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0 }
+        unsafe {
+            let swapped = windows::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
+                windows::Win32::UI::WindowsAndMessaging::SM_SWAPBUTTON,
+            ) != 0;
+            let vk = if swapped {
+                windows::Win32::UI::Input::KeyboardAndMouse::VK_RBUTTON.0 as i32
+            } else {
+                VK_LBUTTON.0 as i32
+            };
+            (GetAsyncKeyState(vk) as u16 & 0x8000) != 0
+        }
     }
 
     fn cursor_pos_dip(hwnd: HWND) -> Option<(f32, f32)> {
@@ -1549,7 +1562,20 @@ mod win_host {
                 return DefWindowProcW(hwnd, msg, wparam, lparam);
             }
             WM_DESTROY => {
-                SHOULD_EXIT_FLAG.store(true, Ordering::Relaxed);
+                if !DESTROYING_REMOVED_MONITOR.load(Ordering::SeqCst) {
+                    let has_other_surfaces = HOST_STATE.with(|cell| {
+                        cell.try_borrow()
+                            .ok()
+                            .and_then(|b| {
+                                b.as_ref()
+                                    .map(|st| st.surfaces.iter().any(|s| s.hwnd != hwnd))
+                            })
+                            .unwrap_or(false)
+                    });
+                    if !has_other_surfaces {
+                        SHOULD_EXIT_FLAG.store(true, Ordering::Relaxed);
+                    }
+                }
                 return LRESULT(0);
             }
             WM_CAPTURECHANGED => {
@@ -1772,7 +1798,7 @@ mod win_host {
                                         should_capture = true;
                                         expand_full_rgn = true;
                                         FORCE_REDRAW_FLAG.store(true, Ordering::Relaxed);
-                                    } else {
+                                    } else if !edit_mode {
                                         st.pending_press = Some(PendingPress {
                                             hwnd,
                                             since: Instant::now(),
@@ -1929,16 +1955,17 @@ mod win_host {
                         return None;
                     };
                     let st = b.as_ref()?;
-                    let (edit_mode, en) = st
+                    let (edit_mode, en, positions_locked) = st
                         .shared
                         .lock()
                         .map(|s| {
                             (
                                 s.edit_mode,
                                 s.hub.frontend.language.eq_ignore_ascii_case("en"),
+                                s.config.positions_locked,
                             )
                         })
-                        .unwrap_or((false, false));
+                        .unwrap_or((false, false, false));
                     let other_monitors: Vec<(usize, String, String, String, bool)> = st
                         .surfaces
                         .iter()
@@ -1966,13 +1993,13 @@ mod win_host {
                                 .find(|i| i.slot_id == slot_id)
                                 .map(|i| i.widget_type.clone())
                                 .unwrap_or_default();
-                            Some((slot_id, wtype, en, other_monitors))
+                            Some((slot_id, wtype, en, positions_locked, other_monitors))
                         }
                         _ => None,
                     }
                 });
 
-                if let Some((slot_id, wtype, en, other_monitors)) = hit_info {
+                if let Some((slot_id, wtype, en, positions_locked, other_monitors)) = hit_info {
                     let supported_sizes = widget_catalog()
                         .into_iter()
                         .find(|e| e.widget_type == wtype)
@@ -1989,6 +2016,26 @@ mod win_host {
                                 w!("Edit Mode (Jiggle & Remove)")
                             } else {
                                 w!("Mode Edit (Goyang & Hapus)")
+                            },
+                        );
+                        let _ = AppendMenuW(
+                            menu,
+                            if positions_locked {
+                                MF_STRING | MF_CHECKED
+                            } else {
+                                MF_STRING
+                            },
+                            CMD_LOCK_TOGGLE as usize,
+                            if positions_locked {
+                                if en {
+                                    w!("Unlock Widget Positions")
+                                } else {
+                                    w!("Buka Kunci Posisi Widget")
+                                }
+                            } else if en {
+                                w!("Lock Widget Positions")
+                            } else {
+                                w!("Kunci Posisi Widget")
                             },
                         );
                         if !supported_sizes.is_empty() {
@@ -2290,6 +2337,13 @@ mod win_host {
                                     CMD_EDIT_TOGGLE => {
                                         sh.edit_mode = !sh.edit_mode;
                                         None
+                                    }
+                                    CMD_LOCK_TOGGLE => {
+                                        sh.config.positions_locked = !sh.config.positions_locked;
+                                        sh.mark_data_changed();
+                                        Some(WidgetHostEvent::ConfigMutated {
+                                            config: sh.config.clone(),
+                                        })
                                     }
                                     CMD_CYCLE_STYLE => {
                                         if let Some(s) = sh
@@ -2819,6 +2873,7 @@ mod win_host {
         let _tid_guard = HostThreadIdGuard;
 
         SHOULD_EXIT_FLAG.store(false, Ordering::Relaxed);
+        DESTROYING_REMOVED_MONITOR.store(false, Ordering::SeqCst);
         FORCE_REDRAW_FLAG.store(true, Ordering::Relaxed);
 
         unsafe {
@@ -2835,6 +2890,7 @@ mod win_host {
             style: CS_DBLCLKS,
             lpfnWndProc: Some(wnd_proc),
             hInstance: hinstance,
+            hCursor: unsafe { LoadCursorW(None, IDC_ARROW).unwrap_or_default() },
             lpszClassName: class_name,
             ..Default::default()
         };
@@ -3139,10 +3195,14 @@ mod win_host {
                         );
                     }
                 }
-                for h in hwnds_to_destroy {
-                    unsafe {
-                        let _ = DestroyWindow(h);
+                if !hwnds_to_destroy.is_empty() {
+                    DESTROYING_REMOVED_MONITOR.store(true, Ordering::SeqCst);
+                    for h in hwnds_to_destroy {
+                        unsafe {
+                            let _ = DestroyWindow(h);
+                        }
                     }
+                    DESTROYING_REMOVED_MONITOR.store(false, Ordering::SeqCst);
                 }
                 renderer.prune_monitors(&active_mon_ids);
 

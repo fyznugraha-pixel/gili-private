@@ -594,10 +594,28 @@ export const DesktopWidgetsTab: React.FC<DesktopWidgetsTabProps> = ({
           </p>
           <p className={`text-[11.5px] ${mutedCls}`}>
             {tr(
-              "Cara pakai: aktifkan sakelar di bawah, lalu langsung klik dan geser widget di desktop untuk memindahkan posisi. Klik kanan pada widget untuk ubah ukuran, warna, atau hapus.",
-              "How to use: enable the toggle below, then click and drag widgets directly on the desktop to reposition them. Right-click a widget to resize, restyle, or remove it."
+              "Cara pakai: aktifkan sakelar di bawah, lalu langsung klik dan geser widget di desktop untuk memindahkan posisi. Klik kanan pada widget untuk ubah ukuran, warna, buka kunci, atau hapus.",
+              "How to use: enable the toggle below, then click and drag widgets directly on the desktop to reposition them. Right-click a widget to resize, restyle, unlock, or remove it."
             )}
           </p>
+          {config.positions_locked && (
+            <div className="mt-1 flex flex-wrap items-center gap-2 rounded-xl border border-[#ff9f0a]/35 bg-[#ff9f0a]/12 px-3 py-1.5 text-[11.5px] text-[#ff9f0a]">
+              <Lock size={13} />
+              <span>
+                {tr(
+                  "Posisi widget sedang terkunci sehingga tidak bisa digeser.",
+                  "Widget positions are currently locked and cannot be dragged."
+                )}
+              </span>
+              <button
+                type="button"
+                onClick={() => persistConfig({ ...config, positions_locked: false })}
+                className="ml-auto rounded-full bg-[#ff9f0a] px-2.5 py-0.5 text-[11px] font-semibold text-black hover:brightness-110 cursor-pointer"
+              >
+                {tr("Buka Kunci", "Unlock")}
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -740,8 +758,8 @@ export const DesktopWidgetsTab: React.FC<DesktopWidgetsTabProps> = ({
             iconColorClass="text-[#ff9f0a]"
             title={tr("Kunci Posisi Widget", "Lock Widget Positions")}
             subtitle={tr(
-              "Mencegah widget tergeser tidak sengaja saat mode edit",
-              "Prevents accidental dragging while in edit mode"
+              "Mencegah widget tergeser tidak sengaja di desktop (buka kunci untuk memindahkan posisi)",
+              "Prevents accidentally dragging widgets on the desktop (unlock to reposition)"
             )}
             isLightMode={isLightMode}
             control={

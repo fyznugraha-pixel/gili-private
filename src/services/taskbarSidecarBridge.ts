@@ -146,12 +146,29 @@ export function startTaskbarSidecarBridge(): () => void {
       const items: any[] = [];
       const pinnedRank = new Map<string, number>();
 
+      const extractPwaKey = (exe: string, aumidRaw?: string, argsRaw?: string): string | null => {
+        const aumid = String(aumidRaw || "").trim().toLowerCase();
+        const crxFromAumid = aumid.match(/_crx_([a-z0-9]+)/i)?.[1];
+        if (crxFromAumid) return `crx:${crxFromAumid.toLowerCase()}`;
+        const args = String(argsRaw || "");
+        const appIdMatch = args.match(/--app-id=["']?([^\s"']+)/i)?.[1];
+        if (appIdMatch) return `crx:${appIdMatch.toLowerCase()}`;
+        const appUrlMatch = args.match(/--app=["']?([^\s"']+)/i)?.[1];
+        if (appUrlMatch) return `webapp:${appUrlMatch.toLowerCase()}`;
+        const isBrowser = ["msedge.exe", "msedge_proxy.exe", "chrome.exe", "chrome_proxy.exe", "brave.exe", "vivaldi.exe", "opera.exe"].includes(exe);
+        if (isBrowser && aumid && !/^(msedge|chrome|brave|vivaldi|opera)(beta|dev|canary)?(\.userdata\..*)?$/i.test(aumid)) {
+          return `aumid:${aumid}`;
+        }
+        return null;
+      };
+
       for (const p of pinned) {
         const targetPath = String(p.target_path || p.targetPath || "");
         const args = String(p.arguments || "");
-        const isWebAppShortcut = /--app(-id)?=/i.test(args);
         const exe = extractExeKey(p.exe_name || p.exeName || targetPath);
         const exeStem = stripExeSuffix(exe);
+        const pwaKey = extractPwaKey(exe, p.aumid, args);
+        const isWebAppShortcut = Boolean(pwaKey) || exe === "msedge_proxy.exe" || exe === "chrome_proxy.exe" || /--app(-id)?=/i.test(args);
         const nameKey = String(p.name || "").trim().toLowerCase();
         const iconData = p.icon_base64 || p.icon || p.iconPng || "";
         const item = {
@@ -170,13 +187,17 @@ export function startTaskbarSidecarBridge(): () => void {
         };
         pinnedRank.set(item.id, items.length);
         items.push(item);
+        if (pwaKey && !byKey.has(pwaKey)) byKey.set(pwaKey, item);
         if (!isWebAppShortcut && exe && !GENERIC_HOST_EXES.has(exe) && !byKey.has(exe)) {
           byKey.set(exe, item);
         }
         if (!isWebAppShortcut && exeStem && !GENERIC_HOST_EXES.has(exe) && !byKey.has(exeStem)) {
           byKey.set(exeStem, item);
         }
-        if (nameKey && !byKey.has(nameKey)) byKey.set(nameKey, item);
+        if (nameKey) {
+          if (isWebAppShortcut && !byKey.has(`pwa_name:${nameKey}`)) byKey.set(`pwa_name:${nameKey}`, item);
+          if (!byKey.has(nameKey)) byKey.set(nameKey, item);
+        }
       }
 
       // Stabilize raw EnumWindows Z-order by first-seen hwnd before grouping
@@ -192,20 +213,23 @@ export function startTaskbarSidecarBridge(): () => void {
         const exePath = String(w.exe_path || w.exePath || "");
         const exe = extractExeKey(procRaw) || extractExeKey(exePath);
         const procStem = stripExeSuffix(exe || procRaw).toLowerCase();
-        const appNameKey = String(w.app_name || w.appName || w.name || procStem || "").trim().toLowerCase();
+        const pwaKey = extractPwaKey(exe, w.app_user_model_id || w.aumid, "");
+        const pwaNameKey = String(w.app_display_name || "").trim().toLowerCase();
+        const appNameKey = String(w.app_display_name || w.app_name || w.appName || w.name || procStem || "").trim().toLowerCase();
         const cachedIc = typeof w.hwnd === "number" ? (windowIconCache.get(w.hwnd) || "") : "";
         const iconData = w.icon_base64 || w.icon || cachedIc;
         const winEntry = {
           hwnd: w.hwnd,
-          title: w.title || w.app_name || w.name || stripExeSuffix(procRaw) || "",
+          title: w.title || w.app_display_name || w.app_name || w.name || stripExeSuffix(procRaw) || "",
           isActive: Boolean(w.is_active ?? w.isActive),
           isMinimized: Boolean(w.is_minimized ?? w.isMinimized),
         };
-        const existing =
-          (exe && !GENERIC_HOST_EXES.has(exe) && byKey.get(exe)) ||
-          (procStem && !GENERIC_HOST_EXES.has(exe) && byKey.get(procStem)) ||
-          (appNameKey && byKey.get(appNameKey)) ||
-          undefined;
+        const existing = pwaKey
+          ? byKey.get(pwaKey) || (pwaNameKey ? byKey.get(`pwa_name:${pwaNameKey}`) : undefined)
+          : (exe && !GENERIC_HOST_EXES.has(exe) && byKey.get(exe)) ||
+            (procStem && !GENERIC_HOST_EXES.has(exe) && byKey.get(procStem)) ||
+            (appNameKey && byKey.get(appNameKey)) ||
+            undefined;
         if (existing) {
           existing.isRunning = true;
           if (winEntry.isActive) existing.isActive = true;
@@ -216,18 +240,21 @@ export function startTaskbarSidecarBridge(): () => void {
             activeUnpinnedIds.add(existing.id);
           }
         } else {
-          const itemId = `run_${exe || procStem || appNameKey || w.hwnd}`;
+          const itemId = pwaKey
+            ? `run_pwa_${pwaKey.replace(/^crx:/, "").replace(/[^a-z0-9]/gi, "_").slice(0, 48)}`
+            : `run_${exe || procStem || appNameKey || w.hwnd}`;
           if (!runningAppFirstSeen.has(itemId)) {
             runningAppFirstSeen.set(itemId, nextRunningSeq++);
           }
           activeUnpinnedIds.add(itemId);
-          const displayName =
-            w.app_name ||
-            w.appName ||
-            w.name ||
-            stripExeSuffix(procRaw) ||
-            w.title ||
-            "Window";
+          const displayName = pwaKey
+            ? w.app_display_name || w.title || w.app_name || stripExeSuffix(procRaw) || "Web App"
+            : w.app_name ||
+              w.appName ||
+              w.name ||
+              stripExeSuffix(procRaw) ||
+              w.title ||
+              "Window";
           const item = {
             id: itemId,
             name: displayName,
@@ -241,9 +268,13 @@ export function startTaskbarSidecarBridge(): () => void {
             windows: [winEntry],
           };
           items.push(item);
-          if (exe && !GENERIC_HOST_EXES.has(exe)) byKey.set(exe, item);
-          if (procStem && !GENERIC_HOST_EXES.has(exe) && !byKey.has(procStem)) byKey.set(procStem, item);
-          if (appNameKey && !byKey.has(appNameKey)) byKey.set(appNameKey, item);
+          if (pwaKey) {
+            byKey.set(pwaKey, item);
+          } else {
+            if (exe && !GENERIC_HOST_EXES.has(exe)) byKey.set(exe, item);
+            if (procStem && !GENERIC_HOST_EXES.has(exe) && !byKey.has(procStem)) byKey.set(procStem, item);
+            if (appNameKey && !byKey.has(appNameKey)) byKey.set(appNameKey, item);
+          }
         }
       }
 

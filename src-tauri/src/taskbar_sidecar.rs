@@ -29,6 +29,8 @@ use windows::Win32::System::Threading::{
 };
 
 const PIPE_BUFFER_BYTES: u32 = 65_536;
+const PIPE_WRITE_TIMEOUT_MS: u32 = 2_000;
+const PIPE_SHUTDOWN_WRITE_TIMEOUT_MS: u32 = 250;
 const MAX_AUTO_RESTARTS: u32 = 5;
 
 static RENDERER_MODE_CPP: AtomicBool = AtomicBool::new(true);
@@ -41,6 +43,7 @@ static SIDECAR_SESSION_GEN: AtomicU64 = AtomicU64::new(0);
 static ACTIVE_PIPE_HANDLE: AtomicIsize = AtomicIsize::new(0);
 static SIDECAR_APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
 static PIPE_WRITE_LOCK: Mutex<()> = Mutex::new(());
+static PIPE_CANCEL_LOCK: Mutex<()> = Mutex::new(());
 static SIDECAR_START_LOCK: Mutex<()> = Mutex::new(());
 static LAST_CONFIG_SNAPSHOT: Mutex<Option<Value>> = Mutex::new(None);
 static LAST_APPS_SNAPSHOT: Mutex<Option<Value>> = Mutex::new(None);
@@ -116,23 +119,7 @@ pub fn get_cached_app_hwnds(app_id: &str, target_path: &str, lnk_path: &str) -> 
     let Some(Value::Array(apps)) = snap else {
         return Vec::new();
     };
-    let mut out = Vec::new();
-    for item in apps {
-        let id_match = !app_id.is_empty()
-            && item.get("id").and_then(|v| v.as_str()) == Some(app_id);
-        let target_match = !target_path.is_empty()
-            && item
-                .get("targetPath")
-                .and_then(|v| v.as_str())
-                .is_some_and(|p| p.eq_ignore_ascii_case(target_path));
-        let lnk_match = !lnk_path.is_empty()
-            && item
-                .get("lnkPath")
-                .and_then(|v| v.as_str())
-                .is_some_and(|p| p.eq_ignore_ascii_case(lnk_path));
-        if !(id_match || target_match || lnk_match) {
-            continue;
-        }
+    let collect_hwnds = |item: &Value, out: &mut Vec<isize>| {
         if let Some(wins) = item.get("windows").and_then(|v| v.as_array()) {
             for w in wins {
                 if let Some(h) = w.get("hwnd").and_then(|v| v.as_i64()) {
@@ -142,6 +129,36 @@ pub fn get_cached_app_hwnds(app_id: &str, target_path: &str, lnk_path: &str) -> 
                     }
                 }
             }
+        }
+    };
+    let mut out = Vec::new();
+    // 1. Exact ID match first so Chromium/Edge PWAs sharing msedge.exe never close each other or the browser.
+    if !app_id.is_empty() {
+        for item in &apps {
+            if item.get("id").and_then(|v| v.as_str()) == Some(app_id) {
+                collect_hwnds(item, &mut out);
+            }
+        }
+        if !out.is_empty() {
+            return out;
+        }
+    }
+    // 2. Fallback to lnkPath (or targetPath ONLY for non-shared-browser executables).
+    let is_shared_browser = crate::windows_pinned_apps::is_chromium_browser_exe(target_path);
+    for item in &apps {
+        let lnk_match = !lnk_path.is_empty()
+            && item
+                .get("lnkPath")
+                .and_then(|v| v.as_str())
+                .is_some_and(|p| p.eq_ignore_ascii_case(lnk_path));
+        let target_match = !is_shared_browser
+            && !target_path.is_empty()
+            && item
+                .get("targetPath")
+                .and_then(|v| v.as_str())
+                .is_some_and(|p| p.eq_ignore_ascii_case(target_path));
+        if lnk_match || target_match {
+            collect_hwnds(item, &mut out);
         }
     }
     out
@@ -404,7 +421,7 @@ impl Drop for ScopedEvent {
     }
 }
 
-fn write_raw_pipe_locked(pipe: HANDLE, payload: &[u8]) -> bool {
+fn write_raw_pipe_locked(pipe: HANDLE, payload: &[u8], timeout_ms: u32) -> bool {
     if pipe.is_invalid() || pipe.0.is_null() {
         return false;
     }
@@ -426,7 +443,16 @@ fn write_raw_pipe_locked(pipe: HANDLE, payload: &[u8]) -> bool {
             if unsafe { GetLastError() } != ERROR_IO_PENDING {
                 return false;
             }
-            if unsafe { GetOverlappedResult(pipe, &ov, &mut written, true) }.is_err() {
+            let wait = unsafe { WaitForSingleObject(ev.0, timeout_ms) };
+            if wait.0 != 0 {
+                unsafe {
+                    let _ = CancelIoEx(pipe, Some(&ov));
+                    let mut dummy: u32 = 0;
+                    let _ = GetOverlappedResult(pipe, &ov, &mut dummy, true);
+                }
+                return false;
+            }
+            if unsafe { GetOverlappedResult(pipe, &ov, &mut written, false) }.is_err() {
                 return false;
             }
         }
@@ -447,7 +473,11 @@ pub fn send_ndjson_to_sidecar(line_with_newline: &str) -> bool {
     if raw == 0 {
         return false;
     }
-    write_raw_pipe_locked(HANDLE(raw as *mut _), line_with_newline.as_bytes())
+    write_raw_pipe_locked(
+        HANDLE(raw as *mut _),
+        line_with_newline.as_bytes(),
+        PIPE_WRITE_TIMEOUT_MS,
+    )
 }
 
 pub(crate) fn handle_sidecar_incoming_line_pub(line: &str) {
@@ -678,11 +708,13 @@ fn handle_sidecar_incoming_line(line: &str) {
             });
 
             match action {
-                "activate_or_toggle" if hwnd != 0 => {
+                "activate_or_toggle" | "activate_only" if hwnd != 0 => {
+                    crate::window_preview::clear_window_previews();
+                    let activate_only = action == "activate_only";
                     if let Some(app) = SIDECAR_APP_HANDLE.get().cloned() {
                         tauri::async_runtime::spawn(async move {
                             let _ = crate::navbar_window::activate_or_toggle_window(
-                                app, hwnd, anchor, Some(false),
+                                app, hwnd, anchor, Some(activate_only),
                             )
                             .await;
                             crate::taskbar_native_feeder::trigger_immediate_refresh();
@@ -707,6 +739,7 @@ fn handle_sidecar_incoming_line(line: &str) {
                     }
                 }
                 "close_hwnd" if hwnd != 0 => {
+                    crate::window_preview::clear_window_previews();
                     crate::navbar_window::close_window_by_hwnd(hwnd);
                     crate::taskbar_native_feeder::trigger_immediate_refresh();
                 }
@@ -757,8 +790,7 @@ fn handle_sidecar_incoming_line(line: &str) {
         "reorder_modules" => {
             if is_cpp_sidecar_mode() || crate::taskbar_sidecar_notch::is_cpp_notch_mode() {
                 crate::taskbar_native_feeder::handle_sidecar_reorder_modules(&val);
-            }
-            if let Some(app) = SIDECAR_APP_HANDLE.get() {
+            } else if let Some(app) = SIDECAR_APP_HANDLE.get() {
                 let _ = app.emit("taskbar-sidecar-reorder-modules", &val);
             }
         }
@@ -852,6 +884,8 @@ fn connect_pipe_with_timeout(pipe: HANDLE, timeout_ms: u32) -> bool {
     if wait.0 != 0 {
         unsafe {
             let _ = CancelIoEx(pipe, Some(&ov));
+            let mut dummy: u32 = 0;
+            let _ = GetOverlappedResult(pipe, &ov, &mut dummy, true);
         }
         return false;
     }
@@ -887,6 +921,8 @@ where
             if wait.0 != 0 {
                 unsafe {
                     let _ = CancelIoEx(pipe, Some(&ov));
+                    let mut dummy: u32 = 0;
+                    let _ = GetOverlappedResult(pipe, &ov, &mut dummy, true);
                 }
                 break;
             }
@@ -1004,8 +1040,16 @@ pub fn start_taskbar_sidecar(app: &AppHandle) -> Result<(), String> {
                 }
 
                 {
+                    let _cancel_guard = PIPE_CANCEL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+                    let raw = ACTIVE_PIPE_HANDLE.swap(0, Ordering::SeqCst);
+                    if raw != 0 {
+                        unsafe {
+                            let _ = CancelIoEx(HANDLE(raw as *mut _), None);
+                        }
+                    }
+                }
+                {
                     let _guard = PIPE_WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-                    ACTIVE_PIPE_HANDLE.store(0, Ordering::SeqCst);
                     unsafe {
                         let _ = DisconnectNamedPipe(pipe);
                         let _ = CloseHandle(pipe);
@@ -1054,9 +1098,18 @@ pub fn stop_taskbar_sidecar() {
         crate::navbar_appbar::remove_all_appbars();
         return;
     }
-    let _ = send_ndjson_to_sidecar("{\"type\":\"shutdown\"}\n");
+    if let Ok(_write_guard) = PIPE_WRITE_LOCK.try_lock() {
+        let raw = ACTIVE_PIPE_HANDLE.load(Ordering::SeqCst);
+        if raw != 0 {
+            let _ = write_raw_pipe_locked(
+                HANDLE(raw as *mut _),
+                b"{\"type\":\"shutdown\"}\n",
+                PIPE_SHUTDOWN_WRITE_TIMEOUT_MS,
+            );
+        }
+    }
     {
-        let _guard = PIPE_WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _cancel_guard = PIPE_CANCEL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let raw = ACTIVE_PIPE_HANDLE.swap(0, Ordering::SeqCst);
         if raw != 0 {
             unsafe {
@@ -1121,6 +1174,9 @@ pub fn get_taskbar_sidecar_status() -> Value {
 
 #[tauri::command]
 pub fn push_taskbar_sidecar_config(config: Value) {
+    if config.get("enabled").is_some() {
+        crate::taskbar_safety::sync_switches_from_navbar_config_value(&config);
+    }
     if let Some(lang) = config.get("language").and_then(|v| v.as_str()) {
         crate::taskbar_sidecar_modules::set_sidecar_ui_language(lang);
     }

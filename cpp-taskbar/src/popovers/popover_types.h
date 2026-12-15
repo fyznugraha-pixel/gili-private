@@ -133,9 +133,14 @@ struct CatalogPopoverState {
     };
 
     // Batch 2: Utilities & Workflows
-    int countdown_preset_min = 15;
-    int countdown_seconds_left = 15 * 60;
-    bool countdown_running = false;
+    std::string countdown_title;
+    int countdown_year = 0;
+    int countdown_month = 0;
+    int countdown_day = 0;
+    int countdown_view_year = 0;
+    int countdown_view_month = 0;
+    bool countdown_editing_title = false;
+    bool countdown_caret_visible = true;
 
     int calc_tab = 0; // 0=Kalkulator, 1=Konverter
     std::string calc_display = "0";
@@ -252,6 +257,20 @@ void popover_draw_progress_bar(
     float ratio_0_1,
     D2D1_COLOR_F fill_col
 );
+struct PopoverCountdownInfo {
+    int diff_days = 0;
+    int rem_days = 0;
+    int rem_hours = 0;
+    int rem_mins = 0;
+    int rem_secs = 0;
+    float progress = 0.5f;
+};
+void popover_ensure_countdown_defaults(CatalogPopoverState& st);
+void popover_set_countdown_offset_days(CatalogPopoverState& st, int offset_days);
+PopoverCountdownInfo popover_compute_countdown_info(int target_year, int target_month, int target_day);
+ModuleSnapshot popover_build_countdown_snapshot(const CatalogPopoverState& st);
+float compute_countdown_popover_height(const CatalogPopoverState& st);
+
 std::string popover_format_mmss(int total_sec);
 const ModuleSnapshot* popover_find_live(const CatalogPopoverState& st, const std::string& canonical_id);
 void popover_draw_media_cover_art(

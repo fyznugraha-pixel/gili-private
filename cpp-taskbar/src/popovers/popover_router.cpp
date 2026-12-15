@@ -1,10 +1,26 @@
 #include "popovers/popover_types.h"
 #include "core/i18n.h"
 
+#include <Windows.h>
 #include <algorithm>
 #include <unordered_set>
 
 namespace gili {
+
+namespace {
+
+size_t count_local_fixed_drives() {
+    DWORD mask = GetLogicalDrives();
+    size_t count = 0;
+    for (int i = 0; i < 26 && count < 4; ++i) {
+        if ((mask & (1u << i)) == 0) continue;
+        wchar_t root[4] = { static_cast<wchar_t>(L'A' + i), L':', L'\\', 0 };
+        if (GetDriveTypeW(root) == DRIVE_FIXED) ++count;
+    }
+    return std::max<size_t>(1, count);
+}
+
+} // namespace
 
 void get_catalog_popover_size(const std::string& canonical_id, float& out_w, float& out_h) {
     if (canonical_id == "kalkulator_konverter") { out_w = 320.0f; out_h = 416.0f; return; }
@@ -37,7 +53,7 @@ void get_catalog_popover_size(const std::string& canonical_id, float& out_w, flo
     if (canonical_id == "kualitas_udara")       { out_w = 308.0f; out_h = 262.0f; return; }
     if (canonical_id == "text_snippet")         { out_w = 306.0f; out_h = 266.0f; return; }
     if (canonical_id == "water_tracker")        { out_w = 308.0f; out_h = 276.0f; return; }
-    if (canonical_id == "hitung_mundur")        { out_w = 306.0f; out_h = 276.0f; return; }
+    if (canonical_id == "hitung_mundur")        { out_w = 312.0f; out_h = 384.0f; return; }
     if (canonical_id == "mode_fokus")           { out_w = 306.0f; out_h = 278.0f; return; }
     if (canonical_id == "pomodoro")             { out_w = 308.0f; out_h = 282.0f; return; }
     if (canonical_id == "jadwal_kelas")         { out_w = 308.0f; out_h = 284.0f; return; }
@@ -55,9 +71,161 @@ void get_catalog_popover_size_for_state(
     float& out_h
 ) {
     get_catalog_popover_size(canonical_id, out_w, out_h);
+
     if (canonical_id == "kalender_mini") {
         out_w = 312.0f;
         out_h = compute_mini_calendar_popover_height(st);
+        return;
+    }
+    if (canonical_id == "hitung_mundur") {
+        out_w = 312.0f;
+        out_h = compute_countdown_popover_height(st);
+        return;
+    }
+    if (canonical_id == "acara_berikutnya") {
+        out_w = 314.0f;
+        if (st.events.empty()) {
+            out_h = 208.0f;
+        } else {
+            const size_t n = std::min<size_t>(st.events.size(), 5);
+            out_h = std::max(176.0f, 108.0f + static_cast<float>(n) * 52.0f);
+        }
+        return;
+    }
+    if (canonical_id == "to_do_fokus") {
+        out_w = 314.0f;
+        size_t active_cnt = 0;
+        size_t done_cnt = 0;
+        for (const auto& t : st.todos) {
+            if (t.done) ++done_cnt;
+            else ++active_cnt;
+        }
+        float bh = (active_cnt == 0)
+            ? 74.0f
+            : static_cast<float>(std::min<size_t>(active_cnt, 5)) * 44.0f;
+        if (!st.todo_filter_active_only && done_cnt > 0) {
+            bh += 32.0f;
+            if (st.todo_show_completed) {
+                bh += static_cast<float>(std::min<size_t>(done_cnt, 4)) * 38.0f;
+            }
+        }
+        out_h = std::clamp(70.0f + bh + 54.0f, 174.0f, 436.0f);
+        return;
+    }
+    if (canonical_id == "clipboard") {
+        out_w = 306.0f;
+        if (st.clipboard_items.empty()) {
+            out_h = 208.0f;
+        } else {
+            const float total_h = static_cast<float>(st.clipboard_items.size()) * 46.0f - 6.0f;
+            out_h = 56.0f + std::clamp(total_h, 40.0f, 270.0f) + 56.0f;
+        }
+        return;
+    }
+    if (canonical_id == "streak_kebiasaan") {
+        out_w = 306.0f;
+        const size_t n = std::clamp<size_t>(st.habits.size(), 1, 6);
+        out_h = 66.0f + static_cast<float>(n) * 52.0f;
+        return;
+    }
+    if (canonical_id == "jadwal_kelas") {
+        out_w = 308.0f;
+        const auto* live = popover_find_live(st, "jadwal_kelas");
+        const size_t cnt = (live && !live->items.empty()) ? live->items.size() : st.classes.size();
+        if (cnt == 0) {
+            out_h = 238.0f;
+        } else {
+            out_h = 110.0f + static_cast<float>(std::min<size_t>(cnt, 3)) * 70.0f;
+        }
+        return;
+    }
+    if (canonical_id == "text_snippet") {
+        out_w = 306.0f;
+        const size_t n = std::clamp<size_t>(st.snippets.size(), 1, 5);
+        out_h = 66.0f + static_cast<float>(n) * 66.0f;
+        return;
+    }
+    if (canonical_id == "drop_zone_mini") {
+        out_w = 306.0f;
+        if (st.drop_files.empty()) {
+            out_h = 182.0f;
+        } else {
+            const size_t n = std::min<size_t>(st.drop_files.size(), 5);
+            out_h = 110.0f + static_cast<float>(n) * 48.0f;
+        }
+        return;
+    }
+    if (canonical_id == "output_audio") {
+        out_w = 316.0f;
+        if (st.audio_endpoints.empty()) {
+            out_h = 216.0f;
+        } else {
+            const size_t n = std::min<size_t>(st.audio_endpoints.size(), 3);
+            out_h = 151.0f + static_cast<float>(n) * 43.0f;
+        }
+        return;
+    }
+    if (canonical_id == "desktop_virtual") {
+        out_w = 306.0f;
+        int total = st.total_desktops;
+        if (const auto* live = popover_find_live(st, "desktop_virtual"); live && live->total_count > 0) {
+            total = live->total_count;
+        }
+        const int rows = (std::clamp(total, 1, 4) + 1) / 2;
+        out_h = 106.0f + static_cast<float>(rows) * 62.0f;
+        return;
+    }
+    if (canonical_id == "penyimpanan") {
+        out_w = 306.0f;
+        const size_t n = st.drives.empty()
+            ? count_local_fixed_drives()
+            : std::clamp<size_t>(st.drives.size(), 1, 4);
+        out_h = 108.0f + static_cast<float>(n) * 62.0f;
+        return;
+    }
+    if (canonical_id == "privasi_kamera_mic") {
+        out_w = 326.0f;
+        if (st.input_endpoints.empty()) {
+            out_h = 352.0f;
+        } else {
+            const float total_h = static_cast<float>(st.input_endpoints.size()) * 42.0f - 4.0f;
+            out_h = 244.0f + std::clamp(total_h, 38.0f, 164.0f) + 56.0f;
+        }
+        return;
+    }
+    if (canonical_id == "mixer_suara") {
+        out_w = 326.0f;
+        if (st.audio_sessions.empty()) {
+            out_h = 262.0f;
+        } else {
+            const float total_h = static_cast<float>(st.audio_sessions.size()) * 47.0f - 5.0f;
+            out_h = 142.0f + std::clamp(total_h, 42.0f, 230.0f) + 56.0f;
+        }
+        return;
+    }
+    if (canonical_id == "baterai_perangkat") {
+        out_w = 306.0f;
+        const auto* live = popover_find_live(st, "baterai_perangkat");
+        const size_t dev_cnt = (live && !live->bars.empty()) ? live->bars.size() : 0;
+        if (dev_cnt == 0) {
+            out_h = 274.0f;
+        } else {
+            const size_t n = std::min<size_t>(dev_cnt, 3);
+            out_h = 108.0f + static_cast<float>(n) * 62.0f;
+        }
+        return;
+    }
+    if (canonical_id == "suara_ambient") {
+        out_w = 314.0f;
+        const size_t n = std::clamp<size_t>(st.ambient_tracks.size(), 1, 6);
+        out_h = 68.0f + static_cast<float>(n) * 58.0f;
+        return;
+    }
+    if (canonical_id == "kuota_ai") {
+        out_w = 336.0f;
+        const size_t n = std::clamp<size_t>(st.ai_quota_providers.size(), 1, 4);
+        out_h = 116.0f + static_cast<float>(n) * 126.0f;
+        return;
     }
 }
 
@@ -101,7 +269,7 @@ float draw_catalog_module_popover(
 }
 
 bool has_active_popover_timers(const CatalogPopoverState& st) {
-    return st.pomo_running || st.countdown_running || st.focus_running || st.eye_running;
+    return st.pomo_running || st.focus_running || st.eye_running;
 }
 
 bool tick_catalog_popover_timers(
@@ -130,21 +298,6 @@ bool tick_catalog_popover_timers(
         s.compact_text = s.primary_text;
         s.progress = std::clamp(static_cast<float>(st.pomo_seconds_left) / static_cast<float>(tot), 0.02f, 1.0f);
         s.active = st.pomo_running;
-        emit_snap(s);
-        changed = true;
-    }
-    if (st.countdown_running) {
-        if (st.countdown_seconds_left > 0) --st.countdown_seconds_left;
-        else {
-            st.countdown_running = false;
-            if (emit_act) emit_act({ "module:hitung_mundur", "play_sound", "pomodoro", "", 0.0, false, 0, 0 });
-        }
-        int tot = std::max(1, st.countdown_preset_min * 60);
-        ModuleSnapshot s = make_default_module_snapshot("hitung_mundur");
-        s.primary_text = popover_format_mmss(st.countdown_seconds_left);
-        s.compact_text = s.primary_text;
-        s.progress = std::clamp(static_cast<float>(st.countdown_seconds_left) / static_cast<float>(tot), 0.02f, 1.0f);
-        s.active = st.countdown_running;
         emit_snap(s);
         changed = true;
     }

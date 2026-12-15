@@ -30,8 +30,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, FindWindowW, GetClassNameW, GetCursorPos, GetForegroundWindow,
     GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, IsChild, IsWindow, IsWindowVisible,
     SetCursorPos, SetForegroundWindow, SetLayeredWindowAttributes, SetWindowLongW, SetWindowPos,
-    ShowWindow, GWL_EXSTYLE, HWND_TOPMOST, LWA_ALPHA, SWP_NOACTIVATE, SWP_NOSIZE, SWP_SHOWWINDOW,
-    SW_HIDE, SW_SHOW, WS_EX_TRANSPARENT,
+    ShowWindow, GWL_EXSTYLE, HWND_TOPMOST, LWA_ALPHA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_SHOWWINDOW, SW_HIDE, SW_SHOW, WS_EX_TRANSPARENT,
 };
 use winreg::enums::HKEY_CURRENT_USER;
 use winreg::RegKey;
@@ -57,6 +57,7 @@ pub struct NotifyIconRegistryEntry {
     pub exe_name: String,
     pub tooltip: String,
     pub is_promoted: bool,
+    pub icon_snapshot: Option<Vec<u8>>,
 }
 
 #[derive(Debug, Clone)]
@@ -293,12 +294,18 @@ pub fn read_notify_icon_settings() -> Vec<NotifyIconRegistryEntry> {
         };
         let tooltip: String = sub.get_value("InitialTooltip").unwrap_or_default();
         let promoted_val: u32 = sub.get_value("IsPromoted").unwrap_or(0);
+        let icon_snapshot = sub
+            .get_raw_value("IconSnapshot")
+            .ok()
+            .map(|v| v.bytes.to_vec())
+            .filter(|b| !b.is_empty());
         entries.push(NotifyIconRegistryEntry {
             subkey,
             exe_path,
             exe_name,
             tooltip: tooltip.replace('\r', "").replace('\n', " ").trim().to_string(),
             is_promoted: promoted_val != 0,
+            icon_snapshot,
         });
     }
     entries
@@ -413,6 +420,7 @@ unsafe fn send_key_tap(vk: u16, extended: bool) {
 }
 
 unsafe fn send_win_b_then_enter(shell_tray: HWND) {
+    crate::taskbar_hotkey::suppress_flyout_win_guard_for_ms(600);
     let inputs = [
         INPUT {
             r#type: INPUT_KEYBOARD,
@@ -674,6 +682,7 @@ pub fn toggle_native_system_tray_overflow(
     }
 
     let my_gen = OVERFLOW_SESSION_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    crate::taskbar_hotkey::suppress_flyout_win_guard_for_ms(900);
     let pos_str = position.unwrap_or_else(|| "bottom".to_string());
     let sf = scale_factor.max(1.0);
 
@@ -1025,6 +1034,15 @@ pub async fn invoke_system_tray_item(
                         } else if let Some((cx, cy)) = element_center_point(&el) {
                             let _ = SetWindowRgn(shell_tray, HRGN::default(), false);
                             let _ = SetLayeredWindowAttributes(shell_tray, COLORREF(0), 1, LWA_ALPHA);
+                            let _ = SetWindowPos(
+                                shell_tray,
+                                HWND_TOPMOST,
+                                0,
+                                0,
+                                0,
+                                0,
+                                SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+                            );
                             bring_to_foreground_force(shell_tray);
                             send_mouse_click_at(cx, cy, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP);
                             std::thread::sleep(Duration::from_millis(35));
@@ -1092,6 +1110,25 @@ pub async fn open_system_tray_item_menu(
     exe_path: Option<String>,
     hwnd: Option<isize>,
 ) -> bool {
+    open_system_tray_item_menu_inner(app, item_id, name, exe_path, hwnd, true).await
+}
+
+pub async fn open_system_tray_item_menu_only(
+    app: AppHandle,
+    item_id: Option<String>,
+    name: String,
+) -> bool {
+    open_system_tray_item_menu_inner(app, item_id, name, None, None, false).await
+}
+
+async fn open_system_tray_item_menu_inner(
+    app: AppHandle,
+    item_id: Option<String>,
+    name: String,
+    exe_path: Option<String>,
+    hwnd: Option<isize>,
+    allow_fallback: bool,
+) -> bool {
     let mut cursor = POINT::default();
     unsafe {
         let _ = GetCursorPos(&mut cursor);
@@ -1151,6 +1188,15 @@ pub async fn open_system_tray_item_menu(
                         if was_hidden {
                             let _ = SetLayeredWindowAttributes(shell_tray, COLORREF(0), 1, LWA_ALPHA);
                         }
+                        let _ = SetWindowPos(
+                            shell_tray,
+                            HWND_TOPMOST,
+                            0,
+                            0,
+                            0,
+                            0,
+                            SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+                        );
                         bring_to_foreground_force(shell_tray);
                         send_mouse_click_at(cx, cy, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP);
                         std::thread::sleep(Duration::from_millis(45));
@@ -1223,6 +1269,9 @@ pub async fn open_system_tray_item_menu(
 
         if menu_opened {
             return true;
+        }
+        if !allow_fallback {
+            return false;
         }
         if let Some(target_hwnd) = hwnd {
             if target_hwnd != 0 {

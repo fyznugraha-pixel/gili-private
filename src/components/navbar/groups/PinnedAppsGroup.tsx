@@ -9,6 +9,7 @@ import { hexToRgba } from "../../../services/navbarConfigService";
 import { renderAppIcon, normalizeIconUrl } from "./appIcons";
 import { useWindowsPinnedApps } from "../../../hooks/useWindowsPinnedApps";
 import {
+  extractWindowPwaKey,
   getRunningAppMeta,
   isBrowserPwaShortcut,
   matchesPinnedApp,
@@ -53,6 +54,7 @@ export interface NavbarAppItem {
   targetPath?: string;
   arguments?: string;
   lnkPath?: string;
+  aumid?: string;
 }
 
 interface RunningWindowInfo {
@@ -63,6 +65,8 @@ interface RunningWindowInfo {
   is_active: boolean;
   is_minimized: boolean;
   icon_base64?: string;
+  app_user_model_id?: string;
+  app_display_name?: string;
 }
 
 function areRunningWindowsEqual(
@@ -81,7 +85,9 @@ function areRunningWindowsEqual(
       a.exe_path !== b.exe_path ||
       a.is_active !== b.is_active ||
       a.is_minimized !== b.is_minimized ||
-      a.icon_base64 !== b.icon_base64
+      a.icon_base64 !== b.icon_base64 ||
+      a.app_user_model_id !== b.app_user_model_id ||
+      a.app_display_name !== b.app_display_name
     ) {
       return false;
     }
@@ -401,6 +407,7 @@ export const PinnedAppsGroup: React.FC<PinnedAppsGroupProps> = ({
           targetPath: wpa.target_path,
           arguments: wpa.arguments,
           lnkPath: wpa.lnk_path,
+          aumid: wpa.aumid || undefined,
           isRunning: false,
           isActive: false,
         }))
@@ -498,15 +505,26 @@ export const PinnedAppsGroup: React.FC<PinnedAppsGroupProps> = ({
       const isAlreadyPinned = basePinnedApps.some((pinned) => matchesPinnedApp(pinned, w));
       if (isAlreadyPinned) return;
 
-      const p = w.process_name.toLowerCase();
-      const existing = processGroupMap.get(p) || [];
+      const pwaKey = extractWindowPwaKey(w);
+      const groupKey = pwaKey || w.process_name.toLowerCase();
+      const existing = processGroupMap.get(groupKey) || [];
       existing.push(w);
-      processGroupMap.set(p, existing);
+      processGroupMap.set(groupKey, existing);
     });
 
     processGroupMap.forEach((windows, procKey) => {
       const orderedWindows = sortByWindowOrder(windows);
-      const meta = getRunningAppMeta(procKey, orderedWindows[0]?.title || procKey);
+      const isPwaGroup = procKey.startsWith("crx:") || procKey.startsWith("aumid:");
+      const meta = isPwaGroup
+        ? {
+            id: `run_pwa_${procKey.replace(/^crx:/, "").replace(/[^a-z0-9]/gi, "_").slice(0, 48)}`,
+            name:
+              orderedWindows[0]?.app_display_name ||
+              orderedWindows[0]?.title ||
+              "Web App",
+            iconType: undefined,
+          }
+        : getRunningAppMeta(procKey, orderedWindows[0]?.title || procKey);
       if (basePinnedApps.some((p) => p.id === meta.id)) return;
 
       const activeWin = windows.find((w) => w.is_active);

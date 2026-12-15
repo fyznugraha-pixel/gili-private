@@ -2,10 +2,13 @@
 
 #include "anim/easing.h"
 #include "ipc/protocol.h"
+#include "notch/notch_ai_chat_panel.h"
 #include "notch/notch_clipboard_panel.h"
 #include "notch/notch_control_panel.h"
+#include "notch/notch_drop_target.h"
 #include "notch/notch_dropshelf_panel.h"
 #include "notch/notch_idle_overlays.h"
+#include "notch/notch_liquid_glass.h"
 #include "notch/notch_lyrics_fetcher.h"
 #include "notch/notch_media_artwork.h"
 #include "notch/notch_greeting_video.h"
@@ -145,8 +148,13 @@ private:
     void set_quick_capture_activatable(bool activatable);
     void update_hit_region(float body_x, float body_y, float body_w, float body_h, float re);
     void set_hit_region_for_state(bool expanded_box);
+    bool is_cursor_at_compact_edge(float cx_dip, float cy_dip) const;
     void request_render();
     void ensure_render_surfaces(int px_w, int px_h);
+    float expanded_content_scale() const;
+    D2D1_POINT_2F expanded_scale_pivot(const D2D1_RECT_F& body_rect) const;
+    D2D1_RECT_F unscaled_expanded_body_rect(const D2D1_RECT_F& body_rect) const;
+    void map_expanded_hit_point(float& x_dip, float& y_dip) const;
     void compute_active_expanded_dimensions(float& tw, float& th, float& trb, float& tre) const;
     void draw_active_panel_body(ID2D1DeviceContext* dc, const D2D1_RECT_F& cr, float panel_a);
     void draw_expanded_panel_contents(ID2D1DeviceContext* dc, const D2D1_RECT_F& body_rect, float nav_extra_h, float panel_a, bool apply_slide);
@@ -154,7 +162,10 @@ private:
     D2D1_RECT_F compute_stable_expanded_rect(float nav_extra_h) const;
     bool is_morphing_expand() const;
     void render_frame();
+    void set_optical_capture_timer(UINT interval_ms);
+    void tick_optical_backdrop();
     D2D1_RECT_F media_content_rect() const;
+    D2D1_RECT_F ai_chat_expanded_content_rect() const;
     bool is_tab_swipe_disabled() const;
     bool is_auto_close_blocked() const;
     void schedule_auto_collapse();
@@ -166,8 +177,17 @@ private:
     void sync_canvas_bounds();
     void clear_shelf_transfer_state();
     void reset_pointer_drag_state();
+    void on_file_drag_enter();
+    void on_file_drag_leave();
+    void on_file_drop(std::vector<std::string> paths);
+    void begin_shelf_file_drag_out(bool selected_group, int file_id);
     void ensure_topmost_if_needed();
     bool has_focused_text_input() const;
+    void focus_notch_text_input();
+    void release_notch_text_input_if_unfocused();
+    std::string read_os_clipboard_utf8() const;
+    void set_ai_chat_tall_expanded(bool tall);
+    void send_ai_chat_prompt();
     void emit_action(
         const std::string& action,
         const std::string& id = "",
@@ -233,6 +253,9 @@ private:
     NotchWaterInteraction water_inter_{};
     NotchPrayerState prayer_{};
     NotchPrayerInteraction prayer_inter_{};
+    NotchAiChatState ai_chat_{};
+    NotchAiChatInteraction ai_chat_inter_{};
+    bool ai_has_unread_reply_ = false;
     NotchSettingsState settings_{};
     NotchSettingsInteraction settings_inter_{};
     PanelFrameState frame_state_{};
@@ -262,7 +285,17 @@ private:
     float nav_wheel_accum_ = 0.0f;
 
     bool demo_mode_ = false;
+    bool os_backdrop_allowed_ = true;
     bool expanded_ = false;
+    bool drag_over_ = false;
+    bool drag_opened_from_idle_ = false;
+    bool is_shelf_dragging_out_ = false;
+    bool file_dialog_open_ = false;
+    bool ole_drop_registered_ = false;
+    NotchOleDropTarget* ole_drop_target_ = nullptr;
+    std::vector<std::string> outgoing_shelf_paths_;
+    SpringValue anim_drag_overlay_{};
+    float drag_overlay_bounce_sec_ = 0.0f;
     bool hovering_ = false;
     uint32_t seen_device_gen_ = 0;
     DWORD last_clipboard_seq_ = 0;
@@ -326,6 +359,11 @@ private:
     std::atomic<bool> vsync_posted_{ false };
 
     // DirectComposition visual tree (zero duplicate GPU devices)
+    NotchLiquidGlassBackdrop liquid_glass_;
+    int win_screen_x_ = 0;
+    int win_screen_y_ = 0;
+    UINT current_optical_timer_ms_ = 0;
+    bool last_optical_active_ = false;
     winrt::Windows::UI::Composition::Desktop::DesktopWindowTarget target_{ nullptr };
     winrt::Windows::UI::Composition::ContainerVisual root_visual_{ nullptr };
     winrt::Windows::UI::Composition::SpriteVisual backdrop_visual_{ nullptr };

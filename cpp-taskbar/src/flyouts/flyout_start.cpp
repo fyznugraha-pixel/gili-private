@@ -126,7 +126,9 @@ float draw_start_flyout(
             const float icon_sz = 34.0f;
             const float ix = cx + (cell_w - icon_sz) * 0.5f;
             const float iy = cy + 10.0f;
-            const std::string icon_path = !app.target_path.empty() ? app.target_path : app.lnk_path;
+            const bool is_shell_uwp = (app.lnk_path.size() >= 17)
+                && (_strnicmp(app.lnk_path.c_str(), "shell:AppsFolder\\", 17) == 0);
+            const std::string icon_path = (is_shell_uwp || app.target_path.empty()) ? app.lnk_path : app.target_path;
             flyout_draw_real_app_icon(
                 ctx,
                 D2D1::RectF(ix, iy, ix + icon_sz, iy + icon_sz),

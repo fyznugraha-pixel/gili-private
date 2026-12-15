@@ -161,6 +161,14 @@ pub struct NativeUnifiedStores {
     pub prayer: Value,
     #[serde(default)]
     pub notch_config: Value,
+    #[serde(default)]
+    pub ai_chat_config: Value,
+    #[serde(default)]
+    pub ai_chat_messages: Value,
+    #[serde(default)]
+    pub ai_chat_conversations: Value,
+    #[serde(default)]
+    pub ai_chat_usage_queue: Value,
 }
 
 static UNIFIED_STORE: OnceLock<Mutex<NativeUnifiedStores>> = OnceLock::new();
@@ -322,6 +330,10 @@ pub fn update_store_section(section: &str, payload: Value) -> Result<NativeUnifi
             "shelf" => guard.shelf = payload,
             "prayer" => guard.prayer = payload,
             "notch_config" => guard.notch_config = payload,
+            "ai_chat_config" => guard.ai_chat_config = payload,
+            "ai_chat_messages" => guard.ai_chat_messages = payload,
+            "ai_chat_conversations" => guard.ai_chat_conversations = payload,
+            "ai_chat_usage_queue" => guard.ai_chat_usage_queue = payload,
             _ => return Err(format!("Unknown store section: {}", section)),
         }
         guard.clone()
@@ -332,6 +344,9 @@ pub fn update_store_section(section: &str, payload: Value) -> Result<NativeUnifi
     }
     if matches!(section, "todos" | "pomodoro" | "water" | "prayer") {
         crate::standby_window::native_bridge::push_native_standby_data_now();
+    }
+    if section == "ai_chat_config" {
+        crate::native_ai_chat::on_external_config_updated();
     }
     Ok(snapshot)
 }

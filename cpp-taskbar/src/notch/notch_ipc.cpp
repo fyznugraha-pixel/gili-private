@@ -150,7 +150,7 @@ const char* notch_idle_slot_to_str(NotchIdleSlotKind slot) {
         case NotchIdleSlotKind::Date: return "date";
         case NotchIdleSlotKind::Cpu: return "cpu";
         case NotchIdleSlotKind::Ram: return "ram";
-        case NotchIdleSlotKind::NetSpeed: return "net_speed";
+        case NotchIdleSlotKind::NetSpeed: return "netspeed";
         case NotchIdleSlotKind::Smart: return "smart";
         case NotchIdleSlotKind::Ping: return "ping";
         case NotchIdleSlotKind::Weather: return "weather";
@@ -263,6 +263,9 @@ bool parse_notch_config_json(
     if (const auto* v = cfg_obj.get("earsEnabled"); v && v->is_bool()) {
         cfg.ears_enabled = v->as_bool();
     }
+    if (const auto* v = cfg_obj.get("opticalRefraction"); v && v->is_bool()) {
+        cfg.optical_refraction = v->as_bool();
+    }
     if (const auto* v = cfg_obj.get("islandTopOffset"); v && v->is_number()) {
         cfg.island_top_offset = std::clamp(static_cast<float>(v->as_number()), 4.0f, 32.0f);
     }
@@ -362,6 +365,7 @@ JsonValue export_notch_config_json(
     o["fontSize"] = (settings.font_size_idx == 0) ? "small" : (settings.font_size_idx == 2 ? "large" : "default");
     o["followSystemTextScale"] = settings.follow_system_text_scale;
     o["earsEnabled"] = cfg.ears_enabled;
+    o["opticalRefraction"] = cfg.optical_refraction;
     o["islandTopOffset"] = static_cast<double>(cfg.island_top_offset);
     o["opacity"] = static_cast<double>(cfg.opacity);
     o["blur"] = static_cast<double>(cfg.blur);
@@ -635,7 +639,8 @@ void apply_notch_data_json(
     NotchWaterState* water,
     NotchNotesState* notes,
     NotchDropShelfState* shelf,
-    NotchClipboardState* clip
+    NotchClipboardState* clip,
+    NotchAiChatState* ai_chat
 ) {
     if (!data_obj.is_object()) return;
 
@@ -814,6 +819,7 @@ void apply_notch_data_json(
                     ni.id = fallback_id;
                 }
                 ni.app_name = it.get_string("appName", "Windows");
+                ni.aumid = it.get_string("aumid", "");
                 ni.badge_letter = badge_letter_for(ni.app_name);
                 ni.app_color = color_for_app_name(ni.app_name);
                 ni.title = it.get_string("title", "");
@@ -946,6 +952,107 @@ void apply_notch_data_json(
             apply_notch_stores_json(data_obj, *todo, *pomo, *water, *notes, clip_ref, *shelf, &prayer);
             control.stashed_files_count = static_cast<int>(shelf->files.size());
             idle.shelf_count = static_cast<int>(shelf->files.size());
+        }
+    }
+
+    if (ai_chat) {
+        if (const auto* ac = data_obj.get("aiChat"); ac && ac->is_object()) {
+            apply_notch_ai_chat_json(*ac, *ai_chat);
+        }
+    }
+}
+
+void apply_notch_ai_chat_json(
+    const JsonValue& ai_obj,
+    NotchAiChatState& ai_chat
+) {
+    if (!ai_obj.is_object()) return;
+    ai_chat.has_synced_once = true;
+    if (const auto* v = ai_obj.get("activeConversationId"); v && v->is_string()) {
+        ai_chat.active_conv_id = v->as_string();
+    }
+    if (const auto* v = ai_obj.get("activeProvider"); v && v->is_string()) {
+        ai_chat.active_provider = v->as_string();
+    }
+    if (const auto* v = ai_obj.get("activeModelId"); v && v->is_string()) {
+        ai_chat.active_model_id = v->as_string();
+    }
+    if (const auto* v = ai_obj.get("activeModelLabel"); v && v->is_string()) {
+        ai_chat.active_model_label = v->as_string();
+    }
+    if (const auto* v = ai_obj.get("hasApiKey"); v && v->is_bool()) {
+        ai_chat.has_api_key = v->as_bool();
+    }
+    if (const auto* v = ai_obj.get("giliFreeAvailable"); v && v->is_bool()) {
+        ai_chat.gili_free_available = v->as_bool();
+    }
+    if (const auto* v = ai_obj.get("usingGiliFree"); v && v->is_bool()) {
+        ai_chat.using_gili_free = v->as_bool();
+    }
+    if (const auto* v = ai_obj.get("isStreaming"); v && v->is_bool()) {
+        ai_chat.is_streaming = v->as_bool();
+    }
+    if (const auto* v = ai_obj.get("canRetry"); v && v->is_bool()) {
+        ai_chat.can_retry = v->as_bool();
+    }
+    if (const auto* v = ai_obj.get("errorBanner"); v && v->is_string()) {
+        ai_chat.error_banner = v->as_string();
+    }
+    if (const auto* arr = ai_obj.get("availableModels"); arr && arr->is_array()) {
+        ai_chat.available_models.clear();
+        for (const auto& item : arr->as_array()) {
+            if (!item.is_object()) continue;
+            NotchAiModelOption opt{};
+            opt.provider = item.get_string("provider", "");
+            opt.model_id = item.get_string("modelId", "");
+            opt.label = item.get_string("label", opt.model_id);
+            opt.is_free = item.get_bool("isFree", false);
+            if (!opt.provider.empty() && !opt.model_id.empty()) {
+                ai_chat.available_models.push_back(std::move(opt));
+            }
+        }
+    }
+    if (const auto* arr = ai_obj.get("conversations"); arr && arr->is_array()) {
+        ai_chat.conversations.clear();
+        for (const auto& item : arr->as_array()) {
+            if (!item.is_object()) continue;
+            NotchAiConvSummary cs{};
+            cs.id = item.get_string("id", "");
+            cs.title = item.get_string("title", "");
+            cs.preview = item.get_string("preview", "");
+            cs.message_count = static_cast<int>(item.get_number("messageCount", 0.0));
+            cs.updated_at_ms = static_cast<uint64_t>(std::max(0.0, item.get_number("updatedAtMs", 0.0)));
+            cs.active = item.get_bool("active", false);
+            if (!cs.id.empty()) {
+                ai_chat.conversations.push_back(std::move(cs));
+            }
+        }
+    }
+    if (const auto* arr = ai_obj.get("messages"); arr && arr->is_array()) {
+        ai_chat.messages.clear();
+        for (const auto& item : arr->as_array()) {
+            if (!item.is_object()) continue;
+            NotchAiMessage msg{};
+            msg.id = item.get_string("id", "");
+            msg.role = item.get_string("role", "assistant");
+            msg.content = item.get_string("content", "");
+            msg.model_name = item.get_string("modelName", "");
+            msg.is_error = item.get_bool("isError", false);
+            msg.is_streaming = item.get_bool("isStreaming", false);
+            if (const auto* acts = item.get("actions"); acts && acts->is_array()) {
+                for (const auto& a : acts->as_array()) {
+                    if (!a.is_object()) continue;
+                    NotchAiActionResult ar{};
+                    ar.action_type = a.get_string("actionType", "");
+                    ar.success = a.get_bool("success", true);
+                    ar.message = a.get_string("message", "");
+                    ar.tab_target = a.get_string("tabTarget", "");
+                    if (!ar.message.empty()) {
+                        msg.actions.push_back(std::move(ar));
+                    }
+                }
+            }
+            ai_chat.messages.push_back(std::move(msg));
         }
     }
 }

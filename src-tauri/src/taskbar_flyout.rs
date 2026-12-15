@@ -1280,6 +1280,12 @@ pub fn hide_taskbar_flyout() {
 /// Immediately hides the Gili flyout without restoring previous foreground focus,
 /// preventing focus theft right before summoning a native Windows tray overflow or menu.
 pub fn dismiss_flyout_for_native_handoff() {
+    if crate::taskbar_sidecar::is_cpp_sidecar_mode() && crate::taskbar_sidecar::is_sidecar_connected() {
+        crate::taskbar_sidecar::send_flyout_close();
+        sync_native_flyout_visibility(false, "");
+        // Allow the native WS_EX_TOPMOST flyout to hide before synthesizing native tray clicks
+        std::thread::sleep(Duration::from_millis(45));
+    }
     set_flyout_open_state(false);
     FLYOUT_OPEN_GEN.fetch_add(1, Ordering::SeqCst);
     FLYOUT_OPEN_SEQ.fetch_add(1, Ordering::SeqCst);

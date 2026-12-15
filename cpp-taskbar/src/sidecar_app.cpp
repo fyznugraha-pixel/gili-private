@@ -38,6 +38,7 @@ namespace {
 constexpr wchar_t kControllerClass[] = L"GiliCppTaskbarControllerClass";
 constexpr UINT_PTR kStandaloneQuitTimer = 100;
 constexpr UINT_PTR kParentCheckTimer = 101;
+constexpr UINT_PTR kDailyModuleRolloverTimer = 106;
 constexpr UINT_PTR kStandaloneRefreshTimer = 102;
 constexpr UINT_PTR kStandaloneSpectrumTimer = 103;
 constexpr UINT_PTR kPrewarmFlyoutsTimer = 104;
@@ -465,6 +466,7 @@ public:
             }
         });
 
+        SetTimer(controller_hwnd_, kDailyModuleRolloverTimer, 30000, nullptr);
         if (opts_.parent_pid != 0) {
             parent_handle_ = OpenProcess(SYNCHRONIZE, FALSE, opts_.parent_pid);
             SetTimer(controller_hwnd_, kParentCheckTimer, 1000, nullptr);
@@ -712,13 +714,22 @@ private:
             if (matched_idx < 0) {
                 std::string fg_exe = query_window_exe_lower(fg);
                 if (!fg_exe.empty() && !is_generic_host_exe_name(fg_exe)) {
+                    int exe_matches = 0;
+                    int first_match = -1;
                     for (size_t i = 0; i < current_apps_.size(); ++i) {
                         std::string app_exe = ascii_lower_basename(current_apps_[i].exe_name);
                         if (app_exe.empty()) app_exe = ascii_lower_basename(current_apps_[i].target_path);
                         if (!app_exe.empty() && app_exe == fg_exe) {
-                            matched_idx = static_cast<int>(i);
-                            break;
+                            ++exe_matches;
+                            if (first_match < 0) first_match = static_cast<int>(i);
                         }
+                    }
+                    // When multiple apps share a browser exe (e.g. Edge + Edge PWAs), wait for HWND/Rust sync
+                    // instead of falsely lighting up the base browser slot.
+                    const bool is_shared_browser = (fg_exe == "msedge.exe" || fg_exe == "chrome.exe"
+                        || fg_exe == "brave.exe" || fg_exe == "vivaldi.exe" || fg_exe == "opera.exe");
+                    if (exe_matches == 1 && !is_shared_browser) {
+                        matched_idx = first_match;
                     }
                 }
             }
@@ -800,6 +811,9 @@ private:
         bool changed = reconcile_active_app_from_foreground(event, hwnd, &matched_by_hwnd);
         if (changed) {
             for (auto& d : docks_) d->apply_apps(current_apps_);
+        }
+        if (event == EVENT_SYSTEM_FOREGROUND) {
+            for (auto& d : docks_) d->refresh_visibility_now();
         }
         if (!matched_by_hwnd || event == EVENT_SYSTEM_MINIMIZESTART || event == EVENT_SYSTEM_MINIMIZEEND) {
             request_rust_apps_refresh_debounced();
@@ -1466,6 +1480,9 @@ private:
             };
             cbs.on_reorder_modules = [this](const std::vector<ModuleSlotConfig>& modules) {
                 current_cfg_.modules = modules;
+                for (auto& d : docks_) {
+                    d->apply_config(current_cfg_);
+                }
                 if (pipe_.is_connected()) {
                     pipe_.send_line(build_reorder_modules_message(modules));
                 }
@@ -1566,6 +1583,10 @@ private:
                 case IncomingMsgType::ModulesSync:
                     for (auto& incoming : parsed->modules) {
                         const std::string cid = canonicalize_catalog_module_id(incoming.id);
+                        // In native C++ mode, sidecar_modules_store.json owns Countdown so stale WebView snapshots never overwrite it
+                        if (cid == "hitung_mundur" && flyout_.has_live_countdown_snapshot()) {
+                            continue;
+                        }
                         incoming.id = cid;
                         bool updated = false;
                         for (auto& existing : current_modules_) {
@@ -1607,6 +1628,9 @@ private:
                 case IncomingMsgType::FlyoutToggle: {
                     std::string mod_id;
                     FlyoutTarget ft = parse_flyout_target(parsed->flyout_target, &mod_id);
+                    if (is_core_native_flyout(ft) && !should_use_gili_flyout(ft)) {
+                        break;
+                    }
                     if (ft != FlyoutTarget::None && !docks_.empty()) {
                         // Prefer dock on the monitor containing the cursor, fallback to primary dock
                         DockWindow* target_dock = docks_[0].get();
@@ -1629,6 +1653,7 @@ private:
                         }
                         auto pal = target_dock->effective_palette();
                         flyout_.open(ft, mod_id, has_trig ? &trig : nullptr, target_dock->monitor(), current_cfg_, pal);
+                        for (auto& d : docks_) d->refresh_visibility_now();
                         if (pipe_.is_connected() && flyout_.is_visible()) {
                             pipe_.send_line(build_flyout_request_data_message(parsed->flyout_target));
                         }
@@ -1637,6 +1662,7 @@ private:
                 }
                 case IncomingMsgType::FlyoutClose:
                     flyout_.close(true);
+                    for (auto& d : docks_) d->refresh_visibility_now();
                     break;
                 case IncomingMsgType::PopoverStoreSync:
                     flyout_.apply_popover_store_json(parsed->flyout_data);
@@ -1877,6 +1903,10 @@ private:
                         self->pipe_.send_line(build_flyout_request_data_message("start"));
                         self->pipe_.send_line(build_flyout_request_data_message("search"));
                     }
+                    return 0;
+                }
+                if (wp == kDailyModuleRolloverTimer) {
+                    self->flyout_.refresh_countdown_if_day_changed();
                     return 0;
                 }
                 if (wp == kParentCheckTimer && self->parent_handle_) {

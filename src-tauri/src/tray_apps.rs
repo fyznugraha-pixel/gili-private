@@ -294,6 +294,21 @@ fn derive_display_name(tooltip: &str, file_name: &str) -> String {
         .to_string()
 }
 
+fn decode_icon_snapshot_to_base64(bytes: Option<&[u8]>) -> Option<String> {
+    let raw = bytes?;
+    if raw.is_empty() {
+        return None;
+    }
+    let img = image::load_from_memory(raw).ok()?.to_rgba8();
+    if !img.as_raw().chunks_exact(4).any(|p| p[3] > 0) {
+        return None;
+    }
+    let mut out = std::io::Cursor::new(Vec::with_capacity(4096));
+    img.write_to(&mut out, image::ImageFormat::Png).ok()?;
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    Some(format!("data:image/png;base64,{}", STANDARD.encode(out.into_inner())))
+}
+
 #[tauri::command]
 pub async fn get_tray_background_apps() -> Vec<TrayBackgroundApp> {
     tauri::async_runtime::spawn_blocking(|| {
@@ -408,7 +423,15 @@ pub async fn get_tray_background_apps() -> Vec<TrayBackgroundApp> {
                 get_cached_or_extract_icon(&effective_exe_path)
             } else {
                 None
-            };
+            }
+            .or_else(|| {
+                hwnd.and_then(|h| unsafe {
+                    crate::windows_pinned_apps::extract_native_icon_from_hwnd(
+                        windows::Win32::Foundation::HWND(h as *mut _),
+                    )
+                })
+            })
+            .or_else(|| decode_icon_snapshot_to_base64(entry.icon_snapshot.as_deref()));
             let tooltip_opt = if !entry.tooltip.is_empty() {
                 Some(entry.tooltip.clone())
             } else {
@@ -441,7 +464,16 @@ pub async fn get_tray_background_apps() -> Vec<TrayBackgroundApp> {
                 continue;
             }
             let uname_low = u.name.to_lowercase();
-            let proc_guess = active_procs.iter().find(|(_, fname, _)| {
+            let matches_stem_word = |haystack: &str, needle: &str| -> bool {
+                if needle.len() >= 5 {
+                    return haystack.contains(needle);
+                }
+                haystack
+                    .split(|c: char| !c.is_ascii_alphanumeric())
+                    .any(|tok| tok == needle)
+            };
+            // Prefer proc_by_name (which keeps entries with non-empty full_path over inaccessible SYSTEM PIDs)
+            let proc_guess = proc_by_name.values().find(|(_, fname, _)| {
                 let stem = Path::new(fname)
                     .file_stem()
                     .and_then(|s| s.to_str())
@@ -449,18 +481,54 @@ pub async fn get_tray_background_apps() -> Vec<TrayBackgroundApp> {
                     .to_lowercase();
                 !stem.is_empty()
                     && stem.len() >= 3
-                    && (uname_low.contains(&stem) || matches_tray_alias(&stem, &uname_low))
+                    && (matches_stem_word(&uname_low, &stem) || matches_tray_alias(&stem, &uname_low))
+            });
+            let notify_guess = notify_entries.iter().find(|e| {
+                let stem = Path::new(&e.exe_name)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("")
+                    .to_lowercase();
+                (!stem.is_empty()
+                    && stem.len() >= 3
+                    && (uname_low.contains(&stem) || matches_tray_alias(&stem, &uname_low)))
+                    || (!e.tooltip.is_empty() && uname_low.contains(&e.tooltip.to_lowercase()))
             });
             let (pid, proc_name, exe_path, icon_base64) = if let Some((p, fnm, ep)) = proc_guess {
                 if !seen_proc.insert(fnm.to_lowercase()) {
                     continue;
                 }
-                let icon = if !ep.is_empty() {
-                    get_cached_or_extract_icon(ep)
+                let effective_ep = if !ep.is_empty() {
+                    ep.clone()
+                } else {
+                    notify_guess
+                        .map(|n| n.exe_path.clone())
+                        .filter(|p| Path::new(p).exists())
+                        .unwrap_or_default()
+                };
+                let icon = if !effective_ep.is_empty() {
+                    get_cached_or_extract_icon(&effective_ep)
                 } else {
                     None
+                }
+                .or_else(|| {
+                    notify_guess
+                        .and_then(|n| decode_icon_snapshot_to_base64(n.icon_snapshot.as_deref()))
+                });
+                (*p, fnm.clone(), effective_ep, icon)
+            } else if let Some(ne) = notify_guess {
+                let effective_ep = if Path::new(&ne.exe_path).exists() {
+                    ne.exe_path.clone()
+                } else {
+                    String::new()
                 };
-                (*p, fnm.clone(), ep.clone(), icon)
+                let icon = if !effective_ep.is_empty() {
+                    get_cached_or_extract_icon(&effective_ep)
+                } else {
+                    None
+                }
+                .or_else(|| decode_icon_snapshot_to_base64(ne.icon_snapshot.as_deref()));
+                (0, ne.exe_name.clone(), effective_ep, icon)
             } else {
                 (0, u.name.clone(), String::new(), None)
             };
@@ -659,13 +727,15 @@ fn close_tray_background_app_sync(
         .map(|(p, _, _)| p)
         .collect();
 
-    let mut closed_gracefully = posted_close && target_pids.iter().all(|p| !still_alive.contains(p));
+    let mut exited_gracefully_any = false;
     let mut terminated_any = false;
     let mut access_denied = false;
 
     for target_pid in &target_pids {
         if !still_alive.contains(target_pid) {
-            closed_gracefully = true;
+            if posted_close {
+                exited_gracefully_any = true;
+            }
             continue;
         }
         match unsafe { OpenProcess(PROCESS_TERMINATE, false, *target_pid) } {
@@ -685,7 +755,9 @@ fn close_tray_background_app_sync(
         }
     }
 
-    let closed = closed_gracefully || terminated_any;
+    // If any target process (e.g. elevated service) rejected termination with ACCESS_DENIED,
+    // surface requires_admin so caller hands off to the native tray menu instead of reporting success.
+    let closed = !access_denied && (exited_gracefully_any || terminated_any);
     if closed {
         if let Some(cache) = PID_PATH_CACHE.get() {
             if let Ok(mut guard) = cache.lock() {

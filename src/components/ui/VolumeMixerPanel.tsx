@@ -86,7 +86,10 @@ export const VolumeMixerPanel: React.FC<VolumeMixerPanelProps> = ({
     const now = Date.now();
     if (now - lastMasterVolInvokeRef.current >= 18) {
       lastMasterVolInvokeRef.current = now;
-      if (masterVolTimeoutRef.current) clearTimeout(masterVolTimeoutRef.current);
+      if (masterVolTimeoutRef.current) {
+        clearTimeout(masterVolTimeoutRef.current);
+        masterVolTimeoutRef.current = null;
+      }
       invoke("set_master_volume", { level: level / 100.0 }).catch(console.error);
     } else if (!masterVolTimeoutRef.current) {
       masterVolTimeoutRef.current = setTimeout(() => {
@@ -103,7 +106,10 @@ export const VolumeMixerPanel: React.FC<VolumeMixerPanelProps> = ({
     const clamped = Math.max(0, Math.min(100, Math.round(newLevel)));
     onSetSoundLevel(clamped);
     if (isFinal) {
-      if (masterVolTimeoutRef.current) clearTimeout(masterVolTimeoutRef.current);
+      if (masterVolTimeoutRef.current) {
+        clearTimeout(masterVolTimeoutRef.current);
+        masterVolTimeoutRef.current = null;
+      }
       lastMasterVolInvokeRef.current = Date.now();
       invoke("set_master_volume", { level: clamped / 100.0 }).catch(console.error);
     } else {
@@ -125,7 +131,10 @@ export const VolumeMixerPanel: React.FC<VolumeMixerPanelProps> = ({
 
     if (now - lastTime >= 20) {
       lastAppVolInvokeRef.current[key] = now;
-      if (appVolTimeoutRef.current[key]) clearTimeout(appVolTimeoutRef.current[key]);
+      if (appVolTimeoutRef.current[key]) {
+        clearTimeout(appVolTimeoutRef.current[key]);
+        delete appVolTimeoutRef.current[key];
+      }
       for (const pid of pids) {
         invoke("set_app_volume", { pid, volume: v, name: session.name }).catch(console.error);
       }

@@ -138,6 +138,8 @@ struct NotchIdleState {
     std::string prayer_next_label = "Ashar";
     int fps_val = 60;
     int shelf_count = 0;
+    bool ai_thinking = false;
+    float ai_thinking_phase = 0.0f;
 };
 
 struct NotchHudState {

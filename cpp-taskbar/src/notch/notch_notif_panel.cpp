@@ -56,6 +56,7 @@ void draw_notif_text(
 
 struct AppSummary {
     std::string name;
+    std::string aumid;
     std::string letter;
     D2D1_COLOR_F color{ 0.22f, 0.51f, 0.96f, 1.0f };
     int count = 0;
@@ -68,15 +69,18 @@ std::vector<AppSummary> compute_per_app_list(const NotchNotifState& st) {
         auto found = idx_map.find(it.app_name);
         if (found == idx_map.end()) {
             idx_map[it.app_name] = out.size();
-            out.push_back({ it.app_name, it.badge_letter, it.app_color, 1 });
+            out.push_back({ it.app_name, it.aumid, it.badge_letter, it.app_color, 1 });
         } else {
             out[found->second].count += 1;
+            if (out[found->second].aumid.empty() && !it.aumid.empty()) {
+                out[found->second].aumid = it.aumid;
+            }
         }
     }
     for (const auto& m : st.muted_apps) {
         if (idx_map.find(m) == idx_map.end()) {
             std::string let = m.empty() ? "A" : m.substr(0, 1);
-            out.push_back({ m, let, D2D1::ColorF(0.45f, 0.45f, 0.52f, 1.0f), 0 });
+            out.push_back({ m, "", let, D2D1::ColorF(0.45f, 0.45f, 0.52f, 1.0f), 0 });
         }
     }
     return out;
@@ -316,9 +320,9 @@ void draw_notch_notif_panel(
                 dc->FillRoundedRectangle(D2D1::RoundedRect(card, 14.0f, 14.0f), card_read.get());
                 dc->DrawRoundedRectangle(D2D1::RoundedRect(card, 14.0f, 14.0f), pill_brd.get(), 1.0f);
             }
-            // App icon badge (30x30) — real brand logo (1:1 NotifIcon.tsx)
+            // App icon badge (30x30) — real brand logo or native Windows app icon
             D2D1_RECT_F ib = D2D1::RectF(card.left + 10.0f, card.top + 11.0f, card.left + 40.0f, card.top + 41.0f);
-            draw_notch_app_logo_box(dc, ib, 10.0f, it->app_name, "", false, alpha, true);
+            draw_notch_app_logo_box(dc, ib, 10.0f, it->app_name, "", false, alpha, true, it->aumid);
 
             // Title + Unread Blue Dot + Time + Delete Trash2
             float tl = ib.right + 10.0f;
@@ -387,7 +391,7 @@ void draw_notch_notif_panel(
         bool sel = (st.filter_app == a.name);
         if (sel && card_unread) dc->FillRoundedRectangle(D2D1::RoundedRect(row, 8.0f, 8.0f), card_unread.get());
         D2D1_RECT_F ab = D2D1::RectF(row.left + 4.0f, row.top + 3.0f, row.left + 22.0f, row.top + 21.0f);
-        draw_notch_app_logo_box(dc, ab, 5.0f, a.name, "", false, alpha, true);
+        draw_notch_app_logo_box(dc, ab, 5.0f, a.name, "", false, alpha, true, a.aumid);
         D2D1_COLOR_F app_c = sel ? fg : (is_light ? D2D1::ColorF(0.14f, 0.18f, 0.26f, 0.90f * alpha) : D2D1::ColorF(1, 1, 1, 0.82f * alpha));
         draw_notif_text(dc, dwrite, to_wide(a.name), 11.0f, sel ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL,
             D2D1::RectF(ab.right + 6.0f, row.top, row.right - 40.0f, row.bottom), app_c);

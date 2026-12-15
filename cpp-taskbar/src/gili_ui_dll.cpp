@@ -2,6 +2,7 @@
 #include "core/crash_guard.h"
 
 #include <Windows.h>
+#include <ole2.h>
 #include <timeapi.h>
 #include <winrt/base.h>
 
@@ -55,6 +56,7 @@ __declspec(dllexport) int gili_ui_start(int enable_notch, gili::PipeClient::Inpr
     g_ui_thread = std::thread([hinst, notch_flag, outgoing_cb]() {
         gili::install_cpp_crash_guards("gili_ui_dll", false);
         winrt::init_apartment(winrt::apartment_type::single_threaded);
+        HRESULT ole_hr = OleInitialize(nullptr);
         timeBeginPeriod(1);
 
         bool exited_with_error = false;
@@ -99,6 +101,9 @@ __declspec(dllexport) int gili_ui_start(int enable_notch, gili::PipeClient::Inpr
             g_active_pipe = nullptr;
         }
         timeEndPeriod(1);
+        if (SUCCEEDED(ole_hr)) {
+            OleUninitialize();
+        }
         winrt::uninit_apartment();
         g_running.store(false, std::memory_order_release);
         if (exited_with_error) {

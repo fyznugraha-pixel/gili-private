@@ -109,13 +109,26 @@ export const NavbarSettingsTab: React.FC<NavbarSettingsTabProps> = ({
       return;
     }
     const def = getNavbarModuleById(moduleId);
+    const targetGroup = def?.group || (2 as const);
     const newModule = {
       id: def?.id || moduleId,
-      group: def?.group || (2 as const),
+      group: targetGroup,
       enabled: true,
       view: preferredView || def?.defaultView || ("full" as const),
     };
-    handlePatch({ modules: [...config.modules, newModule] });
+    const nextModules = [...configRef.current.modules];
+    let insertIdx = nextModules.length;
+    if (configRef.current.shape !== "fullWidth") {
+      let lastInGroup = -1;
+      for (let i = 0; i < nextModules.length; i++) {
+        if (nextModules[i].group <= targetGroup) {
+          lastInGroup = i;
+        }
+      }
+      insertIdx = lastInGroup + 1;
+    }
+    nextModules.splice(insertIdx, 0, newModule);
+    handlePatch({ modules: nextModules });
   };
 
   const handleChangeModuleView = (
@@ -143,7 +156,8 @@ export const NavbarSettingsTab: React.FC<NavbarSettingsTabProps> = ({
         }
       : patch;
 
-    const nextConfig: NavbarConfig = { ...config, ...safePatch };
+    const nextConfig: NavbarConfig = { ...configRef.current, ...safePatch };
+    configRef.current = nextConfig;
     setConfig(nextConfig);
 
     await saveNavbarConfig(nextConfig);

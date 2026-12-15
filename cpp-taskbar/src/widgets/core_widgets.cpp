@@ -788,9 +788,14 @@ void CoreWidgetsRenderer::render(
         std::string icon_cache_key = cfg.icon_theme + ":" + app.id + ":" + std::to_string(url_len) + ":" + std::to_string(data_fp);
         ID2D1Bitmap* bmp = nullptr;
         bool is_curated = app.is_curated_icon;
+        const bool is_shell_appsfolder = (app.lnk_path.size() >= 17)
+            && (_strnicmp(app.lnk_path.c_str(), "shell:AppsFolder\\", 17) == 0);
+        const std::string& fallback_icon_path = (is_shell_appsfolder || app.target_path.empty())
+            ? app.lnk_path
+            : app.target_path;
         if (cfg.icon_theme == "ios" && !is_curated) {
             bmp = icon_cache_.get_or_load_macos_curated_icon(
-                dc, app.id, app.name, !app.target_path.empty() ? app.target_path : app.lnk_path
+                dc, app.id, app.name, fallback_icon_path
             );
             if (bmp) {
                 is_curated = true;
@@ -798,7 +803,7 @@ void CoreWidgetsRenderer::render(
         }
         if (!bmp) {
             bmp = icon_cache_.get_or_decode_icon(
-                dc, icon_cache_key, app.icon_data_url, !app.target_path.empty() ? app.target_path : app.lnk_path, icon_hwnd
+                dc, icon_cache_key, app.icon_data_url, fallback_icon_path, icon_hwnd
             );
         }
         icon_cache_.draw_themed_app_icon(

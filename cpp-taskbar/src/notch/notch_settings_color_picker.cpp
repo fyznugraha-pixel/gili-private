@@ -269,12 +269,12 @@ void draw_notch_color_picker(
     winrt::com_ptr<ID2D1SolidColorBrush> box_bg, box_brd, prev_bg, input_bg, white_br, act_cat, swatch_br, pill_br, badge_bg;
     dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.025f * alpha) : D2D1::ColorF(1, 1, 1, 0.025f * alpha), box_bg.put());
     dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.08f * alpha) : D2D1::ColorF(1, 1, 1, 0.085f * alpha), box_brd.put());
-    dc->CreateSolidColorBrush(D2D1::ColorF(0.06f, 0.06f, 0.08f, alpha), prev_bg.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.05f * alpha) : D2D1::ColorF(0.06f, 0.07f, 0.10f, 0.40f * alpha), prev_bg.put());
     dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.045f * alpha) : D2D1::ColorF(0, 0, 0, 0.42f * alpha), input_bg.put());
     dc->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, alpha), white_br.put());
     dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(1, 1, 1, alpha) : D2D1::ColorF(1, 1, 1, 0.16f * alpha), act_cat.put());
     dc->CreateSolidColorBrush(hex_to_d2d_color(cur_hex, alpha), swatch_br.put());
-    dc->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 0.07f * alpha), badge_bg.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.06f * alpha) : D2D1::ColorF(1, 1, 1, 0.08f * alpha), badge_bg.put());
 
     if (box_bg && box_brd) {
         dc->FillRoundedRectangle(D2D1::RoundedRect(box, 14.0f, 14.0f), box_bg.get());

@@ -2,12 +2,12 @@ use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter};
 use windows::core::{w, Interface, HSTRING, PCWSTR, PWSTR};
-use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, FILETIME, HWND, MAX_PATH};
+use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, FILETIME, HWND, MAX_PATH, SIZE};
 use windows::Win32::System::Com::{
-    CoCreateInstance, CLSCTX_ALL, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
+    CoCreateInstance, CoTaskMemFree, CLSCTX_ALL, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
     COINIT_DISABLE_OLE1DDE, IPersistFile, STGM_READ,
 };
 use windows::Win32::System::ProcessStatus::EnumProcesses;
@@ -15,14 +15,18 @@ use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT,
     PROCESS_QUERY_LIMITED_INFORMATION,
 };
+use windows::Win32::UI::Shell::PropertiesSystem::{
+    IPropertyStore, SHGetPropertyStoreForWindow, PROPERTYKEY,
+};
 use windows::Win32::UI::Shell::{
-    ApplicationActivationManager, IApplicationActivationManager, IShellLinkW, ShellExecuteW,
-    ShellLink, SHGetFileInfoW, AO_NONE, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON,
-    SHGFI_SYSICONINDEX,
+    ApplicationActivationManager, IApplicationActivationManager, IShellItem,
+    IShellItemImageFactory, IShellLinkW, SHCreateItemFromParsingName, ShellExecuteW, ShellLink,
+    SHGetFileInfoW, AO_NONE, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGFI_SYSICONINDEX,
+    SIGDN_NORMALDISPLAY, SIIGBF, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AllowSetForegroundWindow, DestroyIcon, DrawIconEx, GetIconInfo, ASFW_ANY, DI_NORMAL, HICON,
-    ICONINFO, SW_SHOWNORMAL,
+    AllowSetForegroundWindow, DestroyIcon, DrawIconEx, GetIconInfo, ASFW_ANY, DI_MASK, DI_NORMAL,
+    HICON, ICONINFO, SW_SHOWNORMAL,
 };
 use windows::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, GetDIBits, GetObjectW,
@@ -67,6 +71,172 @@ pub struct WindowsPinnedApp {
     pub icon_base64: Option<String>,
     pub icon_type: Option<String>,
     pub lnk_path: String,
+    #[serde(default)]
+    pub aumid: Option<String>,
+}
+
+const APP_USER_MODEL_FMTID: windows::core::GUID =
+    windows::core::GUID::from_u128(0x9F4C2855_9F79_4B39_A8D0_E1D42DE1D5F3);
+
+#[derive(Clone, Debug, Default)]
+pub struct WindowAppIdentity {
+    pub aumid: Option<String>,
+    pub display_name: Option<String>,
+    pub icon_path: Option<String>,
+    pub relaunch_cmd: Option<String>,
+}
+
+unsafe fn read_app_model_prop(store: &IPropertyStore, pid: u32) -> Option<String> {
+    let key = PROPERTYKEY {
+        fmtid: APP_USER_MODEL_FMTID,
+        pid,
+    };
+    let val = store.GetValue(&key).ok()?;
+    let s = val.to_string().trim().to_string();
+    if s.is_empty() {
+        None
+    } else {
+        Some(s)
+    }
+}
+
+pub unsafe fn query_window_app_identity(hwnd: HWND) -> WindowAppIdentity {
+    let Ok(store): windows::core::Result<IPropertyStore> = SHGetPropertyStoreForWindow(hwnd) else {
+        return WindowAppIdentity::default();
+    };
+    let aumid = read_app_model_prop(&store, 5);
+    let relaunch_cmd = read_app_model_prop(&store, 2);
+    let raw_icon = read_app_model_prop(&store, 3);
+    let icon_path = raw_icon.and_then(|raw| {
+        let trimmed = raw.trim().trim_matches('"');
+        let cleaned = match trimmed.rfind(',') {
+            Some(pos) if trimmed[pos + 1..].trim().trim_start_matches('-').chars().all(|c| c.is_ascii_digit()) => {
+                trimmed[..pos].trim().trim_matches('"')
+            }
+            _ => trimmed,
+        };
+        if !cleaned.is_empty() && Path::new(cleaned).exists() {
+            Some(cleaned.to_string())
+        } else {
+            None
+        }
+    });
+    let display_name = read_app_model_prop(&store, 4).filter(|s| !s.starts_with('@'));
+    WindowAppIdentity {
+        aumid,
+        display_name,
+        icon_path,
+        relaunch_cmd,
+    }
+}
+
+pub fn is_chromium_browser_exe(exe_or_path: &str) -> bool {
+    let base = Path::new(exe_or_path)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or(exe_or_path)
+        .trim()
+        .to_ascii_lowercase();
+    matches!(
+        base.as_str(),
+        "msedge.exe"
+            | "msedge_proxy.exe"
+            | "chrome.exe"
+            | "chrome_proxy.exe"
+            | "brave.exe"
+            | "vivaldi.exe"
+            | "opera.exe"
+    )
+}
+
+fn is_base_browser_aumid(aumid_low: &str) -> bool {
+    aumid_low == "msedge"
+        || aumid_low.starts_with("msedge.userdata.")
+        || aumid_low == "msedgebeta"
+        || aumid_low.starts_with("msedgebeta.userdata.")
+        || aumid_low == "msedgedev"
+        || aumid_low.starts_with("msedgedev.userdata.")
+        || aumid_low == "msedgecanary"
+        || aumid_low.starts_with("msedgecanary.userdata.")
+        || aumid_low == "chrome"
+        || aumid_low.starts_with("chrome.userdata.")
+        || aumid_low == "chromebeta"
+        || aumid_low == "brave"
+        || aumid_low.starts_with("brave.userdata.")
+        || aumid_low == "vivaldi"
+        || aumid_low.starts_with("vivaldi.")
+        || aumid_low == "opera"
+        || aumid_low.starts_with("opera.")
+}
+
+fn extract_arg_value(arguments: &str, flag: &str) -> Option<String> {
+    let low = arguments.to_ascii_lowercase();
+    let idx = low.find(flag)?;
+    let rest = &arguments[idx + flag.len()..];
+    if let Some(after_q) = rest.strip_prefix('"') {
+        let end = after_q.find('"').unwrap_or(after_q.len());
+        let val = after_q[..end].trim();
+        return (!val.is_empty()).then(|| val.to_string());
+    }
+    let val = rest.split_whitespace().next().unwrap_or("").trim_matches('"');
+    (!val.is_empty()).then(|| val.to_string())
+}
+
+/// Extracts a normalized identity key for Chromium/Edge PWAs & desktop web shortcuts
+/// so pinned `.lnk` (`msedge_proxy.exe --app-id=...`) and running `msedge.exe` windows
+/// (`MSEdge._crx_...`) group independently from the main browser.
+pub fn extract_pwa_identity_key(
+    exe_or_path: &str,
+    aumid: Option<&str>,
+    arguments: &str,
+) -> Option<String> {
+    if let Some(raw_aumid) = aumid {
+        let low = raw_aumid.trim().to_ascii_lowercase();
+        if let Some(pos) = low.find("_crx_") {
+            let tail = &low[pos + 5..];
+            let end = tail
+                .find(|c: char| c == '.' || c.is_whitespace() || c == '!')
+                .unwrap_or(tail.len());
+            let crx = &tail[..end];
+            if !crx.is_empty() {
+                return Some(format!("crx:{}", crx));
+            }
+        }
+    }
+    if let Some(app_id) = extract_arg_value(arguments, "--app-id=") {
+        return Some(format!("crx:{}", app_id.to_ascii_lowercase()));
+    }
+    if let Some(app_url) = extract_arg_value(arguments, "--app=") {
+        return Some(format!("webapp:{}", app_url.to_ascii_lowercase()));
+    }
+    if is_chromium_browser_exe(exe_or_path) {
+        if let Some(raw_aumid) = aumid {
+            let low = raw_aumid.trim().to_ascii_lowercase();
+            if !low.is_empty() && !is_base_browser_aumid(&low) {
+                return Some(format!("aumid:{}", low));
+            }
+        }
+    }
+    None
+}
+
+fn sanitize_pwa_id_token(raw: &str) -> String {
+    let out: String = raw
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let trimmed = out.trim_matches('_');
+    if trimmed.is_empty() {
+        "app".to_string()
+    } else {
+        trimmed.chars().take(48).collect()
+    }
 }
 
 fn is_calculator_descriptor(lower_n: &str, lower_t: &str) -> bool {
@@ -197,25 +367,10 @@ enum TaskbandEntry {
     UwpAumid(String),
 }
 
-/// Parses HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Taskband ("Favorites" binary)
-/// to extract the exact taskbar order of both .lnk shortcuts and UWP / Microsoft Store apps.
-fn parse_taskband_favorites() -> Vec<TaskbandEntry> {
-    use winreg::enums::HKEY_CURRENT_USER;
-    use winreg::RegKey;
-
-    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-    let Ok(key) = hkcu.open_subkey("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Taskband") else {
-        return Vec::new();
-    };
-    let Ok(raw_val) = key.get_raw_value("Favorites") else {
-        return Vec::new();
-    };
-    let bytes = &raw_val.bytes;
+fn scan_taskband_binary(bytes: &[u8], out: &mut Vec<(usize, TaskbandEntry)>) {
     if bytes.len() < 8 {
-        return Vec::new();
+        return;
     }
-
-    let mut found_with_pos: Vec<(usize, TaskbandEntry)> = Vec::new();
 
     for parity in [0usize, 1usize] {
         let mut idx = parity;
@@ -233,7 +388,11 @@ fn parse_taskband_favorites() -> Vec<TaskbandEntry> {
             } else {
                 if current_chars.len() >= 5 {
                     let s = String::from_utf16_lossy(&current_chars);
-                    classify_taskband_token(start_pos, &s, &mut found_with_pos);
+                    let before = out.len();
+                    classify_taskband_token(start_pos, &s, out);
+                    if out.len() == before {
+                        classify_installed_dotless_pfn(start_pos, &s, out);
+                    }
                 }
                 current_chars.clear();
             }
@@ -241,8 +400,78 @@ fn parse_taskband_favorites() -> Vec<TaskbandEntry> {
         }
         if current_chars.len() >= 5 {
             let s = String::from_utf16_lossy(&current_chars);
-            classify_taskband_token(start_pos, &s, &mut found_with_pos);
+            let before = out.len();
+            classify_taskband_token(start_pos, &s, out);
+            if out.len() == before {
+                classify_installed_dotless_pfn(start_pos, &s, out);
+            }
         }
+    }
+}
+
+/// Matches dot-less Store PackageFamilyNames (e.g. `MSTeams_8wekyb3d8bbwe`) only when
+/// confirmed against the local AppModel package registry to avoid binary noise matches.
+fn classify_installed_dotless_pfn(
+    start_pos: usize,
+    raw: &str,
+    out: &mut Vec<(usize, TaskbandEntry)>,
+) {
+    let trimmed = raw.trim();
+    if !trimmed.contains('_') || trimmed.contains('\\') || trimmed.contains('/') {
+        return;
+    }
+    for token in trimmed.split(|c: char| {
+        !c.is_ascii_alphanumeric() && c != '.' && c != '_' && c != '-' && c != '!'
+    }) {
+        if token.contains('!') || token.contains('.') {
+            continue;
+        }
+        if let Some((pkg_name, pub_id)) = token.rsplit_once('_') {
+            if pkg_name.len() >= 3
+                && !pkg_name.contains('_')
+                && pkg_name.chars().any(|c| c.is_ascii_alphabetic())
+                && pub_id.len() == 13
+                && pub_id.chars().all(|c| c.is_ascii_alphanumeric())
+                && find_installed_uwp_package_root(pkg_name, pub_id).is_some()
+            {
+                out.push((start_pos, TaskbandEntry::UwpAumid(token.to_string())));
+                return;
+            }
+        }
+    }
+}
+
+/// Parses HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Taskband ("Favorites" binary,
+/// supplemented by "FavoritesResolve") to extract the exact taskbar order of both .lnk shortcuts
+/// and UWP / Microsoft Store apps.
+fn parse_taskband_favorites() -> Vec<TaskbandEntry> {
+    use winreg::enums::HKEY_CURRENT_USER;
+    use winreg::RegKey;
+
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let Ok(key) = hkcu.open_subkey("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Taskband") else {
+        return Vec::new();
+    };
+
+    let mut found_with_pos: Vec<(usize, TaskbandEntry)> = Vec::new();
+    let fav_len = if let Ok(raw_val) = key.get_raw_value("Favorites") {
+        scan_taskband_binary(&raw_val.bytes, &mut found_with_pos);
+        raw_val.bytes.len()
+    } else {
+        0
+    };
+
+    // Supplement with FavoritesResolve for any UWP AUMIDs not present in raw Favorites bytes.
+    if let Ok(res_val) = key.get_raw_value("FavoritesResolve") {
+        let mut resolve_found: Vec<(usize, TaskbandEntry)> = Vec::new();
+        scan_taskband_binary(&res_val.bytes, &mut resolve_found);
+        for (pos, entry) in resolve_found {
+            found_with_pos.push((fav_len.saturating_add(pos).saturating_add(1), entry));
+        }
+    }
+
+    if found_with_pos.is_empty() {
+        return Vec::new();
     }
 
     found_with_pos.sort_by_key(|(pos, _)| *pos);
@@ -568,8 +797,125 @@ pub(crate) fn resolve_installed_uwp_aumid_by_pfn(
     Some((format!("{}!{}", pfn, app_id), is_full_trust))
 }
 
+unsafe fn query_shell_item_display_name(parsing_path: &str) -> Option<String> {
+    let _com = crate::ComGuard::init(COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    let wide: Vec<u16> = parsing_path
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let item: IShellItem = SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None).ok()?;
+    let ptr = item.GetDisplayName(SIGDN_NORMALDISPLAY).ok()?;
+    let name = ptr.to_string().ok().unwrap_or_default();
+    CoTaskMemFree(Some(ptr.0 as *const std::ffi::c_void));
+    let trimmed = name.trim();
+    if trimmed.is_empty() || trimmed.starts_with("@{") || trimmed.starts_with("ms-resource:") {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+/// Extracts a 64x64 PNG icon via Windows Shell `IShellItemImageFactory` (handles
+/// `shell:AppsFolder\<AUMID>` PRI-compiled Store/MSIX icons like Copilot & DTS as well as `.lnk`).
+pub(crate) unsafe fn extract_shell_item_icon(parsing_path: &str) -> Option<String> {
+    if parsing_path.is_empty() {
+        return None;
+    }
+    let _com = crate::ComGuard::init(COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    let wide: Vec<u16> = parsing_path
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let factory: IShellItemImageFactory =
+        SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None).ok()?;
+
+    let size = SIZE { cx: 64, cy: 64 };
+    let hbm = factory
+        .GetImage(size, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK)
+        .or_else(|_| factory.GetImage(size, SIIGBF_ICONONLY))
+        .or_else(|_| factory.GetImage(size, SIIGBF(0)))
+        .ok()?;
+    let result = hbitmap_to_base64(hbm);
+    let _ = DeleteObject(hbm);
+    result
+}
+
+fn parse_appx_manifest_logo_rel_paths(package_root: &Path) -> Vec<String> {
+    let Ok(xml) = std::fs::read_to_string(package_root.join("AppxManifest.xml")) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut push_unique = |raw: String| {
+        let cleaned = raw.trim().trim_start_matches(['\\', '/']).to_string();
+        if !cleaned.is_empty()
+            && !cleaned.to_ascii_lowercase().starts_with("ms-resource:")
+            && !out.iter().any(|existing: &String| existing.eq_ignore_ascii_case(&cleaned))
+        {
+            out.push(cleaned);
+        }
+    };
+
+    // Prefer taskbar-sized Square44x44Logo first, then Square150x150Logo / Properties <Logo>.
+    let lower_xml = xml.to_ascii_lowercase();
+    let mut cursor = 0;
+    while let Some(rel) = lower_xml[cursor..].find("visualelements") {
+        let idx = cursor + rel;
+        let tag_start = xml[..idx].rfind('<').unwrap_or(idx);
+        let Some(rel_end) = xml[idx..].find('>') else {
+            break;
+        };
+        let tag = &xml[tag_start..idx + rel_end + 1];
+        for attr in ["Square44x44Logo", "Square150x150Logo", "Logo"] {
+            if let Some(val) = extract_xml_attr(tag, attr) {
+                push_unique(val);
+            }
+        }
+        cursor = idx + rel_end + 1;
+    }
+
+    if let Some(start) = lower_xml.find("<logo>") {
+        let body_start = start + "<logo>".len();
+        if let Some(end_rel) = lower_xml[body_start..].find("</logo>") {
+            push_unique(xml[body_start..body_start + end_rel].to_string());
+        }
+    }
+
+    out
+}
+
+fn score_uwp_logo_filename(fname_lower: &str, base_bonus: i32) -> i32 {
+    let mut score = base_bonus;
+    if fname_lower.contains("targetsize-64")
+        || fname_lower.contains("targetsize-72")
+        || fname_lower.contains("targetsize-80")
+        || fname_lower.contains("targetsize-96")
+    {
+        score += 550;
+    } else if fname_lower.contains("targetsize-48") || fname_lower.contains("targetsize-60") {
+        score += 480;
+    } else if fname_lower.contains("targetsize-256") {
+        score += 360;
+    } else if fname_lower.contains("scale-200") {
+        score += 350;
+    } else if fname_lower.contains("scale-400") {
+        score += 240;
+    } else if fname_lower.contains("scale-150") || fname_lower.contains("scale-125") {
+        score += 180;
+    }
+
+    if fname_lower.contains("altform-unplated") {
+        score += 90;
+    } else if fname_lower.contains("lightunplated") {
+        score += 40;
+    }
+    if fname_lower.contains("theme-light") {
+        score -= 20;
+    }
+    score
+}
+
 /// Resolves a UWP AppUserModelId (e.g. "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify")
-/// into a WindowsPinnedApp with its high-res 256x256 PNG asset and shell:AppsFolder launch path.
+/// into a WindowsPinnedApp with its crisp Store/MSIX icon and shell:AppsFolder launch path.
 fn resolve_uwp_pinned_app(aumid: &str) -> Option<WindowsPinnedApp> {
     let (pfn, app_suffix) = aumid.split_once('!').unwrap_or((aumid, ""));
     let (pkg_prefix, publisher_id) = pfn.rsplit_once('_')?;
@@ -597,9 +943,12 @@ fn resolve_uwp_pinned_app(aumid: &str) -> Option<WindowsPinnedApp> {
             }
         });
     let full_aumid = format!("{}!{}", pfn, resolved_app_id);
+    let shell_launch = format!("shell:AppsFolder\\{}", full_aumid);
 
     let friendly_name = if !display_name.is_empty() {
         display_name
+    } else if let Some(shell_name) = unsafe { query_shell_item_display_name(&shell_launch) } {
+        shell_name
     } else {
         let lower_pfn = pfn.to_lowercase();
         if lower_pfn.contains("spotify") {
@@ -626,6 +975,8 @@ fn resolve_uwp_pinned_app(aumid: &str) -> Option<WindowsPinnedApp> {
             "Photos".to_string()
         } else if lower_pfn.contains("mspaint") || lower_pfn.contains("microsoft.paint") {
             "Paint".to_string()
+        } else if lower_pfn.contains("copilot") {
+            "Copilot".to_string()
         } else {
             pkg_prefix
                 .split('.')
@@ -636,9 +987,12 @@ fn resolve_uwp_pinned_app(aumid: &str) -> Option<WindowsPinnedApp> {
         }
     };
 
+    // Keep target_path strictly to a real executable file; never leak package_root (a directory)
+    // as target_path or downstream Shell icon extractors will render a File Explorer folder icon.
     let target_path = manifest_info
         .and_then(|(_, exe_opt, _)| exe_opt)
-        .unwrap_or_else(|| package_root.clone());
+        .filter(|p| Path::new(p).is_file())
+        .unwrap_or_default();
     let detect_hint = if target_path.to_lowercase().ends_with(".exe") {
         target_path.as_str()
     } else {
@@ -646,19 +1000,22 @@ fn resolve_uwp_pinned_app(aumid: &str) -> Option<WindowsPinnedApp> {
     };
     let id = detect_app_id(&friendly_name, detect_hint);
     let icon_type = detect_icon_type(&friendly_name, detect_hint);
-    let shell_launch = format!("shell:AppsFolder\\{}", full_aumid);
 
-    let icon_base64 = if !package_root.is_empty() {
-        let exe_for_icon = if target_path.to_lowercase().ends_with(".exe") {
-            PathBuf::from(&target_path)
-        } else {
-            Path::new(&package_root).join("app.exe")
-        };
-        get_cached_or_extract_icon(&exe_for_icon.to_string_lossy())
-            .or_else(|| get_cached_or_extract_icon(&package_root))
-    } else {
-        None
-    };
+    let icon_base64 = get_cached_icon_only(&shell_launch).or_else(|| {
+        let extracted = (!package_root.is_empty())
+            .then(|| extract_uwp_package_png(&package_root))
+            .flatten()
+            .or_else(|| unsafe { extract_shell_item_icon(&shell_launch) })
+            .or_else(|| {
+                (!target_path.is_empty() && Path::new(&target_path).is_file())
+                    .then(|| get_cached_or_extract_icon(&target_path))
+                    .flatten()
+            });
+        if let Some(ref b64) = extracted {
+            insert_cached_icon(&shell_launch, b64.clone());
+        }
+        extracted
+    });
 
     Some(WindowsPinnedApp {
         id,
@@ -668,15 +1025,21 @@ fn resolve_uwp_pinned_app(aumid: &str) -> Option<WindowsPinnedApp> {
         icon_base64,
         icon_type,
         lnk_path: shell_launch,
+        aumid: Some(full_aumid),
     })
 }
 
-/// Attempts to read a lossless 256x256 PNG asset directly from a UWP / MSIX package directory
+/// Attempts to read a lossless PNG asset directly from a UWP / MSIX package directory
+/// (using AppxManifest.xml VisualElements paths first, then scanning Assets/Images folders).
 fn extract_uwp_package_png(exe_path: &str) -> Option<String> {
     let path_obj = Path::new(exe_path);
     let mut candidate_roots = Vec::new();
-    let mut curr = path_obj.parent();
-    for _ in 0..3 {
+    let mut curr = if path_obj.is_dir() {
+        Some(path_obj)
+    } else {
+        path_obj.parent()
+    };
+    for _ in 0..4 {
         if let Some(dir) = curr {
             let dir_name = dir
                 .file_name()
@@ -700,16 +1063,79 @@ fn extract_uwp_package_png(exe_path: &str) -> Option<String> {
 
     let mut best_file: Option<(i32, PathBuf)> = None;
 
-    for root in candidate_roots {
-        let subdirs = [
+    for root in &candidate_roots {
+        // 1. Honor exact logo paths declared in AppxManifest.xml (handles Copilot, DTS, custom asset names)
+        for (priority_idx, rel_logo) in parse_appx_manifest_logo_rel_paths(root).into_iter().enumerate() {
+            let full_rel = root.join(rel_logo.replace('/', "\\"));
+            let logo_bonus = 900 - (priority_idx as i32 * 120).min(360);
+            if full_rel.is_file() {
+                if let Some(fname) = full_rel.file_name().and_then(|n| n.to_str()) {
+                    let s = score_uwp_logo_filename(&fname.to_lowercase(), logo_bonus);
+                    if best_file.as_ref().map_or(true, |(best_s, _)| s > *best_s) {
+                        best_file = Some((s, full_rel.clone()));
+                    }
+                }
+            }
+            if let (Some(parent), Some(stem)) = (
+                full_rel.parent(),
+                full_rel.file_stem().and_then(|s| s.to_str()),
+            ) {
+                let stem_low = stem.to_lowercase();
+                if let Ok(entries) = std::fs::read_dir(parent) {
+                    for entry in entries.flatten() {
+                        let p = entry.path();
+                        if p.extension()
+                            .and_then(|e| e.to_str())
+                            .map(|e| e.eq_ignore_ascii_case("png"))
+                            != Some(true)
+                        {
+                            continue;
+                        }
+                        let fname = p
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("")
+                            .to_lowercase();
+                        if fname.contains("contrast-") || fname.contains("badge") {
+                            continue;
+                        }
+                        let matches_stem = fname == format!("{}.png", stem_low)
+                            || fname.starts_with(&format!("{}.", stem_low))
+                            || fname.starts_with(&format!("{}_", stem_low))
+                            || fname.starts_with(&format!("{}-", stem_low));
+                        if !matches_stem {
+                            continue;
+                        }
+                        let score = score_uwp_logo_filename(&fname, logo_bonus + 100);
+                        if best_file.as_ref().map_or(true, |(best_s, _)| score > *best_s) {
+                            best_file = Some((score, p));
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Heuristic scan across Assets/Images/Resources and 1-level nested subfolders
+        let mut scan_dirs = vec![
             root.join("Assets"),
             root.join("assets"),
             root.join("Images"),
             root.join("images"),
+            root.join("Resources"),
             root.clone(),
         ];
+        for base_idx in 0..4 {
+            if let Ok(entries) = std::fs::read_dir(&scan_dirs[base_idx]) {
+                for entry in entries.flatten() {
+                    let sub = entry.path();
+                    if sub.is_dir() {
+                        scan_dirs.push(sub);
+                    }
+                }
+            }
+        }
 
-        for subdir in subdirs {
+        for subdir in scan_dirs {
             let Ok(entries) = std::fs::read_dir(&subdir) else {
                 continue;
             };
@@ -728,7 +1154,6 @@ fn extract_uwp_package_png(exe_path: &str) -> Option<String> {
                     .unwrap_or("")
                     .to_lowercase();
 
-                // Skip high-contrast, wide tiles, splash screens, or badges
                 if fname.contains("contrast-")
                     || fname.contains("splashscreen")
                     || fname.contains("wide")
@@ -740,35 +1165,15 @@ fn extract_uwp_package_png(exe_path: &str) -> Option<String> {
 
                 let is_app_logo = fname.contains("applist")
                     || fname.contains("square44x44")
+                    || fname.contains("44x44")
                     || fname.starts_with("logo.")
+                    || fname.starts_with("appicon")
                     || fname.contains("storelogo");
                 if !is_app_logo {
                     continue;
                 }
 
-                let mut score = 10;
-                if fname.contains("targetsize-64")
-                    || fname.contains("targetsize-72")
-                    || fname.contains("targetsize-80")
-                    || fname.contains("targetsize-96")
-                {
-                    score += 550;
-                } else if fname.contains("targetsize-48") || fname.contains("targetsize-60") {
-                    score += 450;
-                } else if fname.contains("scale-200") {
-                    score += 350;
-                } else if fname.contains("targetsize-256") {
-                    score += 200;
-                } else if fname.contains("scale-400") {
-                    score += 180;
-                }
-
-                if fname.contains("altform-unplated") {
-                    score += 80;
-                } else if fname.contains("lightunplated") {
-                    score += 40;
-                }
-
+                let score = score_uwp_logo_filename(&fname, 10);
                 if best_file.as_ref().map_or(true, |(best_s, _)| score > *best_s) {
                     best_file = Some((score, p));
                 }
@@ -944,8 +1349,40 @@ pub(crate) unsafe fn hbitmap_to_base64(hbm: HBITMAP) -> Option<String> {
     encode_rgba_icon_base64(&img)
 }
 
+unsafe fn read_hbitmap_bgra_raw(hbm: HBITMAP, width: i32, height: i32) -> Option<Vec<u8>> {
+    if hbm.is_invalid() || width <= 0 || height <= 0 {
+        return None;
+    }
+    let hdc_screen = GetDC(HWND(std::ptr::null_mut()));
+    let mut bmi = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: width,
+            biHeight: -height,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut raw = vec![0u8; (width * height * 4) as usize];
+    let lines = GetDIBits(
+        hdc_screen,
+        hbm,
+        0,
+        height as u32,
+        Some(raw.as_mut_ptr() as *mut _),
+        &mut bmi,
+        DIB_RGB_COLORS,
+    );
+    let _ = ReleaseDC(HWND(std::ptr::null_mut()), hdc_screen);
+    if lines > 0 { Some(raw) } else { None }
+}
+
 /// Converts an HICON to a crystal-clear native-resolution (up to 256x256) base64 PNG data URL.
-/// Reads raw 32-bit BGRA pixels directly from ICONINFO.hbmColor to avoid GDI nearest-neighbor stretching.
+/// Reads raw 32-bit BGRA pixels directly from ICONINFO.hbmColor and reconstructs alpha from hbmMask
+/// for legacy non-32bpp / mask-based icons (e.g. AnyDesk).
 pub unsafe fn hicon_to_base64(hicon: HICON) -> Option<String> {
     if hicon.is_invalid() {
         return None;
@@ -962,6 +1399,68 @@ pub unsafe fn hicon_to_base64(hicon: HICON) -> Option<String> {
                 native_w = w as i32;
                 native_h = h as i32;
                 direct_rgba = Some((w, h, rgba));
+            } else {
+                // Legacy / mask-based icons have 0 alpha in hbmColor; reconstruct alpha from hbmMask.
+                let mut bmp = BITMAP::default();
+                if GetObjectW(
+                    HGDIOBJ(icon_info.hbmColor.0),
+                    std::mem::size_of::<BITMAP>() as i32,
+                    Some(&mut bmp as *mut _ as *mut _),
+                ) > 0
+                    && bmp.bmWidth > 0
+                    && bmp.bmHeight > 0
+                {
+                    native_w = bmp.bmWidth;
+                    native_h = bmp.bmHeight;
+                    if let Some(mut bgra) = read_hbitmap_bgra_raw(icon_info.hbmColor, native_w, native_h) {
+                        let mask_px = read_hbitmap_bgra_raw(icon_info.hbmMask, native_w, native_h);
+                        let has_alpha = bgra.chunks_exact(4).any(|p| p[3] > 0);
+                        if !has_alpha {
+                            if let Some(mask) = mask_px {
+                                for (px, m) in bgra.chunks_exact_mut(4).zip(mask.chunks_exact(4)) {
+                                    // AND mask 0 = opaque icon pixel, non-zero = transparent background
+                                    px[3] = if m[0] == 0 { 255 } else { 0 };
+                                }
+                            } else {
+                                for px in bgra.chunks_exact_mut(4) {
+                                    px[3] = 255;
+                                }
+                            }
+                        }
+                        for px in bgra.chunks_exact_mut(4) {
+                            px.swap(0, 2);
+                        }
+                        if bgra.chunks_exact(4).any(|p| p[3] > 0) {
+                            let mut max_x = 0i32;
+                            let mut max_y = 0i32;
+                            if native_w == 256 && native_h == 256 {
+                                for y in 0..native_h {
+                                    for x in 0..native_w {
+                                        let idx = ((y * native_w + x) * 4 + 3) as usize;
+                                        if bgra[idx] > 10 {
+                                            if x > max_x { max_x = x; }
+                                            if y > max_y { max_y = y; }
+                                        }
+                                    }
+                                }
+                            }
+                            if native_w == 256 && native_h == 256 && max_x < 64 && max_y < 64 && max_x >= 15 {
+                                let crop_size = if max_x <= 32 && max_y <= 32 { 32i32 } else { 48i32 };
+                                let mut cropped = vec![0u8; (crop_size * crop_size * 4) as usize];
+                                for cy in 0..crop_size {
+                                    let src_start = ((cy * native_w) * 4) as usize;
+                                    let dst_start = ((cy * crop_size) * 4) as usize;
+                                    let row_bytes = (crop_size * 4) as usize;
+                                    cropped[dst_start..dst_start + row_bytes]
+                                        .copy_from_slice(&bgra[src_start..src_start + row_bytes]);
+                                }
+                                direct_rgba = Some((crop_size as u32, crop_size as u32, cropped));
+                            } else {
+                                direct_rgba = Some((native_w as u32, native_h as u32, bgra));
+                            }
+                        }
+                    }
+                }
             }
             let _ = DeleteObject(icon_info.hbmColor);
         }
@@ -993,7 +1492,14 @@ pub unsafe fn hicon_to_base64(hicon: HICON) -> Option<String> {
         };
 
         let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
-        let hbm = CreateDIBSection(hdc_mem, &bmi, DIB_RGB_COLORS, &mut bits, None, 0).ok()?;
+        let hbm = match CreateDIBSection(hdc_mem, &bmi, DIB_RGB_COLORS, &mut bits, None, 0) {
+            Ok(h) => h,
+            Err(_) => {
+                let _ = DeleteDC(hdc_mem);
+                ReleaseDC(HWND(std::ptr::null_mut()), hdc_screen);
+                return None;
+            }
+        };
         let old_bm = SelectObject(hdc_mem, hbm);
 
         let _ = DrawIconEx(hdc_mem, 0, 0, hicon, width, height, 0, None, DI_NORMAL);
@@ -1001,6 +1507,21 @@ pub unsafe fn hicon_to_base64(hicon: HICON) -> Option<String> {
         let mut buf = vec![0u8; (width * height * 4) as usize];
         if !bits.is_null() {
             std::ptr::copy_nonoverlapping(bits as *const u8, buf.as_mut_ptr(), buf.len());
+        }
+
+        // If GDI DrawIconEx left every alpha byte 0 (mask-based icon), derive alpha via DI_MASK.
+        if buf.chunks_exact(4).all(|p| p[3] == 0) {
+            if !bits.is_null() {
+                std::ptr::write_bytes(bits as *mut u8, 0xFF, buf.len());
+            }
+            let _ = DrawIconEx(hdc_mem, 0, 0, hicon, width, height, 0, None, DI_MASK);
+            let mut mask_buf = vec![0u8; buf.len()];
+            if !bits.is_null() {
+                std::ptr::copy_nonoverlapping(bits as *const u8, mask_buf.as_mut_ptr(), mask_buf.len());
+            }
+            for (px, m) in buf.chunks_exact_mut(4).zip(mask_buf.chunks_exact(4)) {
+                px[3] = if m[0] == 0 { 255 } else { 0 };
+            }
         }
 
         let _ = SelectObject(hdc_mem, old_bm);
@@ -1017,29 +1538,84 @@ pub unsafe fn hicon_to_base64(hicon: HICON) -> Option<String> {
         (width as u32, height as u32, buf)
     };
 
+    if !buffer.chunks_exact(4).any(|p| p[3] > 0) {
+        return None;
+    }
+
     let img = image::RgbaImage::from_raw(final_w, final_h, buffer)?;
     encode_rgba_icon_base64(&img)
 }
 
-/// Extracts native 64x64 (or 48x48 fallback) icon from file / executable / shortcut on disk
+fn is_uwp_package_directory(path: &str) -> bool {
+    let p = Path::new(path);
+    if !p.is_dir() {
+        return false;
+    }
+    let low = path.replace('/', "\\").to_ascii_lowercase();
+    low.contains("\\windowsapps\\") || low.contains("\\systemapps\\")
+}
+
+unsafe fn extract_icon_from_location(path: &str, icon_index: i32) -> Option<String> {
+    if path.is_empty() || !Path::new(path).is_file() {
+        return None;
+    }
+    let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+    let mut hicon = HICON::default();
+    let mut icon_id = 0u32;
+    let extracted = PrivateExtractIconsW(
+        wide.as_ptr(),
+        icon_index,
+        64,
+        64,
+        &mut hicon,
+        &mut icon_id,
+        1,
+        0,
+    );
+    if extracted > 0 && !hicon.is_invalid() {
+        let b64 = hicon_to_base64(hicon);
+        let _ = DestroyIcon(hicon);
+        return b64;
+    }
+    None
+}
+
+/// Extracts native 64x64 (or 48x48 fallback) icon from file / executable / shortcut / shell URI
 pub unsafe fn extract_native_icon_from_path(path: &str) -> Option<String> {
     if path.is_empty() {
         return None;
     }
 
-    // 1. Check for lossless UWP / MSIX package PNG assets first (WhatsApp, Windows Settings, Store apps)
+    let lower_path = path.to_ascii_lowercase();
+    if lower_path.starts_with("shell:") {
+        return extract_shell_item_icon(path);
+    }
+
+    // 1. Check for lossless UWP / MSIX package PNG assets first (WhatsApp, Copilot, DTS, Store apps)
     if let Some(uwp_png) = extract_uwp_package_png(path) {
         return Some(uwp_png);
     }
 
+    // Never pass a WindowsApps / SystemApps package directory to SHGetFileInfoW:
+    // Windows Shell returns the generic File Explorer folder icon for directories.
+    if is_uwp_package_directory(path) {
+        if let Some(dir_name) = Path::new(path).file_name().and_then(|n| n.to_str()) {
+            if let Some(pfn) = extract_pfn_from_pkg_dir_name(dir_name) {
+                if let Some((aumid, _)) = resolve_installed_uwp_aumid_by_pfn(&pfn, None, None) {
+                    return extract_shell_item_icon(&format!("shell:AppsFolder\\{}", aumid));
+                }
+            }
+        }
+        return None;
+    }
+
     let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
-    let lower_path = path.to_lowercase();
     let is_lnk = lower_path.ends_with(".lnk");
     let is_explorer = lower_path.ends_with("explorer.exe");
 
     // 2. For direct executables/icons (except explorer.exe whose index 0 is legacy),
     // try PrivateExtractIconsW at 64x64 to avoid retaining 256x256 textures.
-    if !is_lnk && !is_explorer && Path::new(path).exists() {
+    if !is_lnk && !is_explorer && Path::new(path).is_file() {
         let mut hicon = HICON::default();
         let mut icon_id = 0u32;
         let extracted = PrivateExtractIconsW(
@@ -1079,6 +1655,11 @@ pub unsafe fn extract_native_icon_from_path(path: &str) -> Option<String> {
             let mut himl: *mut std::ffi::c_void = std::ptr::null_mut();
             if SHGetImageList(shil, &iid_imagelist, &mut himl) == 0 && !himl.is_null() {
                 let hicon = ImageList_GetIcon(himl, shfi.iIcon, 0x00000001 /* ILD_TRANSPARENT */);
+                // Release the AddRef'd COM IImageList pointer so we never leak shell COM refs
+                let vtable = *(himl as *const *const *const std::ffi::c_void);
+                let release_fn: extern "system" fn(*mut std::ffi::c_void) -> u32 =
+                    std::mem::transmute(*vtable.add(2));
+                release_fn(himl);
                 if !hicon.is_invalid() {
                     let b64 = hicon_to_base64(hicon);
                     let _ = DestroyIcon(hicon);
@@ -1090,7 +1671,24 @@ pub unsafe fn extract_native_icon_from_path(path: &str) -> Option<String> {
         }
     }
 
-    // 4. Final fallback: standard SHGFI_ICON | SHGFI_LARGEICON
+    // 4. For UWP/MSIX executables whose embedded exe icon was blank (iIcon == 2),
+    // ask Windows Shell for the package's AppsFolder icon.
+    if lower_path.contains("\\windowsapps\\") || lower_path.contains("\\systemapps\\") {
+        if let Some((aumid, _)) = resolve_uwp_package_from_exe_path(path) {
+            if let Some(shell_ic) = extract_shell_item_icon(&format!("shell:AppsFolder\\{}", aumid)) {
+                return Some(shell_ic);
+            }
+        }
+    }
+
+    // 5. Shell item image factory fallback for .lnk / modern shell shortcuts
+    if is_lnk {
+        if let Some(shell_ic) = extract_shell_item_icon(path) {
+            return Some(shell_ic);
+        }
+    }
+
+    // 6. Final fallback: standard SHGFI_ICON | SHGFI_LARGEICON
     let mut shfi_fallback = SHFILEINFOW::default();
     let res_fb = SHGetFileInfoW(
         PCWSTR(wide.as_ptr()),
@@ -1177,8 +1775,10 @@ pub fn get_cached_or_extract_icon(path: &str) -> Option<String> {
         }
     }
     let extracted = unsafe { extract_native_icon_from_path(path) };
-    if let Ok(mut guard) = cache.lock() {
-        guard.insert(path.to_string(), extracted.clone());
+    if extracted.is_some() {
+        if let Ok(mut guard) = cache.lock() {
+            guard.insert(path.to_string(), extracted.clone());
+        }
     }
     extracted
 }
@@ -1277,19 +1877,59 @@ pub(crate) fn resolve_shortcut_with_options(
             .trim_matches('\0')
             .to_string();
 
+        let aumid = shell_link
+            .cast::<IPropertyStore>()
+            .ok()
+            .and_then(|ps| read_app_model_prop(&ps, 5));
+
         let name = lnk_path
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("App")
             .to_string();
 
-        let icon_type = detect_icon_type(&name, &target_path);
-        let id = detect_app_id(&name, &target_path);
+        let target_low = target_path.to_ascii_lowercase();
+        let is_browser_proxy = target_low.ends_with("\\msedge_proxy.exe")
+            || target_low == "msedge_proxy.exe"
+            || target_low.ends_with("\\chrome_proxy.exe")
+            || target_low == "chrome_proxy.exe";
+        let pwa_key = extract_pwa_identity_key(&target_path, aumid.as_deref(), &arguments);
+        let is_pwa_shortcut = pwa_key.is_some() || is_browser_proxy;
+
+        let icon_type = if is_pwa_shortcut {
+            detect_icon_type(&name, "")
+        } else {
+            detect_icon_type(&name, &target_path)
+        };
+        let id = if is_pwa_shortcut {
+            let token = pwa_key
+                .as_deref()
+                .map(|k| k.strip_prefix("crx:").unwrap_or(k))
+                .unwrap_or(&name);
+            format!("pwa_{}", sanitize_pwa_id_token(token))
+        } else {
+            detect_app_id(&name, &target_path)
+        };
 
         // Fallback for explorer if target path is empty in shell link
         if (id == "explorer" || name.to_lowercase().contains("explorer")) && target_path.is_empty() {
             target_path = "C:\\Windows\\explorer.exe".to_string();
         }
+
+        let mut icon_loc_buf = [0u16; MAX_PATH as usize];
+        let mut icon_loc_idx: i32 = 0;
+        let icon_loc_path = if shell_link
+            .GetIconLocation(&mut icon_loc_buf, &mut icon_loc_idx)
+            .is_ok()
+        {
+            let raw = String::from_utf16_lossy(&icon_loc_buf)
+                .trim_matches('\0')
+                .trim()
+                .to_string();
+            expand_env_vars_simple(&raw)
+        } else {
+            String::new()
+        };
 
         let lnk_str = lnk_path.to_string_lossy().to_string();
         let icon_lookup = |path: &str| {
@@ -1300,13 +1940,54 @@ pub(crate) fn resolve_shortcut_with_options(
             }
         };
 
-        // For File Explorer shortcut, extract from .lnk first so Windows 11 modern folder icon is used
-        let icon_base64 = if id == "explorer" {
-            icon_lookup(&lnk_str).or_else(|| icon_lookup(&target_path))
-        } else if !target_path.is_empty() && Path::new(&target_path).exists() {
-            icon_lookup(&target_path).or_else(|| icon_lookup(&lnk_str))
+        let custom_loc_icon = || -> Option<String> {
+            if !extract_icon || icon_loc_path.is_empty() || !Path::new(&icon_loc_path).is_file() {
+                return None;
+            }
+            if icon_loc_idx != 0 {
+                let key = format!("{}#{}", icon_loc_path, icon_loc_idx);
+                if let Some(cached) = get_cached_icon_only(&key) {
+                    return Some(cached);
+                }
+                let extracted = extract_icon_from_location(&icon_loc_path, icon_loc_idx);
+                if let Some(ref b64) = extracted {
+                    insert_cached_icon(&key, b64.clone());
+                }
+                extracted
+            } else {
+                get_cached_or_extract_icon(&icon_loc_path)
+            }
+        };
+
+        let aumid_shell_icon = || -> Option<String> {
+            let a = aumid.as_deref().filter(|s| !s.trim().is_empty())?;
+            let shell_uri = format!("shell:AppsFolder\\{}", a.trim());
+            icon_lookup(&shell_uri)
+        };
+
+        // For File Explorer and browser PWA shortcuts, extract from .lnk first so the custom PWA/modern icon is used
+        let icon_base64 = if id == "explorer" || is_pwa_shortcut {
+            icon_lookup(&lnk_str)
+                .or_else(custom_loc_icon)
+                .or_else(|| icon_lookup(&target_path))
+                .or_else(aumid_shell_icon)
+        } else if !icon_loc_path.is_empty()
+            && icon_loc_path.to_ascii_lowercase().ends_with(".ico")
+            && Path::new(&icon_loc_path).is_file()
+        {
+            custom_loc_icon()
+                .or_else(|| icon_lookup(&lnk_str))
+                .or_else(|| icon_lookup(&target_path))
+                .or_else(aumid_shell_icon)
+        } else if !target_path.is_empty() && Path::new(&target_path).is_file() {
+            icon_lookup(&target_path)
+                .or_else(custom_loc_icon)
+                .or_else(|| icon_lookup(&lnk_str))
+                .or_else(aumid_shell_icon)
         } else {
             icon_lookup(&lnk_str)
+                .or_else(custom_loc_icon)
+                .or_else(aumid_shell_icon)
         };
 
         Some(WindowsPinnedApp {
@@ -1317,17 +1998,155 @@ pub(crate) fn resolve_shortcut_with_options(
             icon_base64,
             icon_type,
             lnk_path: lnk_str,
+            aumid,
         })
     }
 }
 
-struct PinnedAppsCache {
+fn expand_env_vars_simple(raw: &str) -> String {
+    if !raw.contains('%') {
+        return raw.to_string();
+    }
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(start) = rest.find('%') {
+        out.push_str(&rest[..start]);
+        let after_start = &rest[start + 1..];
+        if let Some(end) = after_start.find('%') {
+            let var_name = &after_start[..end];
+            if !var_name.is_empty() {
+                if let Ok(val) = std::env::var(var_name) {
+                    out.push_str(&val);
+                    rest = &after_start[end + 1..];
+                    continue;
+                }
+            }
+            out.push('%');
+            out.push_str(var_name);
+            out.push('%');
+            rest = &after_start[end + 1..];
+        } else {
+            out.push_str(&rest[start..]);
+            rest = "";
+            break;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PinnedAppsFingerprint {
     dir_mtime: Option<SystemTime>,
+    lnk_entries_hash: u64,
     taskband_write_time: Option<u64>,
+    favorites_hash: u64,
+}
+
+struct PinnedAppsCache {
+    fingerprint: PinnedAppsFingerprint,
+    cached_at: Instant,
+    has_missing_icons: bool,
     apps: Vec<WindowsPinnedApp>,
 }
 
 static PINNED_APPS_CACHE: OnceLock<Mutex<Option<PinnedAppsCache>>> = OnceLock::new();
+
+fn fnv1a_update(mut hash: u64, bytes: &[u8]) -> u64 {
+    for &b in bytes {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+fn read_taskband_favorites_hash() -> u64 {
+    use winreg::enums::HKEY_CURRENT_USER;
+    use winreg::RegKey;
+
+    let mut hash: u64 = 0xcbf29ce484222325;
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let Ok(key) = hkcu.open_subkey("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Taskband") else {
+        return hash;
+    };
+    if let Ok(val) = key.get_raw_value("Favorites") {
+        hash = fnv1a_update(hash, &val.bytes);
+    }
+    hash = fnv1a_update(hash, b"|res|");
+    if let Ok(val) = key.get_raw_value("FavoritesResolve") {
+        hash = fnv1a_update(hash, &val.bytes);
+    }
+    if let Ok(changes) = key.get_value::<u32, _>("FavoritesChanges") {
+        hash = fnv1a_update(hash, &changes.to_le_bytes());
+    }
+    hash
+}
+
+fn hash_pinned_dir_lnks(pinned_dir: &Path) -> u64 {
+    let mut entries_meta: Vec<(String, u64, u128)> = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(pinned_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.eq_ignore_ascii_case("lnk"))
+                != Some(true)
+            {
+                continue;
+            }
+            let fname = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let (len, mtime_ns) = entry
+                .metadata()
+                .map(|m| {
+                    let ns = m
+                        .modified()
+                        .ok()
+                        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                        .map(|d| d.as_nanos())
+                        .unwrap_or(0);
+                    (m.len(), ns)
+                })
+                .unwrap_or((0, 0));
+            entries_meta.push((fname, len, mtime_ns));
+        }
+    }
+    entries_meta.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for (fname, len, mtime_ns) in entries_meta {
+        hash = fnv1a_update(hash, fname.as_bytes());
+        hash = fnv1a_update(hash, &len.to_le_bytes());
+        hash = fnv1a_update(hash, &mtime_ns.to_le_bytes());
+    }
+    hash
+}
+
+fn invalidate_pinned_icon_cache_entries(pinned_dir: &Path) {
+    let Some(cache) = ICON_CACHE.get() else {
+        return;
+    };
+    let pinned_prefix = pinned_dir.to_string_lossy().to_ascii_lowercase();
+    if let Ok(mut guard) = cache.lock() {
+        let stale_keys: Vec<String> = guard
+            .map
+            .keys()
+            .filter(|k| {
+                let low = k.to_ascii_lowercase();
+                low.starts_with(&pinned_prefix) || low.starts_with("shell:appsfolder\\")
+            })
+            .cloned()
+            .collect();
+        let g = &mut *guard;
+        for k in stale_keys {
+            g.map.remove(&k);
+        }
+        g.order.retain(|k| g.map.contains_key(k));
+    }
+}
 
 fn get_taskband_last_write_time() -> Option<u64> {
     use windows::Win32::System::Registry::{
@@ -1369,7 +2188,7 @@ fn get_taskband_last_write_time() -> Option<u64> {
     }
 }
 
-fn pinned_apps_dir_and_fingerprint() -> Option<(PathBuf, Option<SystemTime>, Option<u64>)> {
+fn pinned_apps_dir_and_fingerprint() -> Option<(PathBuf, PinnedAppsFingerprint)> {
     let appdata = std::env::var("APPDATA").ok()?;
     let pinned_dir = PathBuf::from(appdata)
         .join("Microsoft")
@@ -1378,17 +2197,24 @@ fn pinned_apps_dir_and_fingerprint() -> Option<(PathBuf, Option<SystemTime>, Opt
         .join("User Pinned")
         .join("TaskBar");
     let dir_mtime = std::fs::metadata(&pinned_dir).and_then(|m| m.modified()).ok();
+    let lnk_entries_hash = hash_pinned_dir_lnks(&pinned_dir);
     let taskband_write_time = get_taskband_last_write_time();
-    Some((pinned_dir, dir_mtime, taskband_write_time))
+    let favorites_hash = read_taskband_favorites_hash();
+    Some((
+        pinned_dir,
+        PinnedAppsFingerprint {
+            dir_mtime,
+            lnk_entries_hash,
+            taskband_write_time,
+            favorites_hash,
+        },
+    ))
 }
 
-fn has_pinned_apps_source_changed(
-    last_state: &mut Option<(Option<SystemTime>, Option<u64>)>,
-) -> bool {
-    let Some((_, dir_mtime, taskband_write_time)) = pinned_apps_dir_and_fingerprint() else {
+fn has_pinned_apps_source_changed(last_state: &mut Option<PinnedAppsFingerprint>) -> bool {
+    let Some((_, next)) = pinned_apps_dir_and_fingerprint() else {
         return false;
     };
-    let next = (dir_mtime, taskband_write_time);
     if last_state.as_ref() == Some(&next) {
         return false;
     }
@@ -1396,20 +2222,56 @@ fn has_pinned_apps_source_changed(
     true
 }
 
+fn push_unique_pinned_app(
+    apps: &mut Vec<WindowsPinnedApp>,
+    used_sources: &mut std::collections::HashSet<String>,
+    used_ids: &mut std::collections::HashSet<String>,
+    mut app: WindowsPinnedApp,
+    source_key: String,
+    disambig_hint: &str,
+) {
+    if !used_sources.insert(source_key) {
+        return;
+    }
+    if !used_ids.insert(app.id.clone()) {
+        let suffix = sanitize_pwa_id_token(disambig_hint);
+        let mut candidate = format!("{}_{}", app.id, suffix);
+        let mut n = 2usize;
+        while !used_ids.insert(candidate.clone()) {
+            candidate = format!("{}_{}_{}", app.id, suffix, n);
+            n += 1;
+        }
+        app.id = candidate;
+    }
+    apps.push(app);
+}
+
 /// Retrieves list of pinned apps from Windows Taskbar in exact user order
 /// (combines HKCU\...\Explorer\Taskband Favorites order + UWP apps + User Pinned\TaskBar .lnk files)
 pub fn get_taskbar_pinned_apps() -> Vec<WindowsPinnedApp> {
-    let Some((pinned_dir, dir_mtime, taskband_write_time)) = pinned_apps_dir_and_fingerprint() else {
+    let Some((pinned_dir, fingerprint)) = pinned_apps_dir_and_fingerprint() else {
         return Vec::new();
     };
 
     let cache_mutex = PINNED_APPS_CACHE.get_or_init(|| Mutex::new(None));
+    let mut source_changed = false;
     if let Ok(guard) = cache_mutex.lock() {
         if let Some(cached) = guard.as_ref() {
-            if cached.dir_mtime == dir_mtime && cached.taskband_write_time == taskband_write_time {
-                return cached.apps.clone();
+            if cached.fingerprint == fingerprint {
+                // Retry periodically only if a previously scanned app had a missing icon (e.g. Store install still settling).
+                let retry_missing =
+                    cached.has_missing_icons && cached.cached_at.elapsed() >= Duration::from_secs(15);
+                if !retry_missing {
+                    return cached.apps.clone();
+                }
+            } else {
+                source_changed = true;
             }
         }
+    }
+
+    if source_changed {
+        invalidate_pinned_icon_cache_entries(&pinned_dir);
     }
 
     let mut lnk_map: HashMap<String, PathBuf> = HashMap::new();
@@ -1417,7 +2279,12 @@ pub fn get_taskbar_pinned_apps() -> Vec<WindowsPinnedApp> {
         if let Ok(entries) = std::fs::read_dir(&pinned_dir) {
             for entry in entries.flatten() {
                 let path = entry.path();
-                if path.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("lnk")) == Some(true) {
+                if path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| e.eq_ignore_ascii_case("lnk"))
+                    == Some(true)
+                {
                     if let Some(fname) = path.file_name().and_then(|n| n.to_str()) {
                         lnk_map.insert(fname.to_lowercase(), path);
                     }
@@ -1427,6 +2294,7 @@ pub fn get_taskbar_pinned_apps() -> Vec<WindowsPinnedApp> {
     }
 
     let mut apps = Vec::new();
+    let mut used_sources = std::collections::HashSet::new();
     let mut used_ids = std::collections::HashSet::new();
 
     // 1. Follow exact order from Windows Taskband registry Favorites
@@ -1436,17 +2304,35 @@ pub fn get_taskbar_pinned_apps() -> Vec<WindowsPinnedApp> {
                 let key = fname.to_lowercase();
                 if let Some(path) = lnk_map.remove(&key) {
                     if let Some(app) = resolve_shortcut(&path) {
-                        if used_ids.insert(app.id.clone()) {
-                            apps.push(app);
-                        }
+                        let source_key = format!("lnk:{}", app.lnk_path.to_ascii_lowercase());
+                        push_unique_pinned_app(
+                            &mut apps,
+                            &mut used_sources,
+                            &mut used_ids,
+                            app,
+                            source_key,
+                            &fname,
+                        );
                     }
                 }
             }
             TaskbandEntry::UwpAumid(aumid) => {
                 if let Some(app) = resolve_uwp_pinned_app(&aumid) {
-                    if used_ids.insert(app.id.clone()) {
-                        apps.push(app);
-                    }
+                    let source_key = format!(
+                        "uwp:{}",
+                        app.aumid
+                            .as_deref()
+                            .unwrap_or(&aumid)
+                            .to_ascii_lowercase()
+                    );
+                    push_unique_pinned_app(
+                        &mut apps,
+                        &mut used_sources,
+                        &mut used_ids,
+                        app,
+                        source_key,
+                        &aumid,
+                    );
                 }
             }
         }
@@ -1457,16 +2343,31 @@ pub fn get_taskbar_pinned_apps() -> Vec<WindowsPinnedApp> {
     remaining.sort();
     for path in remaining {
         if let Some(app) = resolve_shortcut(&path) {
-            if used_ids.insert(app.id.clone()) {
-                apps.push(app);
-            }
+            let hint = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("app");
+            let source_key = format!("lnk:{}", app.lnk_path.to_ascii_lowercase());
+            push_unique_pinned_app(
+                &mut apps,
+                &mut used_sources,
+                &mut used_ids,
+                app,
+                source_key,
+                hint,
+            );
         }
     }
 
+    let has_missing_icons = apps
+        .iter()
+        .any(|a| a.icon_base64.as_deref().map_or(true, str::is_empty));
+
     if let Ok(mut guard) = cache_mutex.lock() {
         *guard = Some(PinnedAppsCache {
-            dir_mtime,
-            taskband_write_time,
+            fingerprint,
+            cached_at: Instant::now(),
+            has_missing_icons,
             apps: apps.clone(),
         });
     }
@@ -1476,7 +2377,7 @@ pub fn get_taskbar_pinned_apps() -> Vec<WindowsPinnedApp> {
 
 static WATCHER_RUNNING: AtomicBool = AtomicBool::new(false);
 
-/// Starts background watcher thread to auto-sync Windows Taskbar pinned apps to frontend
+/// Starts background watcher thread to auto-sync Windows Taskbar pinned apps to frontend & native C++ dock
 pub fn start_pinned_apps_watcher(app_handle: AppHandle) {
     if WATCHER_RUNNING.swap(true, Ordering::SeqCst) {
         return;
@@ -1484,10 +2385,10 @@ pub fn start_pinned_apps_watcher(app_handle: AppHandle) {
 
     std::thread::spawn(move || {
         let mut last_apps: Vec<WindowsPinnedApp> = Vec::new();
-        let mut last_source_state: Option<(Option<SystemTime>, Option<u64>)> = None;
+        let mut last_source_state: Option<PinnedAppsFingerprint> = None;
 
         loop {
-            std::thread::sleep(Duration::from_millis(1500));
+            std::thread::sleep(Duration::from_millis(1200));
             if crate::standby_window::is_deep_eco_active() {
                 continue;
             }
@@ -1500,6 +2401,7 @@ pub fn start_pinned_apps_watcher(app_handle: AppHandle) {
             if current_apps != last_apps {
                 last_apps = current_apps.clone();
                 let _ = app_handle.emit("gili://windows-pinned-apps-updated", &current_apps);
+                crate::taskbar_native_feeder::trigger_immediate_refresh();
             }
         }
     });
@@ -1832,7 +2734,7 @@ fn extract_pfn_from_pkg_dir_name(pkg_dir_name: &str) -> Option<String> {
     None
 }
 
-fn resolve_uwp_package_from_exe_path(path: &str) -> Option<(String, bool)> {
+pub(crate) fn resolve_uwp_package_from_exe_path(path: &str) -> Option<(String, bool)> {
     let path_obj = Path::new(path);
     let exe_file_name = path_obj
         .extension()
@@ -2608,5 +3510,90 @@ mod tests {
             r"C:\Windows\System32\..\System32\cmd.exe",
             false
         ));
+    }
+
+    #[test]
+    fn test_manifest_logo_extraction_uwp_dir_guard_and_unique_pinned_ids() {
+        let sandbox = unique_temp_dir("uwp_logo_and_ids");
+        let pkg_dir = sandbox.join("WindowsApps").join("DTSInc.DTSSoundUnbound_1.0.0.0_x64__t5j2fzbtdg37r");
+        let assets_sub = pkg_dir.join("Assets").join("Logos");
+        std::fs::create_dir_all(&assets_sub).unwrap();
+        std::fs::write(
+            pkg_dir.join("AppxManifest.xml"),
+            r#"<Package>
+                <Properties><Logo>Assets\StoreLogo.png</Logo></Properties>
+                <Applications>
+                  <Application Id="App">
+                    <uap:VisualElements Square44x44Logo="Assets\Logos\DTSAppList.png" Square150x150Logo="Assets\Logos\Tile.png" />
+                  </Application>
+                </Applications>
+            </Package>"#,
+        )
+        .unwrap();
+
+        let logos = super::parse_appx_manifest_logo_rel_paths(&pkg_dir);
+        assert_eq!(logos.first().map(String::as_str), Some(r"Assets\Logos\DTSAppList.png"));
+        assert!(logos.iter().any(|l| l.eq_ignore_ascii_case(r"Assets\StoreLogo.png")));
+
+        // Package folder under WindowsApps must be flagged as a UWP directory so SHGetFileInfoW never yields a folder icon
+        assert!(super::is_uwp_package_directory(&pkg_dir.to_string_lossy()));
+
+        // A valid 1x1 PNG declared by AppxManifest.xml must be extracted even when called with package_root dir directly
+        let tiny_png = image::RgbaImage::from_pixel(4, 4, image::Rgba([20, 140, 255, 255]));
+        tiny_png
+            .save(assets_sub.join("DTSAppList.targetsize-64_altform-unplated.png"))
+            .unwrap();
+        let extracted = super::extract_uwp_package_png(&pkg_dir.to_string_lossy());
+        assert!(
+            extracted
+                .as_deref()
+                .is_some_and(|s| s.starts_with("data:image/png;base64,"))
+        );
+
+        // Two distinct pinned apps with colliding detect_app_id ("terminal") must BOTH be kept with unique IDs
+        let mut apps = Vec::new();
+        let mut used_sources = std::collections::HashSet::new();
+        let mut used_ids = std::collections::HashSet::new();
+        let mk = |id: &str, name: &str, lnk: &str| super::WindowsPinnedApp {
+            id: id.into(),
+            name: name.into(),
+            target_path: String::new(),
+            arguments: String::new(),
+            icon_base64: None,
+            icon_type: None,
+            lnk_path: lnk.into(),
+            aumid: None,
+        };
+        super::push_unique_pinned_app(
+            &mut apps,
+            &mut used_sources,
+            &mut used_ids,
+            mk("terminal", "Windows Terminal", "shell:AppsFolder\\Microsoft.WindowsTerminal_8wekyb3d8bbwe!App"),
+            "uwp:microsoft.windowsterminal_8wekyb3d8bbwe!app".into(),
+            "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App",
+        );
+        super::push_unique_pinned_app(
+            &mut apps,
+            &mut used_sources,
+            &mut used_ids,
+            mk("terminal", "PowerShell", r"C:\TaskBar\PowerShell.lnk"),
+            r"lnk:c:\taskbar\powershell.lnk".into(),
+            "PowerShell",
+        );
+        // Exact same source must still deduplicate
+        super::push_unique_pinned_app(
+            &mut apps,
+            &mut used_sources,
+            &mut used_ids,
+            mk("terminal", "PowerShell", r"C:\TaskBar\PowerShell.lnk"),
+            r"lnk:c:\taskbar\powershell.lnk".into(),
+            "PowerShell",
+        );
+        assert_eq!(apps.len(), 2);
+        assert_eq!(apps[0].id, "terminal");
+        assert_ne!(apps[1].id, "terminal");
+        assert!(apps[1].id.starts_with("terminal_"));
+
+        let _ = std::fs::remove_dir_all(&sandbox);
     }
 }

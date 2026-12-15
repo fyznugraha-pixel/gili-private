@@ -8,6 +8,8 @@
 #include "layout/dock_layout.h"
 #include "notch/notch_geometry.h"
 #include "notch/notch_ipc.h"
+#include "notch/notch_ai_markdown.h"
+#include "notch/notch_tab_order.h"
 #include "standby/standby_ipc.h"
 #include "standby/standby_wheel_gesture.h"
 #include "notch/notch_media_types.h"
@@ -750,9 +752,103 @@ int main() {
         quick_todo_step_custom_picker(qc, 1, 0, true, &ref);
         EXPECT_TRUE(qc.custom_day_offset == 1 && qc.effective_due_badge() == "Tomorrow");
     }
+    // Suite 15: Notch Compact / Default / Large expanded tab sizing
+    {
+        using namespace gili;
+        EXPECT_NEAR(notch_expanded_content_scale(NotchSizePreset::Compact), 0.80f, 0.001f);
+        EXPECT_NEAR(notch_expanded_content_scale(NotchSizePreset::Default), 1.0f, 0.001f);
+        EXPECT_NEAR(notch_expanded_content_scale(NotchSizePreset::Large), 1.0f, 0.001f);
+
+        NotchConfig cfg{};
+        cfg.shape = NotchShape::Notch;
+        cfg.position = NotchPosition::Top;
+        cfg.ears_enabled = true;
+        cfg.tab_size_preset = NotchSizePreset::Compact;
+        float w = 0, h = 0, rb = 0, re = 0;
+        compute_notch_expanded_dimensions(cfg, w, h, rb, re);
+        EXPECT_NEAR(w, 544.0f, 0.01f);
+        EXPECT_NEAR(h, 221.0f, 0.01f);
+        EXPECT_NEAR(rb, 26.0f, 0.01f);
+        EXPECT_NEAR(re, 18.0f, 0.01f);
+
+        cfg.position = NotchPosition::Bottom;
+        compute_notch_expanded_dimensions(cfg, w, h, rb, re);
+        EXPECT_NEAR(w, 544.0f, 0.01f);
+        EXPECT_NEAR(h, 251.0f, 0.01f);
+
+        cfg.position = NotchPosition::Top;
+        cfg.tab_size_preset = NotchSizePreset::Default;
+        compute_notch_expanded_dimensions(cfg, w, h, rb, re);
+        EXPECT_NEAR(w, 680.0f, 0.01f);
+        EXPECT_NEAR(h, 276.0f, 0.01f);
+    }
+
+    // Suite 16: Native AI Chat tab registration & IPC parsing
+    {
+        using namespace gili;
+        EXPECT_TRUE(notch_tab_id_from_name("ai_chat") == kNotchAiChatTabId);
+        auto def_order = notch_default_tab_order();
+        EXPECT_TRUE(notch_tab_position(def_order, kNotchAiChatTabId) >= 0);
+
+        auto parsed = parse_json(
+            R"({"activeProvider":"openai","activeModelId":"gpt-4o-mini","activeModelLabel":"GPT-4o Mini","hasApiKey":true,"giliFreeAvailable":false,"usingGiliFree":false,"isStreaming":true,"availableModels":[{"provider":"openai","modelId":"gpt-4o-mini","label":"GPT-4o Mini","isFree":false}],"messages":[{"id":"u1","role":"user","content":"Hi"},{"id":"a1","role":"assistant","content":"Hello!","modelName":"GPT-4o Mini","isStreaming":true}]})"
+        );
+        EXPECT_TRUE(parsed.has_value());
+        NotchAiChatState ai{};
+        ai.input_text = "keep local draft";
+        apply_notch_ai_chat_json(*parsed, ai);
+        EXPECT_TRUE(ai.has_api_key && ai.is_streaming);
+        EXPECT_TRUE(ai.active_provider == "openai" && ai.active_model_id == "gpt-4o-mini");
+        EXPECT_TRUE(ai.available_models.size() == 1);
+        EXPECT_TRUE(ai.messages.size() == 2 && ai.messages[1].content == "Hello!");
+        EXPECT_TRUE(ai.input_text == "keep local draft");
+    }
+
+    // Suite 17: Native AI Block Markdown parser (headings, lists, code blocks, links, gili_action strip)
+    {
+        using namespace gili;
+        const std::string md =
+            "## Ringkasan\n"
+            "\n"
+            "Halo **dunia** dan *miring* serta `kode()` di [Gili](https://example.com).\n"
+            "\n"
+            "- Item pertama\n"
+            "  - Sub item\n"
+            "1. Langkah satu\n"
+            "\n"
+            "> Kutipan penting\n"
+            "\n"
+            "---\n"
+            "\n"
+            "```rust\n"
+            "let x = 42;\n"
+            "```\n"
+            "\n"
+            "```gili_action\n"
+            "{\"action\":\"add_todo\"}\n"
+            "```\n";
+        auto blocks = parse_ai_markdown_blocks(md);
+        EXPECT_TRUE(blocks.size() == 8);
+        EXPECT_TRUE(blocks[0].kind == AiMdBlockKind::Heading && blocks[0].heading_level == 2 && blocks[0].display_text == L"Ringkasan");
+        EXPECT_TRUE(blocks[1].kind == AiMdBlockKind::Paragraph && blocks[1].display_text.find(L"**") == std::wstring::npos);
+        bool saw_bold = false, saw_italic = false, saw_code = false, saw_link = false;
+        for (const auto& sp : blocks[1].spans) {
+            if (sp.bold) saw_bold = true;
+            if (sp.italic) saw_italic = true;
+            if (sp.code) saw_code = true;
+            if (sp.is_link && sp.href == "https://example.com") saw_link = true;
+        }
+        EXPECT_TRUE(saw_bold && saw_italic && saw_code && saw_link);
+        EXPECT_TRUE(blocks[2].kind == AiMdBlockKind::ListItem && blocks[2].list_indent == 0 && blocks[2].list_marker == L"\u2022");
+        EXPECT_TRUE(blocks[3].kind == AiMdBlockKind::ListItem && blocks[3].list_indent == 1);
+        EXPECT_TRUE(blocks[4].kind == AiMdBlockKind::ListItem && blocks[4].list_marker == L"1.");
+        EXPECT_TRUE(blocks[5].kind == AiMdBlockKind::Blockquote);
+        EXPECT_TRUE(blocks[6].kind == AiMdBlockKind::HorizontalRule);
+        EXPECT_TRUE(blocks[7].kind == AiMdBlockKind::CodeBlock && blocks[7].code_language == "rust" && blocks[7].raw_code_utf8 == "let x = 42;");
+    }
 
     if (g_failures == 0) {
-        std::printf("ALL C++ TASKBAR UNIT TESTS PASSED (14 suites)\n");
+        std::printf("ALL C++ TASKBAR UNIT TESTS PASSED (17 suites)\n");
         return 0;
     }
     std::fprintf(stderr, "FAILED %d assertions\n", g_failures);

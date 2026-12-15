@@ -48,6 +48,8 @@ void compute_notch_idle_dimensions(
     float& out_re
 );
 
+float notch_expanded_content_scale(NotchSizePreset preset);
+
 void compute_notch_expanded_dimensions(
     const NotchConfig& cfg,
     float& out_w,

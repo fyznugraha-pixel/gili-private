@@ -158,9 +158,9 @@ void draw_notch_todo_calendar_view(
 
     D2D1_COLOR_F fg = is_light ? D2D1::ColorF(0.06f, 0.09f, 0.16f, alpha) : D2D1::ColorF(1, 1, 1, alpha);
     D2D1_COLOR_F sub = is_light ? D2D1::ColorF(0.32f, 0.36f, 0.44f, alpha) : D2D1::ColorF(0.631f, 0.631f, 0.667f, alpha);
-    D2D1_COLOR_F card_c = is_light ? D2D1::ColorF(0, 0, 0, 0.055f * alpha) : D2D1::ColorF(0.063f, 0.063f, 0.082f, alpha);
-    D2D1_COLOR_F brd_c = is_light ? D2D1::ColorF(0, 0, 0, 0.12f * alpha) : D2D1::ColorF(0.118f, 0.118f, 0.145f, alpha);
-    D2D1_COLOR_F btn_c = is_light ? D2D1::ColorF(0, 0, 0, 0.075f * alpha) : D2D1::ColorF(0.090f, 0.090f, 0.110f, alpha);
+    D2D1_COLOR_F card_c = is_light ? D2D1::ColorF(0, 0, 0, 0.055f * alpha) : D2D1::ColorF(0.06f, 0.07f, 0.10f, 0.34f * alpha);
+    D2D1_COLOR_F brd_c = is_light ? D2D1::ColorF(0, 0, 0, 0.12f * alpha) : D2D1::ColorF(1, 1, 1, 0.14f * alpha);
+    D2D1_COLOR_F btn_c = is_light ? D2D1::ColorF(0, 0, 0, 0.075f * alpha) : D2D1::ColorF(1, 1, 1, 0.10f * alpha);
     D2D1_COLOR_F blue = D2D1::ColorF(0.22f, 0.51f, 0.96f, alpha);
     D2D1_COLOR_F blue_soft = D2D1::ColorF(0.22f, 0.51f, 0.96f, 0.16f * alpha);
 
@@ -274,8 +274,8 @@ void draw_notch_todo_calendar_view(
     // Time Row: [ Clock HH:MM ]  [-15m]  [+15m]
     {
         winrt::com_ptr<ID2D1SolidColorBrush> bg, brd;
-        dc->CreateSolidColorBrush(D2D1::ColorF(0.063f, 0.063f, 0.082f, alpha), bg.put());
-        dc->CreateSolidColorBrush(D2D1::ColorF(0.165f, 0.165f, 0.192f, alpha), brd.put());
+        dc->CreateSolidColorBrush(card_c, bg.put());
+        dc->CreateSolidColorBrush(brd_c, brd.put());
         if (bg) dc->FillRoundedRectangle(D2D1::RoundedRect(r.time_pill, 10.0f, 10.0f), bg.get());
         if (brd) dc->DrawRoundedRectangle(D2D1::RoundedRect(r.time_pill, 10.0f, 10.0f), brd.get(), 1.0f);
         float tcy = (r.time_pill.top + r.time_pill.bottom) * 0.5f;

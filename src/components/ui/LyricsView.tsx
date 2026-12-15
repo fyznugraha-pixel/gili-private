@@ -143,6 +143,19 @@ export const LyricsView = React.memo<LyricsViewProps>(({
     }
   }, [currentTime, isPlaying]);
 
+  // Reset selection and scroll when lyrics track changes (runs before sync loop so paused tracks still highlight active line)
+  useEffect(() => {
+    lastActiveIndexRef.current = -1;
+    setIsSelectMode(false);
+    setSelectedIndices([]);
+    if (!lyrics?.synced || !lyrics.lines.length) {
+      setActiveIndex(-1);
+      if (containerRef.current) {
+        containerRef.current.scrollTo({ top: 0 });
+      }
+    }
+  }, [lyrics]);
+
   // Low-CPU 100ms live sync loop
   useEffect(() => {
     if (!lyrics?.synced || !lyrics.lines.length) {
@@ -173,17 +186,6 @@ export const LyricsView = React.memo<LyricsViewProps>(({
     const intervalId = window.setInterval(tick, 100);
     return () => window.clearInterval(intervalId);
   }, [lyrics, isPlaying, offset]);
-
-  // Reset scroll when lyrics track changes
-  useEffect(() => {
-    lastActiveIndexRef.current = -1;
-    setActiveIndex(-1);
-    setIsSelectMode(false);
-    setSelectedIndices([]);
-    if (containerRef.current) {
-      containerRef.current.scrollTo({ top: 0 });
-    }
-  }, [lyrics]);
 
   // Auto-scroll when active line changes
   useEffect(() => {

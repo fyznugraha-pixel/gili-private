@@ -288,3 +288,44 @@ export function clearAllConversations(): void {
   setActiveConversationId(null);
 }
 
+export function mergeExternalConversations(
+  incoming: AiConversation[],
+  preferredActiveId?: string | null
+): boolean {
+  if (!Array.isArray(incoming) || incoming.length === 0) return false;
+  const list = loadRawConversations();
+  const byId = new Map<string, AiConversation>();
+  for (const conv of list) {
+    byId.set(conv.id, conv);
+  }
+
+  let changed = false;
+  for (const inc of incoming) {
+    if (!inc || !inc.id || !Array.isArray(inc.messages) || inc.messages.length === 0) continue;
+    const existing = byId.get(inc.id);
+    const shouldReplace =
+      !existing ||
+      inc.updatedAt > existing.updatedAt ||
+      (inc.updatedAt === existing.updatedAt && inc.messages.length > existing.messages.length);
+    if (shouldReplace) {
+      byId.set(inc.id, inc);
+      changed = true;
+    }
+  }
+
+  if (changed) {
+    const merged = [...byId.values()].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 30);
+    saveRawConversations(merged);
+  }
+  if (preferredActiveId && byId.has(preferredActiveId)) {
+    const cur = getActiveConversationId();
+    const curConv = cur ? byId.get(cur) : null;
+    const prefConv = byId.get(preferredActiveId);
+    if (!curConv || (prefConv && prefConv.updatedAt > curConv.updatedAt)) {
+      setActiveConversationId(preferredActiveId);
+      changed = true;
+    }
+  }
+  return changed;
+}
+

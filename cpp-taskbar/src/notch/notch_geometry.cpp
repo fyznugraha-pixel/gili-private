@@ -136,24 +136,24 @@ NotchIdleSpacing compute_notch_idle_spacing(const NotchConfig& cfg) {
     const bool is_large_preset = (cfg.idle_size_preset == NotchSizePreset::Large);
 
     if (cfg.idle_style == NotchIdleStyle::SplitWing) {
-        sp.slot_gap = is_compact_preset ? 7.0f : (is_large_preset ? 11.0f : 9.0f);
-        sp.side_pad = is_compact_preset ? 9.0f : (is_large_preset ? 13.0f : 11.0f);
-        sp.wing_pad_x = 7.0f;
-        sp.min_width = is_compact_preset ? 104.0f : (is_large_preset ? 128.0f : 114.0f);
+        sp.slot_gap = is_compact_preset ? 6.0f : (is_large_preset ? 11.0f : 9.0f);
+        sp.side_pad = is_compact_preset ? 8.0f : (is_large_preset ? 13.0f : 11.0f);
+        sp.wing_pad_x = is_compact_preset ? 6.0f : 7.0f;
+        sp.min_width = is_compact_preset ? 96.0f : (is_large_preset ? 128.0f : 114.0f);
     } else if (cfg.idle_style == NotchIdleStyle::CompactBadge) {
-        sp.slot_gap = is_compact_preset ? 8.0f : (is_large_preset ? 12.0f : 10.0f);
-        sp.side_pad = is_compact_preset ? 12.0f : (is_large_preset ? 17.0f : 14.0f);
+        sp.slot_gap = is_compact_preset ? 7.0f : (is_large_preset ? 12.0f : 10.0f);
+        sp.side_pad = is_compact_preset ? 10.0f : (is_large_preset ? 17.0f : 14.0f);
         sp.wing_pad_x = 0.0f;
-        sp.min_width = is_compact_preset ? 92.0f : (is_large_preset ? 116.0f : 102.0f);
+        sp.min_width = is_compact_preset ? 86.0f : (is_large_preset ? 116.0f : 102.0f);
     } else {
-        sp.slot_gap = is_compact_preset ? 9.0f : (is_large_preset ? 14.0f : 11.0f);
-        sp.side_pad = is_compact_preset ? 13.0f : (is_large_preset ? 19.0f : 16.0f);
+        sp.slot_gap = is_compact_preset ? 7.5f : (is_large_preset ? 14.0f : 11.0f);
+        sp.side_pad = is_compact_preset ? 11.0f : (is_large_preset ? 19.0f : 16.0f);
         sp.wing_pad_x = 0.0f;
-        sp.min_width = is_compact_preset ? 100.0f : (is_large_preset ? 126.0f : 112.0f);
+        sp.min_width = is_compact_preset ? 92.0f : (is_large_preset ? 126.0f : 112.0f);
     }
 
     float base_h = (cfg.shape == NotchShape::Island) ? 32.0f : 30.0f;
-    if (is_compact_preset) sp.height = base_h - 2.0f;
+    if (is_compact_preset) sp.height = base_h - 3.0f;
     else if (is_large_preset) sp.height = base_h + 4.0f;
     else sp.height = base_h;
     return sp;
@@ -273,12 +273,13 @@ void compute_notch_idle_dimensions(
     }
 
     if (state.pomodoro_active) content_w += 22.0f;
+    if (state.ai_thinking) content_w += (drawn > 0 ? 20.0f : 14.0f);
 
     float total_w = sp.side_pad * 2.0f + content_w;
     out_w = std::round(std::max(sp.min_width, total_w));
     out_h = std::round(sp.height);
 
-    float scale = (cfg.idle_size_preset == NotchSizePreset::Compact) ? 0.94f
+    float scale = (cfg.idle_size_preset == NotchSizePreset::Compact) ? 0.88f
         : (cfg.idle_size_preset == NotchSizePreset::Large ? 1.08f : 1.0f);
     if (cfg.shape == NotchShape::Island) {
         out_rb = out_h * 0.5f;
@@ -289,6 +290,10 @@ void compute_notch_idle_dimensions(
     }
 }
 
+float notch_expanded_content_scale(NotchSizePreset preset) {
+    return (preset == NotchSizePreset::Compact) ? 0.80f : 1.0f;
+}
+
 void compute_notch_expanded_dimensions(
     const NotchConfig& cfg,
     float& out_w,
@@ -296,14 +301,21 @@ void compute_notch_expanded_dimensions(
     float& out_rb,
     float& out_re
 ) {
-    // Exact 1:1 dimensions from src/App.tsx (lyricsExpandedWidth x unifiedTabHeight)
+    // Slim 20px collapsed bottom bezel (keeps identical 180px logical content height; expands +26px when navbar is hovered)
+    float base_h = is_bottom_notch_position(cfg.position) ? 314.0f : 276.0f;
+    if (cfg.tab_size_preset == NotchSizePreset::Compact) {
+        float s = notch_expanded_content_scale(cfg.tab_size_preset);
+        out_w = std::round(680.0f * s);
+        out_h = std::round(base_h * s);
+        out_rb = std::round(32.0f * s);
+        out_re = (cfg.shape == NotchShape::Island || !cfg.ears_enabled) ? 0.0f : std::round(22.0f * s);
+        return;
+    }
+
     float base_w = 680.0f;
     float h_mult = 1.0f;
-    if (cfg.tab_size_preset == NotchSizePreset::Compact) { base_w = 652.0f; }
-    else if (cfg.tab_size_preset == NotchSizePreset::Large) { base_w = 740.0f; h_mult = 1.06f; }
+    if (cfg.tab_size_preset == NotchSizePreset::Large) { base_w = 740.0f; h_mult = 1.06f; }
 
-    // Slim 20px collapsed bottom bezel (keeps identical 180px content height; expands +26px when navbar is hovered)
-    float base_h = is_bottom_notch_position(cfg.position) ? 314.0f : 276.0f;
     out_w = std::round(base_w);
     out_h = std::round(base_h * h_mult);
     out_rb = 32.0f;

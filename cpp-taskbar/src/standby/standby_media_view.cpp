@@ -329,10 +329,25 @@ void draw_standby_media_screen(
             dc->FillRectangle(full, base_br.get());
         }
         if (blurred_bg_bmp && !in.deep_eco) {
-            float pad_x = in.width * 0.05f;
-            float pad_y = in.height * 0.05f;
-            dc->DrawBitmap(blurred_bg_bmp, D2D1::RectF(-pad_x, -pad_y, in.width + pad_x, in.height + pad_y),
-                0.55f * a, D2D1_INTERPOLATION_MODE_LINEAR);
+            // Preserve the artwork's native aspect ratio (object-fit: cover) so square/portrait covers never stretch horizontally
+            D2D1_SIZE_F bsz = blurred_bg_bmp->GetSize();
+            float bw = std::max(1.0f, bsz.width);
+            float bh = std::max(1.0f, bsz.height);
+            float target_w = in.width * 1.10f;
+            float target_h = in.height * 1.10f;
+            float scale = std::max(target_w / bw, target_h / bh);
+            float draw_w = bw * scale;
+            float draw_h = bh * scale;
+            float dx = (in.width - draw_w) * 0.5f;
+            float dy = (in.height - draw_h) * 0.5f;
+            dc->PushAxisAlignedClip(full, D2D1_ANTIALIAS_MODE_ALIASED);
+            dc->DrawBitmap(
+                blurred_bg_bmp,
+                D2D1::RectF(dx, dy, dx + draw_w, dy + draw_h),
+                0.55f * a,
+                D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC
+            );
+            dc->PopAxisAlignedClip();
         }
         // Dominant-color radial glow at (26%, 48%)
         D2D1_GRADIENT_STOP rstops[3]{};
@@ -421,12 +436,14 @@ void draw_standby_media_screen(
                 D2D1_EXTEND_MODE_CLAMP,
                 D2D1_INTERPOLATION_MODE_LINEAR
             );
+            float box_w = art_rc.right - art_rc.left;
+            float box_h = art_rc.bottom - art_rc.top;
+            float cover_scale = std::max(box_w / bmp_sz.width, box_h / bmp_sz.height);
+            float ox = art_rc.left + (box_w - bmp_sz.width * cover_scale) * 0.5f;
+            float oy = art_rc.top + (box_h - bmp_sz.height * cover_scale) * 0.5f;
             D2D1_BRUSH_PROPERTIES bp = D2D1::BrushProperties(
                 pal.night ? 0.52f * a : a,
-                D2D1::Matrix3x2F::Scale(
-                    (art_rc.right - art_rc.left) / bmp_sz.width,
-                    (art_rc.bottom - art_rc.top) / bmp_sz.height
-                ) * D2D1::Matrix3x2F::Translation(art_rc.left, art_rc.top)
+                D2D1::Matrix3x2F::Scale(cover_scale, cover_scale) * D2D1::Matrix3x2F::Translation(ox, oy)
             );
             if (SUCCEEDED(dc->CreateBitmapBrush(cover_bmp, &bbp, &bp, bbr.put())) && bbr) {
                 dc->FillRoundedRectangle(D2D1::RoundedRect(art_rc, art_rad, art_rad), bbr.get());

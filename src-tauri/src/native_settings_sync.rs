@@ -4,10 +4,16 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, Emitter};
+use tauri_plugin_store::StoreExt;
 
 static SETTINGS_CACHE: OnceLock<Mutex<Map<String, Value>>> = OnceLock::new();
+static SETTINGS_APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
 static SETTINGS_WRITE_LOCK: Mutex<()> = Mutex::new(());
 static SETTINGS_WRITE_SEQ: AtomicU64 = AtomicU64::new(0);
+
+pub fn set_settings_app_handle(app: AppHandle) {
+    let _ = SETTINGS_APP_HANDLE.set(app);
+}
 
 pub fn settings_json_path() -> PathBuf {
     if let Ok(appdata) = std::env::var("APPDATA") {
@@ -20,16 +26,42 @@ pub fn settings_json_path() -> PathBuf {
     std::env::temp_dir().join("gili_settings.json")
 }
 
-fn load_map_from_disk(path: &Path) -> Map<String, Value> {
-    fs::read_to_string(path)
-        .ok()
-        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-        .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default()
+fn try_load_map_from_disk(path: &Path) -> Option<Map<String, Value>> {
+    if !path.exists() {
+        return Some(Map::new());
+    }
+    for attempt in 0..4 {
+        if let Ok(raw) = fs::read_to_string(path) {
+            if raw.trim().is_empty() {
+                if attempt < 3 {
+                    std::thread::sleep(std::time::Duration::from_millis(15));
+                    continue;
+                }
+                return None;
+            }
+            if let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(&raw) {
+                return Some(obj);
+            }
+        }
+        if attempt < 3 {
+            std::thread::sleep(std::time::Duration::from_millis(15));
+        }
+    }
+    // File exists but remained unreadable/corrupt; back up before returning None so we don't silently wipe it.
+    if let Ok(meta) = fs::metadata(path) {
+        if meta.len() > 2 {
+            let bak = path.with_extension("json.corrupt.bak");
+            let _ = fs::copy(path, &bak);
+        }
+    }
+    None
 }
 
-fn save_map_to_disk(path: &Path, map: &Map<String, Value>) {
-    let _write_guard = SETTINGS_WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+fn load_map_from_disk(path: &Path) -> Map<String, Value> {
+    try_load_map_from_disk(path).unwrap_or_default()
+}
+
+fn save_map_to_disk_unlocked(path: &Path, map: &Map<String, Value>) {
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
     }
@@ -46,9 +78,18 @@ fn save_map_to_disk(path: &Path, map: &Map<String, Value>) {
             use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_REPLACE_EXISTING};
             let src_w: Vec<u16> = tmp.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
             let dst_w: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
-            let moved = unsafe {
-                MoveFileExW(PCWSTR(src_w.as_ptr()), PCWSTR(dst_w.as_ptr()), MOVEFILE_REPLACE_EXISTING).is_ok()
-            };
+            let mut moved = false;
+            for attempt in 0..4 {
+                moved = unsafe {
+                    MoveFileExW(PCWSTR(src_w.as_ptr()), PCWSTR(dst_w.as_ptr()), MOVEFILE_REPLACE_EXISTING).is_ok()
+                };
+                if moved {
+                    break;
+                }
+                if attempt < 3 {
+                    std::thread::sleep(std::time::Duration::from_millis(12));
+                }
+            }
             if !moved {
                 let _ = fs::remove_file(&tmp);
             }
@@ -60,6 +101,53 @@ fn save_map_to_disk(path: &Path, map: &Map<String, Value>) {
     }
 }
 
+fn persist_merged_settings(updated_keys: &[(String, Value)]) {
+    let _write_guard = SETTINGS_WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let path = settings_json_path();
+
+    // Pull any JS-written keys from tauri-plugin-store so Rust never clobbers store-only keys
+    // (e.g. opt_navbar_config), and push our updated keys back so plugin-store never clobbers Rust keys
+    // (e.g. gili_muted_notif_apps_v1, opt_tabs_preferences).
+    let plugin_store = SETTINGS_APP_HANDLE
+        .get()
+        .and_then(|app| app.store("settings.json").ok());
+
+    let merged = {
+        let mut guard = cache().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(ref st) = plugin_store {
+            for (k, v) in st.entries() {
+                if !updated_keys.iter().any(|(uk, _)| uk == &k) {
+                    guard.insert(k, v);
+                }
+            }
+        }
+        for (k, v) in updated_keys {
+            guard.insert(k.clone(), v.clone());
+        }
+        guard.clone()
+    };
+
+    if let Some(ref st) = plugin_store {
+        for (k, v) in updated_keys {
+            if st.get(k).as_ref() != Some(v) {
+                st.set(k.clone(), v.clone());
+            }
+        }
+    }
+
+    save_map_to_disk_unlocked(&path, &merged);
+}
+
+pub fn flush_settings_to_disk() {
+    persist_merged_settings(&[]);
+}
+
+#[tauri::command]
+pub fn flush_all_settings() -> bool {
+    flush_settings_to_disk();
+    true
+}
+
 fn cache() -> &'static Mutex<Map<String, Value>> {
     SETTINGS_CACHE.get_or_init(|| Mutex::new(load_map_from_disk(&settings_json_path())))
 }
@@ -69,10 +157,13 @@ pub fn get_cached_settings_snapshot() -> Map<String, Value> {
 }
 
 pub fn reload_settings_from_disk() -> Map<String, Value> {
-    let loaded = load_map_from_disk(&settings_json_path());
-    let mut guard = cache().lock().unwrap_or_else(|e| e.into_inner());
-    *guard = loaded.clone();
-    loaded
+    if let Some(loaded) = try_load_map_from_disk(&settings_json_path()) {
+        let mut guard = cache().lock().unwrap_or_else(|e| e.into_inner());
+        *guard = loaded.clone();
+        loaded
+    } else {
+        cache().lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
 }
 
 pub fn get_setting(key: &str) -> Option<Value> {
@@ -93,23 +184,17 @@ pub fn get_setting_str(key: &str, default: &str) -> String {
 pub fn get_notif_duration_ms() -> u64 {
     let sec = get_setting("opt_notif_time")
         .and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|s| s.parse::<f64>().ok())))
-        .unwrap_or(4.5)
+        .unwrap_or(3.0)
         .clamp(2.0, 15.0);
     (sec * 1000.0).round() as u64
 }
 
 pub fn set_setting_in_cache(key: &str, value: Value, persist_disk: bool) {
-    let snapshot = {
+    if persist_disk {
+        persist_merged_settings(&[(key.to_string(), value)]);
+    } else {
         let mut guard = cache().lock().unwrap_or_else(|e| e.into_inner());
         guard.insert(key.to_string(), value);
-        if persist_disk {
-            Some(guard.clone())
-        } else {
-            None
-        }
-    };
-    if let Some(map) = snapshot {
-        save_map_to_disk(&settings_json_path(), &map);
     }
 }
 
@@ -148,7 +233,7 @@ pub fn is_auto_compact_maximized_only() -> bool {
 }
 
 pub fn notif_sound_choice() -> String {
-    get_setting_str("opt_notif_sound", "default")
+    get_setting_str("opt_notif_sound", "glass")
 }
 
 pub fn show_greeting_enabled() -> bool {
@@ -158,16 +243,16 @@ pub fn show_greeting_enabled() -> bool {
 pub fn build_greeting_parts() -> (String, String, bool) {
     let mode = get_setting_str("greeting_name_mode", "windows");
     let custom = get_setting_str("custom_greeting_name", "");
-    let raw_name = if mode.eq_ignore_ascii_case("custom") && !custom.trim().is_empty() {
+    let display_name = if mode.eq_ignore_ascii_case("custom") && !custom.trim().is_empty() {
         custom.trim().to_string()
     } else {
-        std::env::var("USERNAME").unwrap_or_else(|_| "User".to_string())
+        let raw_user = std::env::var("USERNAME").unwrap_or_else(|_| "User".to_string());
+        raw_user
+            .split_whitespace()
+            .next()
+            .unwrap_or("User")
+            .to_string()
     };
-    let first = raw_name
-        .split_whitespace()
-        .next()
-        .unwrap_or("User")
-        .to_string();
 
     let st = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
     let hour = st.wHour;
@@ -182,7 +267,7 @@ pub fn build_greeting_parts() -> (String, String, bool) {
         (if is_id { "Selamat Malam!" } else { "Good Night!" }, true)
     };
     let prefix = if is_id { "Hai" } else { "Hi" };
-    (format!("{}, {}", prefix, first), body.to_string(), is_night)
+    (format!("{}, {}", prefix, display_name), body.to_string(), is_night)
 }
 
 pub fn build_notch_config_from_settings(
@@ -226,33 +311,33 @@ pub fn build_notch_config_from_settings(
         out.insert("shape".into(), Value::String(norm.to_string()));
     }
     if settings.contains_key("opt_idle_style") || !out.contains_key("idleStyle") {
-        out.insert("idleStyle".into(), Value::String(str_or("opt_idle_style", "minimal")));
+        out.insert("idleStyle".into(), Value::String(str_or("opt_idle_style", "duotone")));
     }
     if settings.contains_key("opt_theme") || !out.contains_key("themeMode") {
         out.insert("themeMode".into(), Value::String(str_or("opt_theme", "dark")));
     }
 
     let opacity = if settings.contains_key("opt_opacity") {
-        f64_or("opt_opacity", 76.0)
+        f64_or("opt_opacity", 1.0)
     } else {
-        out.get("opacity").and_then(|v| v.as_f64()).unwrap_or(76.0)
+        out.get("opacity").and_then(|v| v.as_f64()).unwrap_or(1.0)
     };
     let blur = if settings.contains_key("opt_blur") {
-        f64_or("opt_blur", 24.0)
+        f64_or("opt_blur", 0.0)
     } else {
-        out.get("blur").and_then(|v| v.as_f64()).unwrap_or(24.0)
+        out.get("blur").and_then(|v| v.as_f64()).unwrap_or(0.0)
     };
     let opacity_pct = if opacity <= 1.05 {
         opacity * 100.0
     } else {
         opacity
     };
-    let surface_mode = if opacity_pct >= 95.0 && blur <= 2.0 {
+    let surface_mode = if opacity_pct >= 96.0 && blur <= 2.0 {
         "solid"
-    } else if opacity_pct <= 42.0 && blur <= 8.0 {
-        "clear"
-    } else {
+    } else if opacity_pct >= 66.0 {
         "glass"
+    } else {
+        "clear"
     };
     out.insert("opacity".into(), json!(opacity));
     out.insert("blur".into(), json!(blur));
@@ -268,13 +353,13 @@ pub fn build_notch_config_from_settings(
         out.insert("animSpeed".into(), Value::String(mapped.to_string()));
     }
     if settings.contains_key("opt_idle_size") || !out.contains_key("idleSize") {
-        out.insert("idleSize".into(), Value::String(str_or("opt_idle_size", "normal")));
+        out.insert("idleSize".into(), Value::String(str_or("opt_idle_size", "default")));
     }
     if settings.contains_key("opt_tab_size") || !out.contains_key("tabSize") {
-        out.insert("tabSize".into(), Value::String(str_or("opt_tab_size", "normal")));
+        out.insert("tabSize".into(), Value::String(str_or("opt_tab_size", "default")));
     }
     if settings.contains_key("opt_font_size") || !out.contains_key("fontSize") {
-        out.insert("fontSize".into(), Value::String(str_or("opt_font_size", "normal")));
+        out.insert("fontSize".into(), Value::String(str_or("opt_font_size", "default")));
     }
     if settings.contains_key("opt_ears") || !out.contains_key("earsEnabled") {
         out.insert("earsEnabled".into(), Value::Bool(bool_or("opt_ears", true)));
@@ -373,6 +458,7 @@ fn apply_tab_preferences(prefs: Option<&Value>, out: &mut Map<String, Value>) {
         let default_order: Vec<Value> = [
             "media_expanded",
             "quick_control",
+            "ai_chat",
             "todo",
             "mini_note",
             "drop_shelf",
@@ -625,19 +711,26 @@ pub fn mirror_native_notch_config_to_settings(payload: &Value) {
         push_if_changed(&mut map, &mut changed_keys, "opt_close_delay", sec);
     }
     if obj.contains_key("leftSlot") || obj.contains_key("centerSlot") || obj.contains_key("rightSlot") {
+        let norm_slot = |s: &str| -> String {
+            if s.eq_ignore_ascii_case("net_speed") {
+                "netspeed".to_string()
+            } else {
+                s.to_string()
+            }
+        };
         let mut layout = map
             .get("opt_idle_layout")
             .and_then(|v| v.as_object())
             .cloned()
             .unwrap_or_default();
         if let Some(l) = obj.get("leftSlot").and_then(|v| v.as_str()) {
-            layout.insert("left".to_string(), Value::String(l.to_string()));
+            layout.insert("left".to_string(), Value::String(norm_slot(l)));
         }
         if let Some(c) = obj.get("centerSlot").and_then(|v| v.as_str()) {
-            layout.insert("center".to_string(), Value::String(c.to_string()));
+            layout.insert("center".to_string(), Value::String(norm_slot(c)));
         }
         if let Some(r) = obj.get("rightSlot").and_then(|v| v.as_str()) {
-            layout.insert("right".to_string(), Value::String(r.to_string()));
+            layout.insert("right".to_string(), Value::String(norm_slot(r)));
         }
         push_if_changed(&mut map, &mut changed_keys, "opt_idle_layout", Value::Object(layout));
     }
@@ -667,11 +760,7 @@ pub fn mirror_native_notch_config_to_settings(payload: &Value) {
     }
 
     if !changed_keys.is_empty() {
-        {
-            let mut guard = cache().lock().unwrap_or_else(|e| e.into_inner());
-            *guard = map.clone();
-        }
-        save_map_to_disk(&settings_json_path(), &map);
+        persist_merged_settings(&changed_keys);
         let mut lang_changed_to: Option<String> = None;
         let mut units_changed = false;
         let mut city_changed = false;

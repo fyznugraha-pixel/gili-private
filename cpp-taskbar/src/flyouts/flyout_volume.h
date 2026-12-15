@@ -19,7 +19,9 @@ struct VolumeFlyoutState {
     bool mic_muted = false;
 };
 
-// Draws SoundOutputMixerView 1:1 (400x540) and returns max scroll offset in CSS px.
+void compute_volume_flyout_size(const VolumeFlyoutState& state, float& out_w, float& out_h);
+
+// Draws SoundOutputMixerView 1:1 and returns max scroll offset in CSS px.
 float draw_volume_flyout(
     FlyoutDrawCtx& ctx,
     VolumeFlyoutState& state,

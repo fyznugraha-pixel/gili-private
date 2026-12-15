@@ -9,6 +9,24 @@
 
 namespace gili {
 
+void compute_volume_flyout_size(const VolumeFlyoutState& state, float& out_w, float& out_h) {
+    out_w = 400.0f;
+    float content_h = 0.0f;
+    // Output devices section
+    content_h += 28.0f + (state.endpoints.empty() ? 48.0f : static_cast<float>(state.endpoints.size()) * 54.0f) + 8.0f;
+    // Input devices + mic volume slider
+    content_h += 28.0f + (state.input_endpoints.empty() ? 38.0f : static_cast<float>(state.input_endpoints.size()) * 52.0f) + 42.0f + 6.0f;
+    // Spatial sound (2 rows)
+    content_h += 28.0f + 92.0f + 8.0f;
+    // Volume mixer header + master volume slider
+    content_h += 34.0f + 44.0f;
+    // Per-app audio sessions
+    if (!state.sessions.empty()) {
+        content_h += 10.0f + static_cast<float>(state.sessions.size()) * 46.0f;
+    }
+    out_h = std::clamp(108.0f + content_h + 4.0f, 340.0f, 560.0f);
+}
+
 float draw_volume_flyout(
     FlyoutDrawCtx& ctx,
     VolumeFlyoutState& state,

@@ -1930,6 +1930,11 @@ pub fn analyze_widget_wallpaper_contrast(
     engine().analyze_style_contrast(&style, nx, ny, nw, nh)
 }
 
+static FRONTEND_MIRROR_HAD_TODOS: AtomicBool = AtomicBool::new(false);
+static FRONTEND_MIRROR_HAD_NOTES: AtomicBool = AtomicBool::new(false);
+static FRONTEND_MIRROR_HAD_SHELF: AtomicBool = AtomicBool::new(false);
+static FRONTEND_MIRROR_HAD_HABIT: AtomicBool = AtomicBool::new(false);
+
 #[tauri::command]
 pub fn sync_frontend_widget_mirror(mut mirror: FrontendMirrorSnapshot) {
     if mirror.language.trim().is_empty() {
@@ -1944,27 +1949,53 @@ pub fn sync_frontend_widget_mirror(mut mirror: FrontendMirrorSnapshot) {
             crate::native_settings_sync::get_setting_str("opt_sys_temp_unit", "celsius");
     }
     if let Some(prev) = engine().with_hub_read(|h| h.frontend.clone()) {
-        if mirror.todos.is_empty() && !prev.todos.is_empty() {
-            mirror.todos = prev.todos;
-        }
-        if mirror.mini_notes.is_empty() && !prev.mini_notes.is_empty() {
-            mirror.mini_notes = prev.mini_notes;
-        }
-        if mirror.shelf_files.is_empty() && !prev.shelf_files.is_empty() {
-            mirror.shelf_files = prev.shelf_files;
-        }
-        if mirror.habit_history.is_empty() && !prev.habit_history.is_empty() {
-            mirror.habit_history = prev.habit_history;
-            if mirror.habit_count == 0 {
-                mirror.habit_count = prev.habit_count;
+        if mirror.todos.is_empty() {
+            if !FRONTEND_MIRROR_HAD_TODOS.swap(false, Ordering::AcqRel) && !prev.todos.is_empty() {
+                mirror.todos = prev.todos;
             }
-            if mirror.habit_title.is_empty() {
-                mirror.habit_title = prev.habit_title;
-            }
-            if mirror.habit_last_checked.is_none() {
-                mirror.habit_last_checked = prev.habit_last_checked;
-            }
+        } else {
+            FRONTEND_MIRROR_HAD_TODOS.store(true, Ordering::Release);
         }
+
+        if mirror.mini_notes.is_empty() {
+            if !FRONTEND_MIRROR_HAD_NOTES.swap(false, Ordering::AcqRel)
+                && !prev.mini_notes.is_empty()
+            {
+                mirror.mini_notes = prev.mini_notes;
+            }
+        } else {
+            FRONTEND_MIRROR_HAD_NOTES.store(true, Ordering::Release);
+        }
+
+        if mirror.shelf_files.is_empty() {
+            if !FRONTEND_MIRROR_HAD_SHELF.swap(false, Ordering::AcqRel)
+                && !prev.shelf_files.is_empty()
+            {
+                mirror.shelf_files = prev.shelf_files;
+            }
+        } else {
+            FRONTEND_MIRROR_HAD_SHELF.store(true, Ordering::Release);
+        }
+
+        if mirror.habit_history.is_empty() {
+            if !FRONTEND_MIRROR_HAD_HABIT.swap(false, Ordering::AcqRel)
+                && !prev.habit_history.is_empty()
+            {
+                mirror.habit_history = prev.habit_history;
+                if mirror.habit_count == 0 {
+                    mirror.habit_count = prev.habit_count;
+                }
+                if mirror.habit_title.is_empty() {
+                    mirror.habit_title = prev.habit_title;
+                }
+                if mirror.habit_last_checked.is_none() {
+                    mirror.habit_last_checked = prev.habit_last_checked;
+                }
+            }
+        } else {
+            FRONTEND_MIRROR_HAD_HABIT.store(true, Ordering::Release);
+        }
+
         if mirror.custom_city_name.is_none() && prev.custom_city_name.is_some() {
             mirror.custom_city_name = prev.custom_city_name;
             mirror.custom_lat = prev.custom_lat;
@@ -3059,6 +3090,7 @@ mod click_routing_tests {
             ("storage_treemap", "folders"),
             ("site_status", "uptime"),
             ("github_status", "github"),
+            ("football_scores", "football_scores"),
         ];
         for (widget_type, expected_provider) in cases {
             assert_eq!(
@@ -3120,7 +3152,6 @@ mod click_routing_tests {
             "hijri_holidays",
             "quote_poster",
             "live_mascot",
-            "football_scores",
             "class_schedule",
             "habit_heatmap",
             "screen_time",

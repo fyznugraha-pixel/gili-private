@@ -194,21 +194,21 @@ void draw_notch_volume_mixer_panel(
     if (!dc || !dwrite || alpha <= 0.02f) return;
 
     D2D1_COLOR_F fg = is_light ? D2D1::ColorF(0.08f, 0.10f, 0.14f, alpha) : D2D1::ColorF(1, 1, 1, alpha);
-    D2D1_COLOR_F sub = is_light ? D2D1::ColorF(0.32f, 0.36f, 0.44f, alpha) : D2D1::ColorF(0.557f, 0.557f, 0.576f, alpha);
+    D2D1_COLOR_F sub = is_light ? D2D1::ColorF(0.32f, 0.36f, 0.44f, alpha) : D2D1::ColorF(1, 1, 1, 0.72f * alpha);
     D2D1_COLOR_F ios_blue = D2D1::ColorF(0.039f, 0.518f, 1.0f, alpha); // #0a84ff
     D2D1_COLOR_F blue = D2D1::ColorF(0.220f, 0.510f, 0.965f, alpha);   // #3882F6
-    D2D1_COLOR_F card_col = is_light ? D2D1::ColorF(0, 0, 0, 0.05f * alpha) : D2D1::ColorF(0.110f, 0.110f, 0.118f, 0.92f * alpha);
+    D2D1_COLOR_F card_col = is_light ? D2D1::ColorF(0, 0, 0, 0.05f * alpha) : D2D1::ColorF(0.06f, 0.07f, 0.10f, 0.34f * alpha);
 
     // 1. Audio Output Sub-View (1:1 AudioOutputPanel.tsx)
     if (st.show_output_view) {
         OutputRects orc = compute_output_rects(content_rect);
         winrt::com_ptr<ID2D1SolidColorBrush> back_bg, brd, card_bg, act_bg, blue_br, trk_br, btn_bg;
-        dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.06f * alpha) : D2D1::ColorF(0.09f, 0.09f, 0.11f, alpha), back_bg.put());
-        dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.12f * alpha) : D2D1::ColorF(1, 1, 1, 0.10f * alpha), brd.put());
+        dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.06f * alpha) : D2D1::ColorF(0.06f, 0.07f, 0.10f, 0.36f * alpha), back_bg.put());
+        dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.12f * alpha) : D2D1::ColorF(1, 1, 1, 0.14f * alpha), brd.put());
         dc->CreateSolidColorBrush(card_col, card_bg.put());
         dc->CreateSolidColorBrush(D2D1::ColorF(0.220f, 0.510f, 0.965f, 0.15f * alpha), act_bg.put());
         dc->CreateSolidColorBrush(blue, blue_br.put());
-        dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.14f * alpha) : D2D1::ColorF(0.165f, 0.165f, 0.192f, alpha), trk_br.put());
+        dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.14f * alpha) : D2D1::ColorF(1, 1, 1, 0.16f * alpha), trk_br.put());
         dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, (inter.hovered == NotchMixerHitZone::OutputTestSoundBtn ? 0.12f : 0.06f) * alpha) : D2D1::ColorF(1, 1, 1, (inter.hovered == NotchMixerHitZone::OutputTestSoundBtn ? 0.12f : 0.05f) * alpha), btn_bg.put());
 
         float bcx = (orc.btn_back.left + orc.btn_back.right) * 0.5f;
@@ -338,7 +338,7 @@ void draw_notch_volume_mixer_panel(
             factory->CreateStrokeStyle(dp, nullptr, 0, dashed.put());
         }
         winrt::com_ptr<ID2D1SolidColorBrush> dash_br;
-        dc->CreateSolidColorBrush(D2D1::ColorF(0.24f, 0.24f, 0.29f, alpha), dash_br.put());
+        dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.18f * alpha) : D2D1::ColorF(1, 1, 1, 0.22f * alpha), dash_br.put());
         if (dash_br) dc->DrawRoundedRectangle(D2D1::RoundedRect(add_c, 14.0f, 14.0f), dash_br.get(), 1.4f, dashed.get());
         float acx = (add_c.left + add_c.right) * 0.5f;
         if (btn_bg) dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(acx, add_c.top + 28.0f), 12.0f, 12.0f), btn_bg.get());
@@ -374,14 +374,14 @@ void draw_notch_volume_mixer_panel(
     // 2. Main Volume Mixer View (1:1 VolumeMixerPanel.tsx)
     MixerRects mr = compute_mixer_rects(content_rect);
     winrt::com_ptr<ID2D1SolidColorBrush> cap_bg, white_br, card_bg, card_hov, brd, ios_blue_br, trk_br, div_br;
-    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.12f * alpha) : D2D1::ColorF(0.173f, 0.173f, 0.180f, alpha), cap_bg.put());
-    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0.10f, 0.12f, 0.18f, alpha) : D2D1::ColorF(1, 1, 1, alpha), white_br.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.12f * alpha) : D2D1::ColorF(0.06f, 0.07f, 0.10f, 0.38f * alpha), cap_bg.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0.10f, 0.12f, 0.18f, alpha) : D2D1::ColorF(1, 1, 1, 0.92f * alpha), white_br.put());
     dc->CreateSolidColorBrush(card_col, card_bg.put());
-    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.09f * alpha) : D2D1::ColorF(1, 1, 1, 0.08f * alpha), card_hov.put());
-    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.12f * alpha) : D2D1::ColorF(1, 1, 1, 0.10f * alpha), brd.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.09f * alpha) : D2D1::ColorF(1, 1, 1, 0.12f * alpha), card_hov.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.12f * alpha) : D2D1::ColorF(1, 1, 1, 0.14f * alpha), brd.put());
     dc->CreateSolidColorBrush(ios_blue, ios_blue_br.put());
-    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.14f * alpha) : D2D1::ColorF(0.227f, 0.227f, 0.235f, alpha), trk_br.put());
-    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.10f * alpha) : D2D1::ColorF(0.220f, 0.220f, 0.227f, 0.45f * alpha), div_br.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.14f * alpha) : D2D1::ColorF(1, 1, 1, 0.16f * alpha), trk_br.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.10f * alpha) : D2D1::ColorF(1, 1, 1, 0.12f * alpha), div_br.put());
 
     // Left Column: Vertical iOS Master Volume Capsule (46px wide)
     if (cap_bg) {

@@ -143,11 +143,46 @@ fn mci_sender() -> &'static mpsc::Sender<MciCmd> {
 }
 
 fn sound_cache_dir(subdir: &str) -> PathBuf {
-    let base = std::env::var("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| std::env::temp_dir());
-    let dir = base.join("gili").join(subdir);
+    // Persist user-uploaded custom sounds in %APPDATA%\com.faiz.notch\ so NSIS updates/reinstalls
+    // of %LOCALAPPDATA%\Gili never erase them.
+    let base = if subdir == "custom_sounds" {
+        std::env::var("APPDATA")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| PathBuf::from(s).join("com.faiz.notch"))
+            .unwrap_or_else(|| {
+                std::env::var("LOCALAPPDATA")
+                    .map(|s| PathBuf::from(s).join("gili"))
+                    .unwrap_or_else(|_| std::env::temp_dir().join("gili"))
+            })
+    } else {
+        std::env::var("LOCALAPPDATA")
+            .map(|s| PathBuf::from(s).join("gili"))
+            .unwrap_or_else(|_| std::env::temp_dir().join("gili"))
+    };
+    let dir = base.join(subdir);
     let _ = std::fs::create_dir_all(&dir);
+    if subdir == "custom_sounds" {
+        // One-time copy migration from legacy %LOCALAPPDATA%\gili\custom_sounds
+        if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
+            let legacy = PathBuf::from(local_app).join("gili").join("custom_sounds");
+            if legacy != dir && legacy.is_dir() {
+                if let Ok(entries) = std::fs::read_dir(&legacy) {
+                    for entry in entries.flatten() {
+                        let src = entry.path();
+                        if src.is_file() {
+                            if let Some(fname) = src.file_name() {
+                                let dst = dir.join(fname);
+                                if !dst.exists() {
+                                    let _ = std::fs::copy(&src, &dst);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     dir
 }
 

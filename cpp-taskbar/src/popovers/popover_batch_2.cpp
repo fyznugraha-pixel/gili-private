@@ -209,62 +209,235 @@ float draw_popover_batch_2(
         return 0.0f;
     }
 
-    // 11. hitung_mundur
+    // 11. hitung_mundur (target date countdown with interactive calendar picker)
     if (mod_id == "hitung_mundur") {
-        D2D1_COLOR_F acc = flyout_rgb(0xA855F7);
-        popover_draw_header(ctx, tr("Hitung Mundur", "Countdown"), st.countdown_running ? tr("Aktif", "Active") : tr("Siap", "Ready"), acc);
-        static const int kMins[4] = { 5, 15, 30, 60 };
-        float pw = (w - 18.0f) / 4.0f;
-        for (int i = 0; i < 4; ++i) {
-            RectF pr{ x0 + i * (pw + 6.0f), 56.0f, pw, 28.0f };
-            std::string cid = "pop_cd_p" + std::to_string(i);
-            bool sel = (st.countdown_preset_min == kMins[i]);
-            flyout_draw_tile_bg(ctx, D2D1::RectF(pr.x, pr.y, pr.x + pr.width, pr.y + pr.height), 8.0f, sel, ctx.hovered_id == cid);
-            flyout_draw_text(ctx, std::to_string(kMins[i]) + "m", D2D1::RectF(pr.x, pr.y, pr.x + pr.width, pr.y + pr.height), 11.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, sel ? ctx.pal.accent_text : ctx.pal.text, DWRITE_TEXT_ALIGNMENT_CENTER);
-            int m = kMins[i];
-            ctrls.push_back({ cid, pr, false, false, [&st, emit_snap, m]() {
-                st.countdown_preset_min = m;
-                st.countdown_seconds_left = m * 60;
-                st.countdown_running = false;
-                ModuleSnapshot s = make_default_module_snapshot("hitung_mundur");
-                s.primary_text = popover_format_mmss(st.countdown_seconds_left);
-                s.compact_text = s.primary_text;
-                s.progress = 1.0f;
-                s.active = false;
-                emit_snap(s);
+        popover_ensure_countdown_defaults(st);
+        const PopoverCountdownInfo info = popover_compute_countdown_info(st.countdown_year, st.countdown_month, st.countdown_day);
+
+        D2D1_COLOR_F acc = flyout_rgb(0x818CF8);
+        if (info.diff_days == 0) acc = flyout_rgb(0x22C55E);
+        else if (info.diff_days > 0 && info.diff_days <= 3) acc = flyout_rgb(0xEF4444);
+        else if (info.diff_days < 0) acc = flyout_rgb(0x94A3B8);
+
+        static const char* kMonthsId[12] = { "Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember" };
+        static const char* kMonthsEn[12] = { "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December" };
+        static const char* kShortMonId[12] = { "Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des" };
+        static const char* kShortMonEn[12] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
+        static const char* kDaysId[7] = { "M", "S", "S", "R", "K", "J", "S" };
+        static const char* kDaysEn[7] = { "S", "M", "T", "W", "T", "F", "S" };
+        const char* const* kMonths = is_id_ui() ? kMonthsId : kMonthsEn;
+        const char* const* kShortMon = is_id_ui() ? kShortMonId : kShortMonEn;
+        const char* const* kDays = is_id_ui() ? kDaysId : kDaysEn;
+
+        std::string hdr_badge;
+        if (info.diff_days > 0) {
+            hdr_badge = is_id_ui() ? ("H-" + std::to_string(info.diff_days)) : (std::to_string(info.diff_days) + "d left");
+        } else if (info.diff_days == 0) {
+            hdr_badge = tr("Hari ini!", "Today!");
+        } else {
+            hdr_badge = is_id_ui()
+                ? ("Lewat " + std::to_string(-info.diff_days) + "h")
+                : (std::to_string(-info.diff_days) + "d ago");
+        }
+        popover_draw_header(ctx, tr("Hitung Mundur", "Countdown"), hdr_badge, acc);
+
+        // Hero countdown summary card
+        D2D1_RECT_F hero = D2D1::RectF(x0, 52.0f, x1, 120.0f);
+        flyout_draw_card(ctx, hero, 14.0f);
+
+        std::string big_txt;
+        std::string sub_txt;
+        if (info.diff_days > 0) {
+            big_txt = std::to_string(info.diff_days) + (is_id_ui() ? " Hari" : (info.diff_days == 1 ? " Day" : " Days"));
+            char buf[64]{};
+            if (is_id_ui()) {
+                std::snprintf(buf, sizeof(buf), "%dh %02dj %02dm %02dd lagi", info.rem_days, info.rem_hours, info.rem_mins, info.rem_secs);
+            } else {
+                std::snprintf(buf, sizeof(buf), "%dd %02dh %02dm %02ds left", info.rem_days, info.rem_hours, info.rem_mins, info.rem_secs);
+            }
+            sub_txt = buf;
+        } else if (info.diff_days == 0) {
+            big_txt = tr("Hari Ini!", "Today!");
+            sub_txt = tr("Target tanggal tercapai", "Target date reached");
+        } else {
+            int passed = -info.diff_days;
+            big_txt = is_id_ui()
+                ? ("Lewat " + std::to_string(passed) + " Hari")
+                : (std::to_string(passed) + (passed == 1 ? " Day Ago" : " Days Ago"));
+            sub_txt = tr("Pilih tanggal baru di bawah", "Pick a new target date below");
+        }
+
+        const int t_mon_idx = std::clamp(st.countdown_month - 1, 0, 11);
+        std::string target_pill = std::to_string(st.countdown_day) + " " + kShortMon[t_mon_idx] + " " + std::to_string(st.countdown_year);
+
+        flyout_draw_text(ctx, big_txt, D2D1::RectF(x0 + 14.0f, 58.0f, x1 - 104.0f, 86.0f), 20.0f, DWRITE_FONT_WEIGHT_BOLD, ctx.pal.text);
+        flyout_draw_text(ctx, sub_txt, D2D1::RectF(x0 + 14.0f, 86.0f, x1 - 14.0f, 102.0f), 10.5f, DWRITE_FONT_WEIGHT_MEDIUM, ctx.pal.text_muted);
+
+        // Target date badge chip (clicking jumps calendar view back to selected target month)
+        RectF date_chip{ x1 - 98.0f, 60.0f, 86.0f, 22.0f };
+        flyout_draw_chip(ctx, D2D1::RectF(date_chip.x, date_chip.y, date_chip.x + date_chip.width, date_chip.y + date_chip.height), 7.0f, ctx.hovered_id == "pop_cd_jump", false);
+        flyout_draw_text(ctx, target_pill, D2D1::RectF(date_chip.x + 2.0f, date_chip.y, date_chip.x + date_chip.width - 2.0f, date_chip.y + date_chip.height), 9.8f, DWRITE_FONT_WEIGHT_SEMI_BOLD, acc, DWRITE_TEXT_ALIGNMENT_CENTER);
+        ctrls.push_back({ "pop_cd_jump", date_chip, false, false, [&st]() {
+            st.countdown_view_year = st.countdown_year;
+            st.countdown_view_month = st.countdown_month;
+            st.countdown_editing_title = false;
+        }, nullptr, nullptr });
+
+        popover_draw_progress_bar(ctx, D2D1::RectF(x0 + 14.0f, 108.0f, x1 - 14.0f, 113.0f), info.progress, acc);
+
+        // Editable event title input
+        RectF title_r{ x0, 128.0f, w, 30.0f };
+        flyout_draw_card(ctx, D2D1::RectF(title_r.x, title_r.y, title_r.x + title_r.width, title_r.y + title_r.height), 9.0f);
+        if (st.countdown_editing_title) {
+            winrt::com_ptr<ID2D1SolidColorBrush> br;
+            if (SUCCEEDED(ctx.dc->CreateSolidColorBrush(acc, br.put())) && br) {
+                ctx.dc->DrawRoundedRectangle(
+                    D2D1::RoundedRect(D2D1::RectF(title_r.x + 0.5f, title_r.y + 0.5f, title_r.x + title_r.width - 0.5f, title_r.y + title_r.height - 0.5f), 9.0f, 9.0f),
+                    br.get(), 1.3f
+                );
+            }
+        }
+        const bool has_title = !st.countdown_title.empty();
+        std::string shown_title = has_title
+            ? (st.countdown_title + (st.countdown_editing_title && st.countdown_caret_visible ? "|" : ""))
+            : (st.countdown_editing_title ? (st.countdown_caret_visible ? "|" : "") : std::string(tr("Nama acara (klik untuk ketik)...", "Event name (click to type)...")));
+        const float title_right = has_title ? (x1 - 30.0f) : (x1 - 10.0f);
+        flyout_draw_text(
+            ctx,
+            shown_title,
+            D2D1::RectF(x0 + 10.0f, title_r.y, title_right, title_r.y + title_r.height),
+            11.2f,
+            has_title ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_REGULAR,
+            has_title || st.countdown_editing_title ? ctx.pal.text : ctx.pal.text_muted
+        );
+        RectF title_hit{ title_r.x, title_r.y, has_title ? (w - 28.0f) : w, title_r.height };
+        ctrls.push_back({ "pop_cd_title", title_hit, false, false, [&st]() {
+            st.countdown_editing_title = true;
+            st.countdown_caret_visible = true;
+        }, nullptr, nullptr });
+        if (has_title) {
+            RectF clr_r{ x1 - 24.0f, title_r.y + 5.0f, 20.0f, 20.0f };
+            flyout_draw_chip(ctx, D2D1::RectF(clr_r.x, clr_r.y, clr_r.x + clr_r.width, clr_r.y + clr_r.height), 6.0f, ctx.hovered_id == "pop_cd_clr", false);
+            flyout_draw_text(ctx, "x", D2D1::RectF(clr_r.x, clr_r.y - 1.0f, clr_r.x + clr_r.width, clr_r.y + clr_r.height), 10.5f, DWRITE_FONT_WEIGHT_BOLD, ctx.pal.text_muted, DWRITE_TEXT_ALIGNMENT_CENTER);
+            ctrls.push_back({ "pop_cd_clr", clr_r, false, false, [&st, emit_snap]() {
+                st.countdown_title.clear();
+                emit_snap(popover_build_countdown_snapshot(st));
             }, nullptr, nullptr });
         }
 
-        flyout_draw_card(ctx, D2D1::RectF(x0, 96.0f, x1, 206.0f), 16.0f);
-        flyout_draw_text(ctx, popover_format_mmss(st.countdown_seconds_left), D2D1::RectF(x0, 110.0f, x1, 168.0f), 40.0f, DWRITE_FONT_WEIGHT_BOLD, ctx.pal.text, DWRITE_TEXT_ALIGNMENT_CENTER);
-        float prog = 1.0f - static_cast<float>(st.countdown_seconds_left) / static_cast<float>(std::max(1, st.countdown_preset_min * 60));
-        popover_draw_progress_bar(ctx, D2D1::RectF(x0 + 18.0f, 178.0f, x1 - 18.0f, 186.0f), prog, acc);
+        // Interactive Month/Year calendar picker header
+        const int v_mon_idx = std::clamp(st.countdown_view_month - 1, 0, 11);
+        std::string ym_lbl = std::string(kMonths[v_mon_idx]) + " " + std::to_string(st.countdown_view_year);
+        flyout_draw_text(ctx, ym_lbl, D2D1::RectF(x0 + 2.0f, 168.0f, x1 - 58.0f, 192.0f), 12.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, ctx.pal.text);
 
-        RectF go_r{ x0, 222.0f, (w - 8.0f) * 0.62f, 36.0f };
-        popover_draw_accent_btn(ctx, go_r, st.countdown_running ? tr("Jeda", "Pause") : tr("Mulai", "Start"), acc, ctx.hovered_id == "pop_cd_go", ctx.pressed_id == "pop_cd_go");
-        ctrls.push_back({ "pop_cd_go", go_r, false, false, [&st, emit_snap]() {
-            st.countdown_running = !st.countdown_running;
-            ModuleSnapshot s = make_default_module_snapshot("hitung_mundur");
-            s.primary_text = popover_format_mmss(st.countdown_seconds_left);
-            s.compact_text = s.primary_text;
-            s.progress = std::clamp(static_cast<float>(st.countdown_seconds_left) / static_cast<float>(std::max(1, st.countdown_preset_min * 60)), 0.02f, 1.0f);
-            s.active = st.countdown_running;
-            emit_snap(s);
+        RectF prev_r{ x1 - 52.0f, 168.0f, 24.0f, 24.0f };
+        RectF next_r{ x1 - 24.0f, 168.0f, 24.0f, 24.0f };
+        flyout_draw_chip(ctx, D2D1::RectF(prev_r.x, prev_r.y, prev_r.x + 24.0f, prev_r.y + 24.0f), 7.0f, ctx.hovered_id == "pop_cd_mp", false);
+        flyout_draw_chip(ctx, D2D1::RectF(next_r.x, next_r.y, next_r.x + 24.0f, next_r.y + 24.0f), 7.0f, ctx.hovered_id == "pop_cd_mn", false);
+        flyout_draw_chevron_left(ctx, prev_r.x + 12.0f, prev_r.y + 12.0f, 10.0f, ctx.pal.text);
+        flyout_draw_chevron_right(ctx, next_r.x + 12.0f, next_r.y + 12.0f, 10.0f, ctx.pal.text);
+        ctrls.push_back({ "pop_cd_mp", prev_r, false, false, [&st]() {
+            if (st.countdown_view_year > 1970 || st.countdown_view_month > 1) {
+                if (--st.countdown_view_month < 1) { st.countdown_view_month = 12; --st.countdown_view_year; }
+            }
+            st.countdown_editing_title = false;
+        }, nullptr, nullptr });
+        ctrls.push_back({ "pop_cd_mn", next_r, false, false, [&st]() {
+            if (st.countdown_view_year < 2199 || st.countdown_view_month < 12) {
+                if (++st.countdown_view_month > 12) { st.countdown_view_month = 1; ++st.countdown_view_year; }
+            }
+            st.countdown_editing_title = false;
         }, nullptr, nullptr });
 
-        RectF rst_r{ go_r.x + go_r.width + 8.0f, 222.0f, w - go_r.width - 8.0f, 36.0f };
-        flyout_draw_chip(ctx, D2D1::RectF(rst_r.x, rst_r.y, rst_r.x + rst_r.width, rst_r.y + rst_r.height), 10.0f, ctx.hovered_id == "pop_cd_rst", false);
-        flyout_draw_text(ctx, "Reset", D2D1::RectF(rst_r.x, rst_r.y, rst_r.x + rst_r.width, rst_r.y + rst_r.height), 11.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, ctx.pal.text, DWRITE_TEXT_ALIGNMENT_CENTER);
-        ctrls.push_back({ "pop_cd_rst", rst_r, false, false, [&st, emit_snap]() {
-            st.countdown_running = false;
-            st.countdown_seconds_left = st.countdown_preset_min * 60;
-            ModuleSnapshot s = make_default_module_snapshot("hitung_mundur");
-            s.primary_text = popover_format_mmss(st.countdown_seconds_left);
-            s.compact_text = s.primary_text;
-            s.progress = 1.0f;
-            s.active = false;
-            emit_snap(s);
-        }, nullptr, nullptr });
+        // Day-of-week headers
+        const D2D1_COLOR_F red_col = ctx.pal.is_light ? flyout_rgb(0xDC2626) : flyout_rgb(0xF87171);
+        const float cw = w / 7.0f;
+        for (int c = 0; c < 7; ++c) {
+            D2D1_COLOR_F hc = (c == 0) ? red_col : ctx.pal.text_muted;
+            flyout_draw_text(ctx, kDays[c], D2D1::RectF(x0 + c * cw, 196.0f, x0 + (c + 1) * cw, 212.0f), 9.8f, DWRITE_FONT_WEIGHT_BOLD, hc, DWRITE_TEXT_ALIGNMENT_CENTER);
+        }
+
+        // Calendar grid math (exact Gregorian)
+        auto days_in_m = [](int y, int m) -> int {
+            static const int kD[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+            int d = kD[std::clamp(m - 1, 0, 11)];
+            if (m == 2 && ((y % 4 == 0 && y % 100 != 0) || (y % 400 == 0))) d = 29;
+            return d;
+        };
+        auto dow_first = [](int y, int m) -> int {
+            int yy = y - (m <= 2 ? 1 : 0);
+            int era = (yy >= 0 ? yy : yy - 399) / 400;
+            unsigned yoe = static_cast<unsigned>(yy - era * 400);
+            unsigned doy = (153u * static_cast<unsigned>(m + (m > 2 ? -3 : 9)) + 2u) / 5u;
+            unsigned doe = yoe * 365u + yoe / 4u - yoe / 100u + doy;
+            int64_t serial = static_cast<int64_t>(era) * 146097 + static_cast<int64_t>(doe) - 719468;
+            int r = static_cast<int>((serial + 4) % 7);
+            return (r < 0) ? (r + 7) : r;
+        };
+
+        SYSTEMTIME now{};
+        GetLocalTime(&now);
+        const int first_dow = dow_first(st.countdown_view_year, st.countdown_view_month);
+        const int dim = days_in_m(st.countdown_view_year, st.countdown_view_month);
+        const int num_rows = (first_dow + dim + 6) / 7;
+        const float grid_top = 214.0f;
+        const float row_h = 24.0f;
+
+        for (int d = 1; d <= dim; ++d) {
+            int cell = first_dow + d - 1;
+            int row = cell / 7;
+            int col = cell % 7;
+            float cx = x0 + col * cw;
+            float cy = grid_top + row * row_h;
+            bool is_target = (st.countdown_view_year == st.countdown_year && st.countdown_view_month == st.countdown_month && d == st.countdown_day);
+            bool is_today = (st.countdown_view_year == now.wYear && st.countdown_view_month == now.wMonth && d == now.wDay);
+            std::string did = "pop_cd_d_" + std::to_string(d);
+
+            if (is_target) {
+                winrt::com_ptr<ID2D1SolidColorBrush> br;
+                if (SUCCEEDED(ctx.dc->CreateSolidColorBrush(acc, br.put())) && br) {
+                    ctx.dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx + cw * 0.5f, cy + 11.0f), 10.5f, 10.5f), br.get());
+                }
+            } else if (is_today || ctx.hovered_id == did) {
+                winrt::com_ptr<ID2D1SolidColorBrush> br;
+                D2D1_COLOR_F ring = is_today ? flyout_rgb(0x38BDF8) : ctx.pal.card_border;
+                if (SUCCEEDED(ctx.dc->CreateSolidColorBrush(ring, br.put())) && br) {
+                    ctx.dc->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx + cw * 0.5f, cy + 11.0f), 10.0f, 10.0f), br.get(), is_today ? 1.3f : 0.9f);
+                }
+            }
+
+            D2D1_COLOR_F dcol = is_target ? ctx.pal.accent_text : (col == 0 ? red_col : ctx.pal.text);
+            DWRITE_FONT_WEIGHT dw = (is_target || is_today) ? DWRITE_FONT_WEIGHT_BOLD : DWRITE_FONT_WEIGHT_REGULAR;
+            flyout_draw_text(ctx, std::to_string(d), D2D1::RectF(cx, cy, cx + cw, cy + 22.0f), 10.8f, dw, dcol, DWRITE_TEXT_ALIGNMENT_CENTER);
+
+            int sel_day = d;
+            ctrls.push_back({ did, RectF{ cx, cy, cw, row_h }, false, false, [&st, emit_snap, sel_day]() {
+                st.countdown_year = st.countdown_view_year;
+                st.countdown_month = st.countdown_view_month;
+                st.countdown_day = sel_day;
+                st.countdown_editing_title = false;
+                emit_snap(popover_build_countdown_snapshot(st));
+            }, nullptr, nullptr });
+        }
+
+        // Quick offset preset row (+7d, +14d, +30d, +90d)
+        const float quick_y = grid_top + static_cast<float>(num_rows) * row_h + 10.0f;
+        static const int kOffsets[4] = { 7, 14, 30, 90 };
+        const float qw = (w - 18.0f) / 4.0f;
+        for (int i = 0; i < 4; ++i) {
+            RectF qr{ x0 + static_cast<float>(i) * (qw + 6.0f), quick_y, qw, 26.0f };
+            std::string cid = "pop_cd_q" + std::to_string(i);
+            bool sel = (info.diff_days == kOffsets[i]);
+            flyout_draw_tile_bg(ctx, D2D1::RectF(qr.x, qr.y, qr.x + qr.width, qr.y + qr.height), 8.0f, sel, ctx.hovered_id == cid);
+            std::string lbl = "+" + std::to_string(kOffsets[i]) + (is_id_ui() ? "h" : "d");
+            flyout_draw_text(ctx, lbl, D2D1::RectF(qr.x, qr.y, qr.x + qr.width, qr.y + qr.height), 10.8f, DWRITE_FONT_WEIGHT_SEMI_BOLD, sel ? ctx.pal.accent_text : ctx.pal.text, DWRITE_TEXT_ALIGNMENT_CENTER);
+            int off = kOffsets[i];
+            ctrls.push_back({ cid, qr, false, false, [&st, emit_snap, off]() {
+                popover_set_countdown_offset_days(st, off);
+                st.countdown_editing_title = false;
+                emit_snap(popover_build_countdown_snapshot(st));
+            }, nullptr, nullptr });
+        }
         return 0.0f;
     }
 
@@ -399,9 +572,9 @@ float draw_popover_batch_2(
         }
         popover_draw_header(ctx, tr("Jadwal Kelas", "Class Schedule"), shown.empty() ? tr("Kosong", "Empty") : (std::to_string(shown.size()) + tr(" kelas", " classes")), acc);
         if (shown.empty()) {
-            flyout_draw_card(ctx, D2D1::RectF(x0, 58.0f, x1, 212.0f), 14.0f);
-            flyout_draw_text(ctx, tr("Belum ada jadwal kelas", "No class schedule yet"), D2D1::RectF(x0 + 14.0f, 102.0f, x1 - 14.0f, 126.0f), 13.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, ctx.pal.text, DWRITE_TEXT_ALIGNMENT_CENTER);
-            flyout_draw_multiline_text(ctx, tr("Tambahkan jadwal kelas di Pengaturan Taskbar agar tampil otomatis di sini.", "Add your class schedule in Taskbar Settings to see upcoming classes here."), D2D1::RectF(x0 + 18.0f, 130.0f, x1 - 18.0f, 184.0f), 10.5f, DWRITE_FONT_WEIGHT_REGULAR, ctx.pal.text_muted, DWRITE_TEXT_ALIGNMENT_CENTER);
+            flyout_draw_card(ctx, D2D1::RectF(x0, 58.0f, x1, 184.0f), 14.0f);
+            flyout_draw_text(ctx, tr("Belum ada jadwal kelas", "No class schedule yet"), D2D1::RectF(x0 + 14.0f, 88.0f, x1 - 14.0f, 112.0f), 13.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, ctx.pal.text, DWRITE_TEXT_ALIGNMENT_CENTER);
+            flyout_draw_multiline_text(ctx, tr("Tambahkan jadwal kelas di Pengaturan Taskbar agar tampil otomatis di sini.", "Add your class schedule in Taskbar Settings to see upcoming classes here."), D2D1::RectF(x0 + 18.0f, 116.0f, x1 - 18.0f, 168.0f), 10.5f, DWRITE_FONT_WEIGHT_REGULAR, ctx.pal.text_muted, DWRITE_TEXT_ALIGNMENT_CENTER);
         } else {
             float y = 58.0f;
             for (size_t i = 0; i < shown.size() && i < 3; ++i) {
@@ -451,7 +624,8 @@ float draw_popover_batch_2(
         popover_draw_header(ctx, "Drop Zone Mini", std::to_string(st.drop_files.size()) + tr(" berkas", " files"), acc);
         float y = 58.0f;
         if (st.drop_files.empty()) {
-            flyout_draw_text(ctx, tr("Rak file sementara kosong.", "File shelf is empty."), D2D1::RectF(x0, 120.0f, x1, 150.0f), 12.0f, DWRITE_FONT_WEIGHT_REGULAR, ctx.pal.text_muted, DWRITE_TEXT_ALIGNMENT_CENTER);
+            flyout_draw_card(ctx, D2D1::RectF(x0, 58.0f, x1, 126.0f), 12.0f);
+            flyout_draw_text(ctx, tr("Rak file sementara kosong.", "File shelf is empty."), D2D1::RectF(x0 + 12.0f, 78.0f, x1 - 12.0f, 106.0f), 12.0f, DWRITE_FONT_WEIGHT_REGULAR, ctx.pal.text_muted, DWRITE_TEXT_ALIGNMENT_CENTER);
         } else {
             for (size_t i = 0; i < st.drop_files.size() && (y + 42.0f <= ctx.height - 54.0f); ++i) {
                 RectF rr{ x0, y, w, 42.0f };

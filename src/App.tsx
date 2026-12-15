@@ -5979,7 +5979,10 @@ export default function App({ isSecondaryWindow = false }: { isSecondaryWindow?:
     const now = Date.now();
     if (now - lastVolInvokeRef.current >= 18) {
       lastVolInvokeRef.current = now;
-      if (volTimeoutRef.current) clearTimeout(volTimeoutRef.current);
+      if (volTimeoutRef.current) {
+        clearTimeout(volTimeoutRef.current);
+        volTimeoutRef.current = null;
+      }
       invoke("set_master_volume", { level: v / 100.0 }).catch(console.error);
     } else {
       if (!volTimeoutRef.current) {
@@ -6007,7 +6010,10 @@ export default function App({ isSecondaryWindow = false }: { isSecondaryWindow?:
     const now = Date.now();
     if (now - lastBrightInvokeRef.current >= 40) {
       lastBrightInvokeRef.current = now;
-      if (brightTimeoutRef.current) clearTimeout(brightTimeoutRef.current);
+      if (brightTimeoutRef.current) {
+        clearTimeout(brightTimeoutRef.current);
+        brightTimeoutRef.current = null;
+      }
       invoke("set_brightness", { level: v }).catch(console.error);
     } else {
       if (!brightTimeoutRef.current) {

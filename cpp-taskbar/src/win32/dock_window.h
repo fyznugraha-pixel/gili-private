@@ -68,6 +68,7 @@ public:
     int32_t last_refract_hr() const { return surface_.last_refract_hr(); }
     GlassSurfacePalette effective_palette() const;
     bool find_flyout_trigger_rect(const std::string& target, RectF& out_screen_rect) const;
+    void refresh_visibility_now();
 
 private:
     static constexpr UINT_PTR kAnimTimerId = 1;
@@ -167,6 +168,7 @@ private:
     // Pending hover timers
     int pending_tooltip_item_ = -1;
     int pending_preview_app_ = -1;
+    bool preview_synced_with_rust_ = false;
 
     ULONGLONG last_tick_ms_ = 0;
     bool anim_timer_running_ = false;

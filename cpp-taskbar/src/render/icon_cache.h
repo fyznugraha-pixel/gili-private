@@ -52,6 +52,7 @@ private:
     ID2D1Device* owner_device_ = nullptr;
     std::unordered_map<std::string, winrt::com_ptr<ID2D1Bitmap>> bitmaps_;
     std::unordered_map<std::string, uint64_t> failed_keys_ms_;
+    std::unordered_map<std::string, size_t> data_url_hashes_;
 
     winrt::com_ptr<ID2D1Bitmap> decode_data_url(ID2D1DeviceContext* dc, const std::string& data_url);
     winrt::com_ptr<ID2D1Bitmap> extract_shell_icon(ID2D1DeviceContext* dc, const std::string& path);

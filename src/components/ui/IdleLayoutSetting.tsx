@@ -96,9 +96,9 @@ const VALID_ITEMS: Set<string> = new Set([
 ]);
 
 function normalizeItem(val: unknown, fallback: IdleSlotItem): IdleSlotItem {
-  return typeof val === "string" && VALID_ITEMS.has(val)
-    ? (val as IdleSlotItem)
-    : fallback;
+  if (typeof val !== "string") return fallback;
+  const canon = val === "net_speed" ? "netspeed" : val;
+  return VALID_ITEMS.has(canon) ? (canon as IdleSlotItem) : fallback;
 }
 
 export function parseIdleLayout(raw: unknown): IdleLayoutConfig {

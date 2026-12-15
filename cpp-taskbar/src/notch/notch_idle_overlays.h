@@ -40,7 +40,8 @@ enum class NotchIdleNotifKind {
     Clipboard,
     Device,
     Reminder,
-    System
+    System,
+    AiReady
 };
 
 struct NotchIdleNotifState {
@@ -61,7 +62,7 @@ struct NotchIdleNotifState {
     uint32_t duration_ms = 4200;
 
     bool has_banner_dismiss() const {
-        return kind == NotchIdleNotifKind::Message && !compact_pill;
+        return (kind == NotchIdleNotifKind::Message || kind == NotchIdleNotifKind::AiReady) && !compact_pill;
     }
 
     bool has_banner_open_app() const {
@@ -118,7 +119,8 @@ enum class NotchIdleOverlayHitZone {
     PomoAlertSkipBtn,
     PomoAlertAcceptBtn,
     NotifOpenAppBtn,
-    NotifDismissBtn
+    NotifDismissBtn,
+    AiThinkingBadge
 };
 
 struct NotchIdleOverlayHitResult {
@@ -165,7 +167,9 @@ void draw_notch_media_idle_pill(
     const NotchMediaInteraction& media_inter,
     ID2D1Bitmap1* cover_bitmap,
     bool is_light,
-    float alpha
+    float alpha,
+    bool ai_thinking = false,
+    float ai_thinking_phase = 0.0f
 );
 
 void draw_notch_lyrics_idle_pill(
@@ -178,7 +182,9 @@ void draw_notch_lyrics_idle_pill(
     const NotchIdleOverlayInteraction& ov_inter,
     ID2D1Bitmap1* cover_bitmap,
     bool is_light,
-    float alpha
+    float alpha,
+    bool ai_thinking = false,
+    float ai_thinking_phase = 0.0f
 );
 
 // Pomodoro Idle Pill (280x40) & Session Complete Alert Card (520x112)
@@ -263,7 +269,8 @@ NotchIdleOverlayHitResult hit_test_notch_idle_overlay(
     const NotchPrayerToastState& prayer_toast,
     float x_dip,
     float y_dip,
-    const NotchIdleNotifState* notif = nullptr
+    const NotchIdleNotifState* notif = nullptr,
+    bool ai_thinking = false
 );
 
 } // namespace gili

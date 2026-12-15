@@ -296,6 +296,13 @@ pub(crate) fn spawn_push_notch_os_data(app: AppHandle, scope: String) {
             );
         }
 
+        if scope == "all" || scope == "ai_chat" {
+            root.insert(
+                "aiChat".to_string(),
+                crate::native_ai_chat::build_ai_chat_snapshot_json(),
+            );
+        }
+
         if !root.is_empty() && crate::taskbar_sidecar::is_sidecar_connected() {
             let payload = Value::Object(root);
             let _ = crate::taskbar_sidecar::send_ndjson_to_sidecar(&build_notch_data_sync_ndjson(
@@ -773,6 +780,52 @@ pub fn handle_notch_action(app: AppHandle, val: Value) {
                             "payload": stored_payload,
                         }),
                     );
+                }
+            }
+            "ai_chat_send" => {
+                let clip_ctx = payload
+                    .get("clipboardContext")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                crate::native_ai_chat::send_prompt(extra, clip_ctx);
+            }
+            "ai_chat_stop" => {
+                crate::native_ai_chat::stop_active_stream();
+            }
+            "ai_chat_clear" | "ai_chat_new" => {
+                crate::native_ai_chat::start_new_conversation();
+            }
+            "ai_chat_select_conv" => {
+                if !id.is_empty() {
+                    crate::native_ai_chat::select_conversation(id);
+                }
+            }
+            "ai_chat_delete_conv" => {
+                if !id.is_empty() {
+                    crate::native_ai_chat::delete_conversation(id);
+                }
+            }
+            "ai_chat_retry" => {
+                crate::native_ai_chat::retry_last_prompt();
+            }
+            "ai_chat_select_model" => {
+                if !id.is_empty() && !extra.is_empty() {
+                    crate::native_ai_chat::select_model(id, extra);
+                }
+            }
+            "ai_chat_open_tab" => {
+                if !id.is_empty() {
+                    let _ = crate::native_ai_tools::execute_single_action(
+                        "open_tab",
+                        &json!({ "tab": id }),
+                        crate::native_settings_sync::is_language_id(),
+                    );
+                }
+            }
+            "ai_chat_open_url" => {
+                let clean = extra.trim();
+                if clean.starts_with("https://") || clean.starts_with("http://") {
+                    crate::system_quick_state::open_windows_uri(clean);
                 }
             }
             "open_ai_chat_hybrid" => {

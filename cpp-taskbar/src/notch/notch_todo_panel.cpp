@@ -346,7 +346,11 @@ void todo_save_calendar(NotchTodoState& st, bool clear_deadline) {
 
     SYSTEMTIME now{};
     GetLocalTime(&now);
-    bool is_future = (cal.sel_year > now.wYear) || (cal.sel_month > now.wMonth) || (cal.sel_day > now.wDay);
+    const int sel_ymd = cal.sel_year * 10000 + cal.sel_month * 100 + cal.sel_day;
+    const int now_ymd = static_cast<int>(now.wYear) * 10000
+        + static_cast<int>(now.wMonth) * 100
+        + static_cast<int>(now.wDay);
+    bool is_future = sel_ymd > now_ymd;
 
     if (cal.target_task_id < 0) {
         st.composer_due_preset = clear_deadline ? 2 : 3;
@@ -426,7 +430,7 @@ void draw_notch_todo_panel(
     float ratio = total > 0 ? static_cast<float>(done) / static_cast<float>(total) : 0.0f;
 
     D2D1_COLOR_F fg = is_light ? D2D1::ColorF(0.063f, 0.094f, 0.157f, alpha) : D2D1::ColorF(1, 1, 1, alpha);
-    D2D1_COLOR_F sub = is_light ? D2D1::ColorF(0.400f, 0.439f, 0.522f, alpha) : D2D1::ColorF(0.631f, 0.631f, 0.667f, alpha);
+    D2D1_COLOR_F sub = is_light ? D2D1::ColorF(0.320f, 0.360f, 0.440f, alpha) : D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.76f * alpha);
     D2D1_COLOR_F blue = D2D1::ColorF(0.22f, 0.51f, 0.96f, alpha);
 
     // 1) Top Progress Ring + Summary & Filter Segmented Bar
@@ -437,9 +441,9 @@ void draw_notch_todo_panel(
         D2D1::RectF(r.header_row.left + 26.0f, r.header_row.top, r.filter_box.left - 8.0f, r.header_row.bottom), sub, DWRITE_TEXT_ALIGNMENT_LEADING);
 
     winrt::com_ptr<ID2D1SolidColorBrush> fbg, fbrd, fact;
-    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.04f * alpha) : D2D1::ColorF(0.071f, 0.071f, 0.086f, alpha), fbg.put());
-    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.10f * alpha) : D2D1::ColorF(1, 1, 1, 0.06f * alpha), fbrd.put());
-    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(1, 1, 1, alpha) : D2D1::ColorF(0.165f, 0.165f, 0.192f, alpha), fact.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.05f * alpha) : D2D1::ColorF(0.06f, 0.07f, 0.10f, 0.34f * alpha), fbg.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.10f * alpha) : D2D1::ColorF(1, 1, 1, 0.14f * alpha), fbrd.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(1, 1, 1, 0.90f * alpha) : D2D1::ColorF(1, 1, 1, 0.18f * alpha), fact.put());
     if (fbg) dc->FillRoundedRectangle(D2D1::RoundedRect(r.filter_box, 9.0f, 9.0f), fbg.get());
     if (fbrd) dc->DrawRoundedRectangle(D2D1::RoundedRect(r.filter_box, 9.0f, 9.0f), fbrd.get(), 1.0f);
 
@@ -456,8 +460,12 @@ void draw_notch_todo_panel(
     bool comp_open = (st.composer_open || !st.composer_text.empty());
     winrt::com_ptr<ID2D1Factory> factory;
     dc->GetFactory(factory.put());
-    winrt::com_ptr<ID2D1SolidColorBrush> cbrd;
-    dc->CreateSolidColorBrush(comp_open ? blue : (is_light ? D2D1::ColorF(0, 0, 0, 0.22f * alpha) : D2D1::ColorF(0.204f, 0.204f, 0.235f, alpha)), cbrd.put());
+    winrt::com_ptr<ID2D1SolidColorBrush> cbg, cbrd;
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.035f * alpha) : D2D1::ColorF(0.06f, 0.07f, 0.10f, 0.24f * alpha), cbg.put());
+    dc->CreateSolidColorBrush(comp_open ? blue : (is_light ? D2D1::ColorF(0, 0, 0, 0.22f * alpha) : D2D1::ColorF(1, 1, 1, 0.26f * alpha)), cbrd.put());
+    if (cbg) {
+        dc->FillRoundedRectangle(D2D1::RoundedRect(r.composer, 12.0f, 12.0f), cbg.get());
+    }
     if (cbrd) {
         if (comp_open) {
             dc->DrawRoundedRectangle(D2D1::RoundedRect(r.composer, 12.0f, 12.0f), cbrd.get(), 1.5f);
@@ -481,7 +489,7 @@ void draw_notch_todo_panel(
     auto draw_key_chip = [&](const D2D1_RECT_F& crc, const std::wstring& txt, bool with_enter_ic) {
         winrt::com_ptr<ID2D1SolidColorBrush> bg, brd;
         dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.04f * alpha) : D2D1::ColorF(1, 1, 1, 0.05f * alpha), bg.put());
-        dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.15f * alpha) : D2D1::ColorF(0.204f, 0.204f, 0.235f, alpha), brd.put());
+        dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.15f * alpha) : D2D1::ColorF(1, 1, 1, 0.18f * alpha), brd.put());
         if (bg) dc->FillRoundedRectangle(D2D1::RoundedRect(crc, 6.0f, 6.0f), bg.get());
         if (brd) dc->DrawRoundedRectangle(D2D1::RoundedRect(crc, 6.0f, 6.0f), brd.get(), 1.0f);
         if (with_enter_ic) {
@@ -498,11 +506,13 @@ void draw_notch_todo_panel(
     if (comp_open) {
         auto draw_preset = [&](const D2D1_RECT_F& prc, const std::wstring& txt, bool act, bool with_ic, LucideIcon ic) {
             winrt::com_ptr<ID2D1SolidColorBrush> bg, brd;
-            dc->CreateSolidColorBrush(act ? D2D1::ColorF(0.22f, 0.51f, 0.96f, 0.16f * alpha) : D2D1::ColorF(1, 1, 1, 0.03f * alpha), bg.put());
-            dc->CreateSolidColorBrush(act ? blue : D2D1::ColorF(0.204f, 0.204f, 0.235f, alpha), brd.put());
+            D2D1_COLOR_F idle_bg = is_light ? D2D1::ColorF(0, 0, 0, 0.04f * alpha) : D2D1::ColorF(1, 1, 1, 0.06f * alpha);
+            D2D1_COLOR_F idle_brd = is_light ? D2D1::ColorF(0, 0, 0, 0.14f * alpha) : D2D1::ColorF(1, 1, 1, 0.16f * alpha);
+            dc->CreateSolidColorBrush(act ? D2D1::ColorF(0.22f, 0.51f, 0.96f, 0.16f * alpha) : idle_bg, bg.put());
+            dc->CreateSolidColorBrush(act ? blue : idle_brd, brd.put());
             if (bg) dc->FillRoundedRectangle(D2D1::RoundedRect(prc, 11.0f, 11.0f), bg.get());
             if (brd) dc->DrawRoundedRectangle(D2D1::RoundedRect(prc, 11.0f, 11.0f), brd.get(), 1.0f);
-            D2D1_COLOR_F tc = act ? D2D1::ColorF(0.553f, 0.722f, 1.0f, alpha) : sub;
+            D2D1_COLOR_F tc = act ? (is_light ? blue : D2D1::ColorF(0.553f, 0.722f, 1.0f, alpha)) : sub;
             if (with_ic) {
                 draw_lucide_icon(dc, ic, prc.left + 12.0f, (prc.top + prc.bottom) * 0.5f, 10.0f, tc, 2.0f);
                 draw_notch_text(dc, dwrite, txt, L"Segoe UI", 10.5f, DWRITE_FONT_WEIGHT_MEDIUM,
@@ -529,9 +539,9 @@ void draw_notch_todo_panel(
         bool row_hov = (inter.hovered_task_id == task->id);
         winrt::com_ptr<ID2D1SolidColorBrush> rbg, rbrd, chk_brd;
         dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, (row_hov ? 0.06f : 0.04f) * alpha)
-            : (row_hov ? D2D1::ColorF(0.094f, 0.094f, 0.122f, alpha) : D2D1::ColorF(0.071f, 0.071f, 0.090f, 0.92f * alpha)), rbg.put());
-        dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.10f * alpha) : D2D1::ColorF(1, 1, 1, 0.045f * alpha), rbrd.put());
-        dc->CreateSolidColorBrush((row_hov && inter.hovered == NotchTodoHitZone::TaskCheckbox) ? blue : D2D1::ColorF(0.443f, 0.443f, 0.478f, alpha), chk_brd.put());
+            : D2D1::ColorF(0.06f, 0.07f, 0.10f, (row_hov ? 0.48f : 0.34f) * alpha), rbg.put());
+        dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.10f * alpha) : D2D1::ColorF(1, 1, 1, (row_hov ? 0.22f : 0.14f) * alpha), rbrd.put());
+        dc->CreateSolidColorBrush((row_hov && inter.hovered == NotchTodoHitZone::TaskCheckbox) ? blue : D2D1::ColorF(1, 1, 1, 0.48f * alpha), chk_brd.put());
 
         if (rbg) dc->FillRoundedRectangle(D2D1::RoundedRect(row, 12.0f, 12.0f), rbg.get());
         if (rbrd) dc->DrawRoundedRectangle(D2D1::RoundedRect(row, 12.0f, 12.0f), rbrd.get(), 1.0f);
@@ -579,7 +589,7 @@ void draw_notch_todo_panel(
                 }
                 draw_lucide_icon(dc, ic, rx - 11.0f, cy, 11.5f, ic_c, 2.0f);
             };
-            D2D1_COLOR_F act_bg = D2D1::ColorF(0.137f, 0.137f, 0.165f, alpha);
+            D2D1_COLOR_F act_bg = D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.14f * alpha);
             D2D1_COLOR_F act_fg = D2D1::ColorF(0.83f, 0.83f, 0.85f, alpha);
             draw_act(right_cursor, LucideIcon::Trash2,
                 armed ? D2D1::ColorF(0.863f, 0.149f, 0.149f, alpha) : act_bg,

@@ -216,8 +216,8 @@ void draw_notch_clipboard_panel(
 
     ClipRects rc = compute_clip_rects(content_rect, !st.items.empty());
     D2D1_COLOR_F fg = is_light ? D2D1::ColorF(0.08f, 0.10f, 0.14f, alpha) : D2D1::ColorF(1, 1, 1, alpha);
-    D2D1_COLOR_F sub = D2D1::ColorF(1, 1, 1, 0.48f * alpha);
-    D2D1_COLOR_F dim = D2D1::ColorF(1, 1, 1, 0.32f * alpha);
+    D2D1_COLOR_F sub = is_light ? D2D1::ColorF(0.30f, 0.34f, 0.42f, alpha) : D2D1::ColorF(1, 1, 1, 0.72f * alpha);
+    D2D1_COLOR_F dim = is_light ? D2D1::ColorF(0.42f, 0.46f, 0.54f, alpha) : D2D1::ColorF(1, 1, 1, 0.56f * alpha);
     D2D1_COLOR_F ios_blue = D2D1::ColorF(0.039f, 0.518f, 1.0f, alpha); // #0a84ff
     D2D1_COLOR_F amber = D2D1::ColorF(0.988f, 0.827f, 0.302f, alpha);   // amber-300
     D2D1_COLOR_F purple = D2D1::ColorF(0.847f, 0.706f, 0.996f, alpha);  // purple-300
@@ -226,14 +226,14 @@ void draw_notch_clipboard_panel(
 
     winrt::com_ptr<ID2D1SolidColorBrush> bar_bg, bar_brd, focus_brd, red_bg, red_brd, card_bg, card_hov, card_brd,
         pin_brd, copy_bg, copy_brd, amb_bg, blu_bg, pur_bg, grn_bg, subtle_pill, ocr_bg;
-    dc->CreateSolidColorBrush(D2D1::ColorF(0.110f, 0.110f, 0.118f, 0.92f * alpha), bar_bg.put());
-    dc->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 0.10f * alpha), bar_brd.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.05f * alpha) : D2D1::ColorF(0.06f, 0.07f, 0.10f, 0.36f * alpha), bar_bg.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.12f * alpha) : D2D1::ColorF(1, 1, 1, 0.14f * alpha), bar_brd.put());
     dc->CreateSolidColorBrush(D2D1::ColorF(0.039f, 0.518f, 1.0f, 0.60f * alpha), focus_brd.put());
     dc->CreateSolidColorBrush(D2D1::ColorF(0.937f, 0.267f, 0.267f, 0.12f * alpha), red_bg.put());
     dc->CreateSolidColorBrush(D2D1::ColorF(0.937f, 0.267f, 0.267f, 0.24f * alpha), red_brd.put());
-    dc->CreateSolidColorBrush(D2D1::ColorF(0.110f, 0.110f, 0.118f, 0.86f * alpha), card_bg.put());
-    dc->CreateSolidColorBrush(D2D1::ColorF(0.145f, 0.145f, 0.157f, 0.92f * alpha), card_hov.put());
-    dc->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 0.06f * alpha), card_brd.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.045f * alpha) : D2D1::ColorF(0.06f, 0.07f, 0.10f, 0.34f * alpha), card_bg.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.09f * alpha) : D2D1::ColorF(0.06f, 0.07f, 0.10f, 0.48f * alpha), card_hov.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.10f * alpha) : D2D1::ColorF(1, 1, 1, 0.14f * alpha), card_brd.put());
     dc->CreateSolidColorBrush(D2D1::ColorF(0.984f, 0.749f, 0.141f, 0.38f * alpha), pin_brd.put());
     dc->CreateSolidColorBrush(D2D1::ColorF(0.039f, 0.518f, 1.0f, 0.15f * alpha), copy_bg.put());
     dc->CreateSolidColorBrush(D2D1::ColorF(0.039f, 0.518f, 1.0f, 0.52f * alpha), copy_brd.put());
@@ -241,8 +241,8 @@ void draw_notch_clipboard_panel(
     dc->CreateSolidColorBrush(D2D1::ColorF(0.039f, 0.518f, 1.0f, 0.20f * alpha), blu_bg.put());
     dc->CreateSolidColorBrush(D2D1::ColorF(0.659f, 0.333f, 0.969f, 0.20f * alpha), pur_bg.put());
     dc->CreateSolidColorBrush(D2D1::ColorF(0.204f, 0.780f, 0.349f, 0.22f * alpha), grn_bg.put());
-    dc->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 0.10f * alpha), subtle_pill.put());
-    dc->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 0.04f * alpha), ocr_bg.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.08f * alpha) : D2D1::ColorF(1, 1, 1, 0.10f * alpha), subtle_pill.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.04f * alpha) : D2D1::ColorF(1, 1, 1, 0.05f * alpha), ocr_bg.put());
 
     // 1. Top Search & Clear Bar
     if (bar_bg && bar_brd) {
@@ -281,7 +281,7 @@ void draw_notch_clipboard_panel(
         }
         draw_lucide_icon(dc, LucideIcon::ClipboardList, cx, cy - 18.0f, 18.0f, dim, 1.9f);
         draw_clip_text(dc, dwrite, trw(L"Belum ada riwayat papan klip", L"No clipboard history"), 12.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-            D2D1::RectF(rc.list_clip.left, cy + 8.0f, rc.list_clip.right, cy + 24.0f), D2D1::ColorF(1, 1, 1, 0.80f * alpha), DWRITE_TEXT_ALIGNMENT_CENTER);
+            D2D1::RectF(rc.list_clip.left, cy + 8.0f, rc.list_clip.right, cy + 24.0f), fg, DWRITE_TEXT_ALIGNMENT_CENTER);
         draw_clip_text(dc, dwrite, trw(L"Teks dan gambar yang disalin akan muncul otomatis di sini", L"Copied text and images will appear here automatically"), 10.2f, DWRITE_FONT_WEIGHT_NORMAL,
             D2D1::RectF(rc.list_clip.left, cy + 25.0f, rc.list_clip.right, cy + 40.0f), sub, DWRITE_TEXT_ALIGNMENT_CENTER);
     } else if (list.empty()) {

@@ -32,6 +32,9 @@ public:
 
     ID2D1Bitmap1* cover_bitmap() const { return cover_bmp_.get(); }
     ID2D1Bitmap1* ambient_bitmap() const { return ambient_bmp_.get(); }
+    float top_luma() const { return top_luma_; }
+    float bottom_luma() const { return bottom_luma_; }
+    float avg_luma() const { return avg_luma_; }
 
 private:
     bool load_cover_from_source(ID2D1DeviceContext* dc, const std::string& src);
@@ -39,6 +42,9 @@ private:
     bool bake_ambient_mesh(ID2D1DeviceContext* dc);
 
     std::string cached_key_;
+    float top_luma_ = 0.0f;
+    float bottom_luma_ = 0.0f;
+    float avg_luma_ = 0.0f;
     winrt::com_ptr<ID2D1Bitmap1> cover_bmp_;
     winrt::com_ptr<ID2D1Bitmap1> ambient_bmp_;
     winrt::com_ptr<ID2D1BitmapBrush1> ambient_brush_;

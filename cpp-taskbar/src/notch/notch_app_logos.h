@@ -16,7 +16,8 @@ void draw_notch_app_logo_box(
     const std::string& category_hint,
     bool muted,
     float alpha,
-    bool use_tinted_notif_box = true
+    bool use_tinted_notif_box = true,
+    const std::string& aumid = ""
 );
 
 // Releases cached device-dependent logo bitmaps and SVG documents prior to D2D device teardown/recreation.

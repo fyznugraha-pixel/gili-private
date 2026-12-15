@@ -114,8 +114,10 @@ pub fn handle_sidecar_module_action(app: &AppHandle, val: &Value) {
             return;
         }
         "toggle_play_pause" | "context" => {
-            if crate::taskbar_sidecar_notch::is_cpp_notch_mode() {
-                let _ = crate::taskbar_native_feeder::handle_sidecar_module_quick_action(&module_id, &action);
+            if crate::taskbar_sidecar_notch::is_cpp_notch_mode()
+                && crate::taskbar_native_feeder::handle_sidecar_module_quick_action(&module_id, &action)
+            {
+                return;
             }
             let _ = app.emit("taskbar-sidecar-module-action", val);
             return;

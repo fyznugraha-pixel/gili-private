@@ -457,7 +457,7 @@ pub fn scan_photo_folder_readonly(state: &mut PhotoSlideshowState) {
     rebuild_photo_playlist(state, list);
 }
 
-/// Prepends unique user-picked image files so newly chosen photos show up first without wiping any linked folder.
+/// Prepends unique user-picked image files and switches out of folder mode so chosen photos are preserved.
 pub fn add_manual_photos(state: &mut PhotoSlideshowState, picked_paths: Vec<String>) -> usize {
     let mut added = Vec::new();
     for raw in picked_paths {
@@ -472,6 +472,7 @@ pub fn add_manual_photos(state: &mut PhotoSlideshowState, picked_paths: Vec<Stri
     }
     let added_count = added.len();
     if added_count > 0 {
+        state.folder_path = None;
         let mut combined = added;
         combined.append(&mut state.manual_photos);
         let mut dedup = Vec::new();

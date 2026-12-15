@@ -13,10 +13,10 @@ fn migration_sentinel_path() -> PathBuf {
             return PathBuf::from(appdata)
                 .join("com.faiz.notch")
                 .join("stores")
-                .join(".legacy_ls_migrated_v1");
+                .join(".legacy_ls_migrated_v2");
         }
     }
-    std::env::temp_dir().join("gili_legacy_ls_migrated_v1")
+    std::env::temp_dir().join("gili_legacy_ls_migrated_v2")
 }
 
 fn legacy_webview_localstorage_exists() -> bool {
@@ -40,7 +40,7 @@ fn mark_migration_done() {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let _ = std::fs::write(&path, b"migrated_v1");
+    let _ = std::fs::write(&path, b"migrated_v2");
 }
 
 pub fn is_migration_done() -> bool {
@@ -297,6 +297,20 @@ pub fn import_legacy_localstorage_stores(
                 true,
             );
             crate::native_settings_sync::push_current_notch_config_to_sidecar();
+        }
+    }
+
+    // Also migrate legacy muted notification apps if missing in native settings.json
+    if let Some(muted) = payload.get("mutedNotifApps") {
+        if !is_empty_json(muted)
+            && crate::native_settings_sync::get_setting("gili_muted_notif_apps_v1").is_none()
+        {
+            crate::native_settings_sync::set_setting_in_cache(
+                "gili_muted_notif_apps_v1",
+                muted.clone(),
+                true,
+            );
+            crate::taskbar_sidecar_flyouts::sync_notifications_to_all_surfaces();
         }
     }
 

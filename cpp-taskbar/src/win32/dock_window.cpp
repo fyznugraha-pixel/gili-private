@@ -112,12 +112,15 @@ bool DockWindow::create(HINSTANCE hinst) {
         shared_,
         [this](int64_t hwnd) {
             hide_preview_and_notify();
+            update_visibility_targets();
             if (callbacks_.on_app_action) {
                 DockAppItem stub{};
-                callbacks_.on_app_action("activate_or_toggle", stub, hwnd, RectF{});
+                callbacks_.on_app_action("activate_only", stub, hwnd, RectF{});
             }
         },
         [this](int64_t hwnd) {
+            hide_preview_and_notify();
+            update_visibility_targets();
             if (callbacks_.on_app_action) {
                 DockAppItem stub{};
                 callbacks_.on_app_action("close_hwnd", stub, hwnd, RectF{});
@@ -127,13 +130,27 @@ bool DockWindow::create(HINSTANCE hinst) {
             if (preview_hovered) {
                 KillTimer(hwnd_, kPreviewCloseTimerId);
             } else {
-                SetTimer(hwnd_, kPreviewCloseTimerId, 220, nullptr);
+                if (!preview_popup_.is_visible()) {
+                    hide_preview_and_notify();
+                    update_visibility_targets();
+                } else {
+                    SetTimer(hwnd_, kPreviewCloseTimerId, 200, nullptr);
+                }
             }
         },
         [this](const std::vector<PreviewSlotSpec>& slots) {
+            if (slots.empty()) {
+                if (preview_synced_with_rust_) {
+                    preview_synced_with_rust_ = false;
+                    if (callbacks_.on_preview_clear) callbacks_.on_preview_clear();
+                }
+                return;
+            }
+            preview_synced_with_rust_ = true;
             if (callbacks_.on_preview_sync) callbacks_.on_preview_sync(slots);
         }
     );
+    preview_popup_.set_dock_hwnd(hwnd_);
 
     SetTimer(hwnd_, kClockTimerId, 1000, nullptr);
     SetTimer(hwnd_, kBackdropRefreshTimerId, 400, nullptr);
@@ -172,6 +189,7 @@ void DockWindow::destroy() {
 }
 
 void DockWindow::apply_config(const NavbarConfig& cfg) {
+    if (is_dragging_mod_) return;
     cfg_ = cfg;
     if (cfg_.modules.empty()) {
         cfg_.modules = {
@@ -188,11 +206,13 @@ void DockWindow::apply_config(const NavbarConfig& cfg) {
     context_menu_.hide();
     hide_preview_and_notify();
     has_app_hover_cursor_ = false;
+    hovered_ = false;
     mag_anim_active_ = false;
     interaction_.app_mag_anim.clear();
     update_visibility_targets();
     poll_auto_hide_state();
     recompute_geometry_and_render();
+    update_window_hit_region(true);
 }
 
 void DockWindow::apply_apps(std::vector<DockAppItem> apps) {
@@ -213,6 +233,19 @@ void DockWindow::apply_apps(std::vector<DockAppItem> apps) {
         });
     }
     apps_ = std::move(apps);
+    if (preview_popup_.is_visible()) {
+        const std::string& cur_id = preview_popup_.current_app_id();
+        bool still_has_windows = false;
+        for (const auto& a : apps_) {
+            if (a.id == cur_id && !a.windows.empty()) {
+                still_has_windows = true;
+                break;
+            }
+        }
+        if (!still_has_windows) {
+            hide_preview_and_notify();
+        }
+    }
     float prev_w = body_w_css_;
     float prev_h = body_h_css_;
     recompute_layout();
@@ -292,8 +325,106 @@ void DockWindow::update_monitor(const MonitorDescriptor& monitor) {
     recompute_geometry_and_render();
 }
 
+void DockWindow::refresh_visibility_now() {
+    poll_auto_hide_state();
+}
+
+namespace {
+
+std::string query_window_exe_lower(HWND w) {
+    if (!w) return {};
+    DWORD pid = 0;
+    GetWindowThreadProcessId(w, &pid);
+    if (pid == 0) return {};
+    HANDLE hproc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!hproc) return {};
+    wchar_t buf[MAX_PATH * 2]{};
+    DWORD len = static_cast<DWORD>(sizeof(buf) / sizeof(buf[0]));
+    std::string out;
+    if (QueryFullProcessImageNameW(hproc, 0, buf, &len) && len > 0) {
+        std::wstring full(buf, len);
+        size_t sep = full.find_last_of(L"\\/");
+        std::wstring base = (sep != std::wstring::npos) ? full.substr(sep + 1) : full;
+        out.reserve(base.size());
+        for (wchar_t ch : base) {
+            if (ch >= L'A' && ch <= L'Z') out.push_back(static_cast<char>(ch - L'A' + L'a'));
+            else if (ch < 128) out.push_back(static_cast<char>(ch));
+        }
+    }
+    CloseHandle(hproc);
+    return out;
+}
+
+bool is_native_shell_flyout_window(HWND w) {
+    if (!w || !IsWindowVisible(w)) return false;
+    wchar_t cls[96]{};
+    GetClassNameW(w, cls, 96);
+    if (wcscmp(cls, L"ControlCenterWindow") == 0
+        || wcscmp(cls, L"XamlExplorerHostIslandWindow") == 0
+        || wcscmp(cls, L"TopLevelWindowForOverflowXamlIsland") == 0
+        || wcscmp(cls, L"NotifyIconOverflowWindow") == 0) {
+        return true;
+    }
+    std::string exe = query_window_exe_lower(w);
+    if (exe == "startmenuexperiencehost.exe"
+        || exe == "searchhost.exe"
+        || exe == "searchapp.exe"
+        || exe == "shellexperiencehost.exe") {
+        return true;
+    }
+    if (wcscmp(cls, L"Windows.UI.Core.CoreWindow") == 0 && exe == "explorer.exe") {
+        return true;
+    }
+    return false;
+}
+
+bool is_window_on_monitor_bounds(HWND w, const RectI& mon_bounds) {
+    if (!w) return false;
+    HMONITOR hmon = MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    if (!hmon || !GetMonitorInfoW(hmon, &mi)) return true;
+    return mi.rcMonitor.left == mon_bounds.left && mi.rcMonitor.top == mon_bounds.top;
+}
+
+bool is_any_gili_flyout_open(HWND self_hwnd, const RectI& mon_bounds) {
+    struct FlyoutProbe {
+        HWND self_hwnd;
+        RectI mon_bounds;
+        bool open;
+    } fprobe{ self_hwnd, mon_bounds, false };
+    EnumThreadWindows(GetCurrentThreadId(), [](HWND w, LPARAM lp) -> BOOL {
+        auto* p = reinterpret_cast<FlyoutProbe*>(lp);
+        if (w == p->self_hwnd || !IsWindowVisible(w)) return TRUE;
+        wchar_t cls[64]{};
+        GetClassNameW(w, cls, 64);
+        if (wcscmp(cls, L"GiliCppTaskbarDockClass") == 0
+            || wcscmp(cls, L"GiliCppTaskbarTooltipClass") == 0
+            || wcscmp(cls, L"GiliDockTooltipClass") == 0
+            || wcscmp(cls, L"GiliNativeNotchWindowClass") == 0
+            || wcscmp(cls, L"GiliStandbyWindowClass") == 0) {
+            return TRUE;
+        }
+        RECT r{};
+        if (GetWindowRect(w, &r) && (r.right - r.left) >= 140 && (r.bottom - r.top) >= 120
+            && is_window_on_monitor_bounds(w, p->mon_bounds)) {
+            p->open = true;
+            return FALSE;
+        }
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&fprobe));
+    return fprobe.open;
+}
+
+} // namespace
+
 bool DockWindow::probe_monitor_fullscreen() const {
     if (!hwnd_) return false;
+
+    HWND fg = GetForegroundWindow();
+    if (is_native_shell_flyout_window(fg) && is_window_on_monitor_bounds(fg, monitor_.bounds)) {
+        return false;
+    }
 
     const auto& mb = monitor_.bounds;
     struct FsProbe {
@@ -306,7 +437,18 @@ bool DockWindow::probe_monitor_fullscreen() const {
         false
     };
 
-    auto check_wnd = [](HWND w, const RECT& mon_rect, DWORD self_pid) -> bool {
+    auto is_desktop_or_shell_class = [](const wchar_t* cls) -> bool {
+        return wcscmp(cls, L"Progman") == 0
+            || wcscmp(cls, L"WorkerW") == 0
+            || wcscmp(cls, L"Shell_TrayWnd") == 0
+            || wcscmp(cls, L"Shell_SecondaryTrayWnd") == 0
+            || wcscmp(cls, L"Windows.UI.Core.CoreWindow") == 0
+            || wcscmp(cls, L"EdgeUiInputTopWndClass") == 0
+            || wcscmp(cls, L"ControlCenterWindow") == 0
+            || wcscmp(cls, L"XamlExplorerHostIslandWindow") == 0;
+    };
+
+    auto check_wnd = [&](HWND w, const RECT& mon_rect, DWORD self_pid) -> bool {
         if (!w || !IsWindowVisible(w) || IsIconic(w)) return false;
         DWORD pid = 0;
         GetWindowThreadProcessId(w, &pid);
@@ -324,18 +466,17 @@ bool DockWindow::probe_monitor_fullscreen() const {
 
         wchar_t cls[64]{};
         GetClassNameW(w, cls, 64);
-        if (wcscmp(cls, L"Progman") == 0
-            || wcscmp(cls, L"WorkerW") == 0
-            || wcscmp(cls, L"Shell_TrayWnd") == 0
-            || wcscmp(cls, L"Shell_SecondaryTrayWnd") == 0
-            || wcscmp(cls, L"Windows.UI.Core.CoreWindow") == 0
-            || wcscmp(cls, L"EdgeUiInputTopWndClass") == 0) {
+        if (is_desktop_or_shell_class(cls)) {
             return false;
         }
 
+        // Maximized windows (including frameless/borderless Electron/MSIX apps like ChatGPT Desktop)
+        // are maximized desktop apps, not exclusive fullscreen.
+        if (IsZoomed(w)) return false;
+
         LONG_PTR style = GetWindowLongPtrW(w, GWL_STYLE);
         bool has_chrome = ((style & WS_CAPTION) == WS_CAPTION) && ((style & WS_THICKFRAME) != 0);
-        if (has_chrome && IsZoomed(w)) return false;
+        if (has_chrome) return false;
 
         RECT wr{};
         if (FAILED(DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &wr, sizeof(wr)))) {
@@ -345,29 +486,38 @@ bool DockWindow::probe_monitor_fullscreen() const {
             && (wr.top <= mon_rect.top + 2)
             && (wr.right >= mon_rect.right - 2)
             && (wr.bottom >= mon_rect.bottom - 2);
-        return covers_mon && !has_chrome;
+        return covers_mon;
     };
 
-    HWND fg = GetForegroundWindow();
     if (check_wnd(fg, probe.mon_rect, probe.self_pid)) {
         return true;
     }
 
+    POINT mon_pt{ (mb.left + mb.right) / 2, (mb.top + mb.bottom) / 2 };
+    HMONITOR self_mon = MonitorFromPoint(mon_pt, MONITOR_DEFAULTTONEAREST);
+    HMONITOR fg_mon = fg ? MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST) : nullptr;
+
     QUERY_USER_NOTIFICATION_STATE quns = QUNS_ACCEPTS_NOTIFICATIONS;
     if (SUCCEEDED(SHQueryUserNotificationState(&quns))
         && (quns == QUNS_RUNNING_D3D_FULL_SCREEN || quns == QUNS_PRESENTATION_MODE)
-        && fg != nullptr) {
-        HMONITOR fg_mon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
-        POINT mon_pt{ (mb.left + mb.right) / 2, (mb.top + mb.bottom) / 2 };
-        HMONITOR self_mon = MonitorFromPoint(mon_pt, MONITOR_DEFAULTTONEAREST);
-        if (fg_mon == self_mon) {
-            wchar_t cls[64]{};
-            GetClassNameW(fg, cls, 64);
-            DWORD fg_pid = 0;
-            GetWindowThreadProcessId(fg, &fg_pid);
-            if (fg_pid != probe.self_pid && wcscmp(cls, L"Progman") != 0 && wcscmp(cls, L"WorkerW") != 0) {
-                return true;
-            }
+        && fg != nullptr
+        && fg_mon == self_mon) {
+        wchar_t cls[64]{};
+        GetClassNameW(fg, cls, 64);
+        DWORD fg_pid = 0;
+        GetWindowThreadProcessId(fg, &fg_pid);
+        if (fg_pid != probe.self_pid && !is_desktop_or_shell_class(cls) && !is_native_shell_flyout_window(fg)) {
+            return true;
+        }
+    }
+
+    // If the foreground window is already on this monitor and wasn't fullscreen (e.g. Start Menu,
+    // desktop, or a normal window raised in front), do not hide the dock for background windows behind it.
+    if (fg != nullptr && fg_mon == self_mon) {
+        DWORD fg_pid = 0;
+        GetWindowThreadProcessId(fg, &fg_pid);
+        if (fg_pid != probe.self_pid) {
+            return false;
         }
     }
 
@@ -392,15 +542,24 @@ bool DockWindow::probe_monitor_fullscreen() const {
             || wcscmp(cls, L"Shell_TrayWnd") == 0
             || wcscmp(cls, L"Shell_SecondaryTrayWnd") == 0
             || wcscmp(cls, L"Windows.UI.Core.CoreWindow") == 0
-            || wcscmp(cls, L"EdgeUiInputTopWndClass") == 0) {
+            || wcscmp(cls, L"EdgeUiInputTopWndClass") == 0
+            || wcscmp(cls, L"ControlCenterWindow") == 0
+            || wcscmp(cls, L"XamlExplorerHostIslandWindow") == 0) {
             return TRUE;
         }
-        LONG_PTR style = GetWindowLongPtrW(w, GWL_STYLE);
-        bool has_chrome = ((style & WS_CAPTION) == WS_CAPTION) && ((style & WS_THICKFRAME) != 0);
-        if (has_chrome) return TRUE;
         RECT wr{};
         if (FAILED(DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &wr, sizeof(wr)))) {
             if (!GetWindowRect(w, &wr)) return TRUE;
+        }
+        RECT inter{};
+        if (!IntersectRect(&inter, &wr, &p->mon_rect)) return TRUE;
+        if ((inter.right - inter.left) < 120 || (inter.bottom - inter.top) < 80) return TRUE;
+
+        LONG_PTR style = GetWindowLongPtrW(w, GWL_STYLE);
+        bool has_chrome = ((style & WS_CAPTION) == WS_CAPTION) && ((style & WS_THICKFRAME) != 0);
+        if (IsZoomed(w) || has_chrome) {
+            // A normal/maximized window sits in front on this monitor; stop scanning behind it.
+            return FALSE;
         }
         if (wr.left <= p->mon_rect.left + 2
             && wr.top <= p->mon_rect.top + 2
@@ -409,7 +568,7 @@ bool DockWindow::probe_monitor_fullscreen() const {
             p->found = true;
             return FALSE;
         }
-        return TRUE;
+        return FALSE;
     }, reinterpret_cast<LPARAM>(&probe));
     return probe.found;
 }
@@ -429,22 +588,27 @@ bool DockWindow::should_auto_hide_now() const {
 void DockWindow::poll_auto_hide_state() {
     if (!hwnd_) return;
 
-    const bool fs_now = ipc_runtime_state_.is_fullscreen || probe_monitor_fullscreen();
+    HWND fg_now = GetForegroundWindow();
+    const bool native_shell_open = is_native_shell_flyout_window(fg_now)
+        && is_window_on_monitor_bounds(fg_now, monitor_.bounds);
+    const bool flyout_open = is_any_gili_flyout_open(hwnd_, monitor_.bounds) || native_shell_open || ipc_runtime_state_.has_open_flyout;
+    const bool fs_now = !flyout_open && (ipc_runtime_state_.is_fullscreen || probe_monitor_fullscreen());
 
     if (!cfg_.auto_hide) {
         bool fs_changed = (fs_now != runtime_state_.is_fullscreen);
+        bool flyout_changed = (flyout_open != runtime_state_.has_open_flyout);
         bool other_changed = runtime_state_.is_cursor_hitting || runtime_state_.is_window_overlapping;
         runtime_state_.is_fullscreen = fs_now;
         runtime_state_.is_cursor_hitting = false;
         runtime_state_.is_window_overlapping = false;
-        runtime_state_.has_open_flyout = ipc_runtime_state_.has_open_flyout;
+        runtime_state_.has_open_flyout = flyout_open;
         if (!fs_now && hidden_clickthrough_ && slide_anim_.current_val < 0.92f && fullscreen_opacity_anim_.current_val > 0.02f) {
             LONG_PTR ex = GetWindowLongPtrW(hwnd_, GWL_EXSTYLE);
             SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, ex & ~WS_EX_TRANSPARENT);
             hidden_clickthrough_ = false;
             update_window_hit_region(true);
         }
-        if (fs_changed || other_changed) {
+        if (fs_changed || flyout_changed || other_changed) {
             update_visibility_targets();
         }
         return;
@@ -455,6 +619,9 @@ void DockWindow::poll_auto_hide_state() {
     const auto& mb = monitor_.bounds;
     const float dpr = std::max(1.0f, monitor_.dpi_scale);
 
+    const LONG ear_pad_px = (cfg_.shape == DockShape::Anchored && last_metrics_.re > 0.5f)
+        ? static_cast<LONG>(std::ceil(last_metrics_.re * dpr))
+        : 0;
     const LONG bar_l = win_screen_x_ + surface_base_ox_px_ + static_cast<LONG>(std::floor(last_metrics_.body_left * dpr));
     const LONG bar_t = win_screen_y_ + surface_base_oy_px_ + static_cast<LONG>(std::floor(last_metrics_.body_top * dpr));
     const LONG bar_r = bar_l + static_cast<LONG>(std::ceil(body_w_css_ * dpr));
@@ -469,48 +636,23 @@ void DockWindow::poll_auto_hide_state() {
         switch (cfg_.position) {
             case DockPosition::Bottom:
                 at_edge = (pt.y >= mb.bottom - kEdgeBandPx);
-                in_revealed_zone = is_revealed && (pt.x >= bar_l && pt.x <= bar_r && pt.y >= bar_t && pt.y < mb.bottom);
+                in_revealed_zone = is_revealed && (pt.x >= bar_l - ear_pad_px && pt.x <= bar_r + ear_pad_px && pt.y >= bar_t && pt.y < mb.bottom);
                 break;
             case DockPosition::Top:
                 at_edge = (pt.y < mb.top + kEdgeBandPx);
-                in_revealed_zone = is_revealed && (pt.x >= bar_l && pt.x <= bar_r && pt.y >= mb.top && pt.y <= bar_b);
+                in_revealed_zone = is_revealed && (pt.x >= bar_l - ear_pad_px && pt.x <= bar_r + ear_pad_px && pt.y >= mb.top && pt.y <= bar_b);
                 break;
             case DockPosition::Left:
                 at_edge = (pt.x < mb.left + kEdgeBandPx);
-                in_revealed_zone = is_revealed && (pt.y >= bar_t && pt.y <= bar_b && pt.x >= mb.left && pt.x <= bar_r);
+                in_revealed_zone = is_revealed && (pt.y >= bar_t - ear_pad_px && pt.y <= bar_b + ear_pad_px && pt.x >= mb.left && pt.x <= bar_r);
                 break;
             case DockPosition::Right:
                 at_edge = (pt.x >= mb.right - kEdgeBandPx);
-                in_revealed_zone = is_revealed && (pt.y >= bar_t && pt.y <= bar_b && pt.x >= bar_l && pt.x < mb.right);
+                in_revealed_zone = is_revealed && (pt.y >= bar_t - ear_pad_px && pt.y <= bar_b + ear_pad_px && pt.x >= bar_l && pt.x < mb.right);
                 break;
         }
     }
     bool cursor_hit = at_edge || in_revealed_zone;
-
-    struct FlyoutProbe {
-        HWND self_hwnd;
-        bool open;
-    } fprobe{ hwnd_, false };
-    EnumThreadWindows(GetCurrentThreadId(), [](HWND w, LPARAM lp) -> BOOL {
-        auto* p = reinterpret_cast<FlyoutProbe*>(lp);
-        if (w == p->self_hwnd || !IsWindowVisible(w)) return TRUE;
-        wchar_t cls[64]{};
-        GetClassNameW(w, cls, 64);
-        if (wcscmp(cls, L"GiliCppTaskbarDockClass") == 0
-            || wcscmp(cls, L"GiliCppTaskbarTooltipClass") == 0
-            || wcscmp(cls, L"GiliDockTooltipClass") == 0
-            || wcscmp(cls, L"GiliNativeNotchWindowClass") == 0
-            || wcscmp(cls, L"GiliStandbyWindowClass") == 0) {
-            return TRUE;
-        }
-        RECT r{};
-        if (GetWindowRect(w, &r) && (r.right - r.left) >= 140 && (r.bottom - r.top) >= 120) {
-            p->open = true;
-            return FALSE;
-        }
-        return TRUE;
-    }, reinterpret_cast<LPARAM>(&fprobe));
-    const bool flyout_open = fprobe.open || ipc_runtime_state_.has_open_flyout;
 
     bool overlapping = false;
     if (cfg_.auto_hide_mode == AutoHideMode::Normal) {
@@ -584,9 +726,10 @@ void DockWindow::poll_auto_hide_state() {
 
 void DockWindow::update_visibility_targets() {
     update_appbar_reservation();
+    const bool effective_fs = runtime_state_.is_fullscreen && !runtime_state_.has_open_flyout;
     const bool hiding = should_auto_hide_now();
     float target_slide = hiding ? 1.0f : 0.0f;
-    float target_fs_opacity = runtime_state_.is_fullscreen ? 0.0f : 1.0f;
+    float target_fs_opacity = effective_fs ? 0.0f : 1.0f;
 
     slide_anim_.smooth_in_out = hiding;
     slide_anim_.set_target(target_slide, hiding ? 460.0f : 340.0f);
@@ -595,18 +738,23 @@ void DockWindow::update_visibility_targets() {
     if (hwnd_) {
         // Restore Win32 hit region BEFORE the reveal animation begins, or unclip during slide-out
         // so floating docks glide cleanly all the way to the monitor edge instead of clipping mid-air.
-        if (!hiding && !runtime_state_.is_fullscreen && hidden_clickthrough_) {
-            LONG_PTR ex = GetWindowLongPtrW(hwnd_, GWL_EXSTYLE);
-            SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, ex & ~WS_EX_TRANSPARENT);
-            hidden_clickthrough_ = false;
-            update_window_hit_region(true);
+        if (!hiding && !effective_fs) {
+            if (hidden_clickthrough_) {
+                LONG_PTR ex = GetWindowLongPtrW(hwnd_, GWL_EXSTYLE);
+                SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, ex & ~WS_EX_TRANSPARENT);
+                hidden_clickthrough_ = false;
+                update_window_hit_region(true);
+            }
+            if (runtime_state_.has_open_flyout || fullscreen_opacity_anim_.current_val < 0.99f || slide_anim_.current_val > 0.05f) {
+                SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
         } else if (slide_anim_.active) {
             update_window_hit_region(true);
         }
     }
 
     // Resume live 60-120fps HLSL Liquid Glass capture immediately when revealing from auto-hide or fullscreen!
-    if (!hiding && !runtime_state_.is_fullscreen
+    if (!hiding && !effective_fs
         && cfg_.optical_refraction && cfg_.style == DockStyle::Liquid
         && current_capture_interval_ms_ == 0) {
         tick_optical_capture(true);
@@ -978,11 +1126,81 @@ void DockWindow::update_window_hit_region(bool force) {
         return;
     }
 
+    const int surf_w_px = std::max(1, static_cast<int>(std::round(surface_w_css_ * dpr)));
+    const int surf_h_px = std::max(1, static_cast<int>(std::round(surface_h_css_ * dpr)));
     const int r_l = surface_base_ox_px_ + static_cast<int>(std::floor(last_metrics_.body_left * dpr));
     const int r_t = surface_base_oy_px_ + static_cast<int>(std::floor(last_metrics_.body_top * dpr));
     const int r_r = surface_base_ox_px_ + static_cast<int>(std::ceil((last_metrics_.body_left + body_w_css_) * dpr));
     const int r_b = surface_base_oy_px_ + static_cast<int>(std::ceil((last_metrics_.body_top + body_h_css_) * dpr));
     HRGN rgn = CreateRectRgn(r_l, r_t, std::max(r_l + 1, r_r), std::max(r_t + 1, r_b));
+    // Preserve Anchored concave ears in the non-hovered window region while subtracting the transparent outer quarter-circles
+    // so DComp never clips the concave tips yet transparent desktop space outside the curves stays click-through.
+    if (rgn && cfg_.shape == DockShape::Anchored && last_metrics_.re > 0.5f) {
+        const int re_px = static_cast<int>(std::ceil(last_metrics_.re * dpr));
+        const int cut_r = std::max(1, re_px - static_cast<int>(std::ceil(1.5f * dpr)));
+        auto diff_circle = [](HRGN target, int cx, int cy, int rad) {
+            HRGN cut = CreateEllipticRgn(cx - rad, cy - rad, cx + rad + 1, cy + rad + 1);
+            if (cut) {
+                CombineRgn(target, target, cut, RGN_DIFF);
+                DeleteObject(cut);
+            }
+        };
+        HRGN ear_rgn = nullptr;
+        switch (cfg_.position) {
+            case DockPosition::Bottom:
+                ear_rgn = CreateRectRgn(
+                    surface_base_ox_px_,
+                    std::max(r_t, r_b - re_px - 1),
+                    surface_base_ox_px_ + surf_w_px,
+                    r_b
+                );
+                if (ear_rgn) {
+                    diff_circle(ear_rgn, r_l - re_px, r_b - re_px, cut_r);
+                    diff_circle(ear_rgn, r_r + re_px, r_b - re_px, cut_r);
+                }
+                break;
+            case DockPosition::Top:
+                ear_rgn = CreateRectRgn(
+                    surface_base_ox_px_,
+                    r_t,
+                    surface_base_ox_px_ + surf_w_px,
+                    std::min(r_b, r_t + re_px + 1)
+                );
+                if (ear_rgn) {
+                    diff_circle(ear_rgn, r_l - re_px, r_t + re_px, cut_r);
+                    diff_circle(ear_rgn, r_r + re_px, r_t + re_px, cut_r);
+                }
+                break;
+            case DockPosition::Left:
+                ear_rgn = CreateRectRgn(
+                    r_l,
+                    surface_base_oy_px_,
+                    std::min(r_r, r_l + re_px + 1),
+                    surface_base_oy_px_ + surf_h_px
+                );
+                if (ear_rgn) {
+                    diff_circle(ear_rgn, r_l + re_px, r_t - re_px, cut_r);
+                    diff_circle(ear_rgn, r_l + re_px, r_b + re_px, cut_r);
+                }
+                break;
+            case DockPosition::Right:
+                ear_rgn = CreateRectRgn(
+                    std::max(r_l, r_r - re_px - 1),
+                    surface_base_oy_px_,
+                    r_r,
+                    surface_base_oy_px_ + surf_h_px
+                );
+                if (ear_rgn) {
+                    diff_circle(ear_rgn, r_r - re_px, r_t - re_px, cut_r);
+                    diff_circle(ear_rgn, r_r - re_px, r_b + re_px, cut_r);
+                }
+                break;
+        }
+        if (ear_rgn) {
+            CombineRgn(rgn, rgn, ear_rgn, RGN_OR);
+            DeleteObject(ear_rgn);
+        }
+    }
     if (rgn && !SetWindowRgn(hwnd_, rgn, FALSE)) {
         DeleteObject(rgn);
     }
@@ -1025,6 +1243,9 @@ void DockWindow::update_appbar_reservation() {
 
     if (!want_reserve) {
         remove_appbar_reservation();
+        return;
+    }
+    if (!appbar_registered_ && runtime_state_.has_open_flyout) {
         return;
     }
 
@@ -1447,9 +1668,16 @@ bool DockWindow::find_flyout_trigger_rect(const std::string& target, RectF& out_
 }
 
 void DockWindow::hide_preview_and_notify() {
+    if (hwnd_) {
+        KillTimer(hwnd_, kPreviewOpenTimerId);
+        KillTimer(hwnd_, kPreviewCloseTimerId);
+    }
+    pending_preview_app_ = -1;
     bool was_open = preview_popup_.is_visible();
+    bool had_remote = preview_synced_with_rust_;
+    preview_synced_with_rust_ = false;
     preview_popup_.hide();
-    if (was_open && callbacks_.on_preview_clear) {
+    if ((was_open || had_remote) && callbacks_.on_preview_clear) {
         callbacks_.on_preview_clear();
     }
 }
@@ -1653,6 +1881,7 @@ void DockWindow::trigger_item_click(const DockHitItem& item, bool shift_down, fl
                 }
             } else {
                 // Multi-window app: toggle live preview tray so user can choose exact window
+                KillTimer(hwnd_, kPreviewOpenTimerId);
                 if (preview_popup_.is_visible() && preview_popup_.current_app_id() == app.id) {
                     hide_preview_and_notify();
                 } else {
@@ -1751,14 +1980,16 @@ LRESULT DockWindow::handle_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             if (wp == kPreviewOpenTimerId) {
                 KillTimer(hwnd_, kPreviewOpenTimerId);
+                int target_app = pending_preview_app_;
+                pending_preview_app_ = -1;
                 if (cfg_.window_previews
                     && hovered_ && !context_menu_.is_visible() && !is_dragging_app_
-                    && pending_preview_app_ >= 0
-                    && pending_preview_app_ < static_cast<int>(apps_.size())) {
-                    const auto& app = apps_[static_cast<size_t>(pending_preview_app_)];
+                    && target_app >= 0
+                    && target_app < static_cast<int>(apps_.size())) {
+                    const auto& app = apps_[static_cast<size_t>(target_app)];
                     if (!app.windows.empty()) {
                         for (const auto& it : layout_.items) {
-                            if (it.kind == DockElementKind::AppSlot && it.app_index == pending_preview_app_) {
+                            if (it.kind == DockElementKind::AppSlot && it.app_index == target_app) {
                                 const auto pal = effective_palette();
                                 preview_popup_.show(app, item_screen_rect_css(it.rect_css), monitor_, cfg_, pal);
                                 break;
@@ -1770,7 +2001,7 @@ LRESULT DockWindow::handle_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             if (wp == kPreviewCloseTimerId) {
                 KillTimer(hwnd_, kPreviewCloseTimerId);
-                if (!preview_popup_.is_hovered() && pending_preview_app_ < 0) {
+                if (!preview_popup_.is_hovered() && (!hovered_ || interaction_.hovered_app_index < 0)) {
                     hide_preview_and_notify();
                     update_visibility_targets();
                 }
@@ -1940,6 +2171,9 @@ LRESULT DockWindow::handle_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                                 vit->rect = RectF{ l, t, r - l, b - t };
                             }
                         }
+                        std::sort(vis.begin(), vis.end(), [&](const VisualSlot& a, const VisualSlot& b) {
+                            return is_vert ? (a.rect.y < b.rect.y) : (a.rect.x < b.rect.x);
+                        });
 
                         int cur_vis = -1;
                         for (int vi = 0; vi < static_cast<int>(vis.size()); ++vi) {
@@ -2001,6 +2235,27 @@ LRESULT DockWindow::handle_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                                         int insert_at = (move_dir > 0) ? (tgt_slot + 1) : tgt_slot;
                                         insert_at = std::clamp(insert_at, 0, static_cast<int>(cfg_.modules.size()));
                                         cfg_.modules.insert(cfg_.modules.begin() + insert_at, std::move(moving));
+                                        // Keep pinnedApps and runningApps adjacent with identical group
+                                        const std::string& moved_id = cfg_.modules[static_cast<size_t>(insert_at)].id;
+                                        if (moved_id == "pinnedApps" || moved_id == "runningApps") {
+                                            const char* companion = (moved_id == "pinnedApps") ? "runningApps" : "pinnedApps";
+                                            int moved_group = cfg_.modules[static_cast<size_t>(insert_at)].group;
+                                            int comp_idx = -1;
+                                            for (int m = 0; m < static_cast<int>(cfg_.modules.size()); ++m) {
+                                                if (cfg_.modules[static_cast<size_t>(m)].id == companion) {
+                                                    comp_idx = m;
+                                                    break;
+                                                }
+                                            }
+                                            if (comp_idx >= 0 && comp_idx != insert_at) {
+                                                auto comp = cfg_.modules[static_cast<size_t>(comp_idx)];
+                                                comp.group = moved_group;
+                                                cfg_.modules.erase(cfg_.modules.begin() + comp_idx);
+                                                if (comp_idx < insert_at) --insert_at;
+                                                int comp_pos = std::clamp(insert_at + 1, 0, static_cast<int>(cfg_.modules.size()));
+                                                cfg_.modules.insert(cfg_.modules.begin() + comp_pos, std::move(comp));
+                                            }
+                                        }
                                         drag_candidate_mod_ = insert_at;
                                         interaction_.dragging_module_slot = drag_candidate_mod_;
                                         did_reorder_mods_ = true;
@@ -2016,6 +2271,26 @@ LRESULT DockWindow::handle_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                                     int insert_at = (move_dir > 0) ? (tgt_slot + 1) : tgt_slot;
                                     insert_at = std::clamp(insert_at, 0, static_cast<int>(cfg_.modules.size()));
                                     cfg_.modules.insert(cfg_.modules.begin() + insert_at, std::move(moving));
+                                    const std::string& moved_id = cfg_.modules[static_cast<size_t>(insert_at)].id;
+                                    if (moved_id == "pinnedApps" || moved_id == "runningApps") {
+                                        const char* companion = (moved_id == "pinnedApps") ? "runningApps" : "pinnedApps";
+                                        std::string moved_zone = cfg_.modules[static_cast<size_t>(insert_at)].fw_zone;
+                                        int comp_idx = -1;
+                                        for (int m = 0; m < static_cast<int>(cfg_.modules.size()); ++m) {
+                                            if (cfg_.modules[static_cast<size_t>(m)].id == companion) {
+                                                comp_idx = m;
+                                                break;
+                                            }
+                                        }
+                                        if (comp_idx >= 0 && comp_idx != insert_at) {
+                                            auto comp = cfg_.modules[static_cast<size_t>(comp_idx)];
+                                            comp.fw_zone = moved_zone;
+                                            cfg_.modules.erase(cfg_.modules.begin() + comp_idx);
+                                            if (comp_idx < insert_at) --insert_at;
+                                            int comp_pos = std::clamp(insert_at + 1, 0, static_cast<int>(cfg_.modules.size()));
+                                            cfg_.modules.insert(cfg_.modules.begin() + comp_pos, std::move(comp));
+                                        }
+                                    }
                                     drag_candidate_mod_ = insert_at;
                                     interaction_.dragging_module_slot = drag_candidate_mod_;
                                     did_reorder_mods_ = true;
@@ -2061,6 +2336,9 @@ LRESULT DockWindow::handle_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             const float bx = x_css - last_metrics_.body_left;
             const float by = y_css - last_metrics_.body_top;
             int hit = hit_test_current_items(bx, by);
+            if (hit < 0 && preview_popup_.is_visible()) {
+                hide_preview_and_notify();
+            }
             interaction_.pressed_item_index = hit;
             if (hit >= 0 && hit < static_cast<int>(layout_.items.size())) {
                 const auto& it = layout_.items[static_cast<size_t>(hit)];
@@ -2099,16 +2377,8 @@ LRESULT DockWindow::handle_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
 
         case WM_LBUTTONUP: {
-            if (GetCapture() == hwnd_) ReleaseCapture();
-            if (hidden_clickthrough_ || (cfg_.auto_hide && slide_anim_.target_val >= 0.5f)) {
-                interaction_.pressed_item_index = -1;
-                return 0;
-            }
-            const float x_css = static_cast<float>(static_cast<short>(LOWORD(lp)) - surface_base_ox_px_) / dpr;
-            const float y_css = static_cast<float>(static_cast<short>(HIWORD(lp)) - surface_base_oy_px_) / dpr;
-            const float bx = x_css - last_metrics_.body_left;
-            const float by = y_css - last_metrics_.body_top;
-
+            // Capture and reset drag flags BEFORE ReleaseCapture(), because ReleaseCapture()
+            // dispatches WM_CAPTURECHANGED synchronously on the same stack.
             bool was_dragging_app = is_dragging_app_;
             bool did_reorder_app = did_reorder_apps_;
             bool was_dragging_mod = is_dragging_mod_;
@@ -2124,6 +2394,15 @@ LRESULT DockWindow::handle_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             interaction_.drag_offset_x = 0.0f;
             interaction_.drag_offset_y = 0.0f;
             interaction_.pressed_item_index = -1;
+
+            if (GetCapture() == hwnd_) ReleaseCapture();
+            if (hidden_clickthrough_ || (cfg_.auto_hide && slide_anim_.target_val >= 0.5f)) {
+                return 0;
+            }
+            const float x_css = static_cast<float>(static_cast<short>(LOWORD(lp)) - surface_base_ox_px_) / dpr;
+            const float y_css = static_cast<float>(static_cast<short>(HIWORD(lp)) - surface_base_oy_px_) / dpr;
+            const float bx = x_css - last_metrics_.body_left;
+            const float by = y_css - last_metrics_.body_top;
 
             if (was_dragging_app) {
                 if (did_reorder_app && callbacks_.on_reorder_apps) {
@@ -2207,6 +2486,8 @@ LRESULT DockWindow::handle_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
         case WM_CAPTURECHANGED:
             if (is_dragging_app_ || is_dragging_mod_ || drag_candidate_app_ >= 0 || drag_candidate_mod_ >= 0) {
+                bool commit_app = did_reorder_apps_;
+                bool commit_mod = did_reorder_mods_;
                 drag_candidate_app_ = -1;
                 drag_candidate_mod_ = -1;
                 is_dragging_app_ = false;
@@ -2218,6 +2499,15 @@ LRESULT DockWindow::handle_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 interaction_.drag_offset_x = 0.0f;
                 interaction_.drag_offset_y = 0.0f;
                 interaction_.pressed_item_index = -1;
+                if (commit_app && callbacks_.on_reorder_apps) {
+                    std::vector<std::string> ordered;
+                    ordered.reserve(apps_.size());
+                    for (const auto& a : apps_) ordered.push_back(a.id);
+                    callbacks_.on_reorder_apps(ordered);
+                }
+                if (commit_mod && callbacks_.on_reorder_modules) {
+                    callbacks_.on_reorder_modules(cfg_.modules);
+                }
                 redraw_content();
             }
             return 0;

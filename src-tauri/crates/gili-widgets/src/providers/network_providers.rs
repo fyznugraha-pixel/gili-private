@@ -502,7 +502,7 @@ pub fn fetch_open_meteo_forecast(
 }
 
 pub fn ping_user_site(cfg: &SiteMonitorConfig) -> SiteStatusSnapshot {
-    let clean_url = match validate_https_url_with_allowlist(&cfg.url, &[]) {
+    let mut current_url = match validate_https_url_with_allowlist(&cfg.url, &[]) {
         Ok(u) => u,
         Err(err) => {
             return SiteStatusSnapshot {
@@ -515,36 +515,93 @@ pub fn ping_user_site(cfg: &SiteMonitorConfig) -> SiteStatusSnapshot {
         }
     };
     let timeout = Duration::from_millis(cfg.timeout_ms.clamp(1500, 15_000));
-    let agent = ureq::AgentBuilder::new().timeout(timeout).build();
+    let agent = ureq::AgentBuilder::new()
+        .redirects(0)
+        .timeout(timeout)
+        .build();
     let started = Instant::now();
-    match agent.head(&clean_url).call() {
-        Ok(resp) => SiteStatusSnapshot {
-            name: cfg.name.clone(),
-            url: clean_url,
-            up: Some(resp.status() < 500),
-            status_code: Some(resp.status()),
-            latency_ms: Some(started.elapsed().as_millis() as u32),
-            checked_label: "Aktif".into(),
-            error: None,
-        },
-        Err(ureq::Error::Status(code, _)) => SiteStatusSnapshot {
-            name: cfg.name.clone(),
-            url: clean_url,
-            up: Some(code < 500),
-            status_code: Some(code),
-            latency_ms: Some(started.elapsed().as_millis() as u32),
-            checked_label: format!("HTTP {code}"),
-            error: None,
-        },
-        Err(_) => SiteStatusSnapshot {
-            name: cfg.name.clone(),
-            url: clean_url,
-            up: Some(false),
-            status_code: None,
-            latency_ms: None,
-            checked_label: "Gagal".into(),
-            error: Some("Timeout atau tidak terjangkau".into()),
-        },
+    for _ in 0..=5 {
+        if let Err(err) = crate::providers::ical_provider::verify_resolved_host_public(&current_url)
+        {
+            return SiteStatusSnapshot {
+                name: cfg.name.clone(),
+                url: current_url,
+                up: Some(false),
+                error: Some(err),
+                ..Default::default()
+            };
+        }
+        match agent.head(&current_url).call() {
+            Ok(resp) => {
+                let status = resp.status();
+                if matches!(status, 301 | 302 | 303 | 307 | 308) {
+                    if let Some(loc) = resp.header("Location") {
+                        match crate::providers::ical_provider::resolve_redirect_url(
+                            &current_url,
+                            loc,
+                        )
+                        .and_then(|next| validate_https_url_with_allowlist(&next, &[]))
+                        {
+                            Ok(next_valid) => {
+                                current_url = next_valid;
+                                continue;
+                            }
+                            Err(err) => {
+                                return SiteStatusSnapshot {
+                                    name: cfg.name.clone(),
+                                    url: current_url,
+                                    up: Some(false),
+                                    status_code: Some(status),
+                                    latency_ms: Some(started.elapsed().as_millis() as u32),
+                                    error: Some(err),
+                                    ..Default::default()
+                                };
+                            }
+                        }
+                    }
+                }
+                return SiteStatusSnapshot {
+                    name: cfg.name.clone(),
+                    url: current_url,
+                    up: Some(status < 500),
+                    status_code: Some(status),
+                    latency_ms: Some(started.elapsed().as_millis() as u32),
+                    checked_label: "Aktif".into(),
+                    error: None,
+                };
+            }
+            Err(ureq::Error::Status(code, _)) => {
+                return SiteStatusSnapshot {
+                    name: cfg.name.clone(),
+                    url: current_url,
+                    up: Some(code < 500),
+                    status_code: Some(code),
+                    latency_ms: Some(started.elapsed().as_millis() as u32),
+                    checked_label: format!("HTTP {code}"),
+                    error: None,
+                };
+            }
+            Err(_) => {
+                return SiteStatusSnapshot {
+                    name: cfg.name.clone(),
+                    url: current_url,
+                    up: Some(false),
+                    status_code: None,
+                    latency_ms: None,
+                    checked_label: "Gagal".into(),
+                    error: Some("Timeout atau tidak terjangkau".into()),
+                };
+            }
+        }
+    }
+    SiteStatusSnapshot {
+        name: cfg.name.clone(),
+        url: current_url,
+        up: Some(false),
+        status_code: None,
+        latency_ms: Some(started.elapsed().as_millis() as u32),
+        checked_label: "Gagal".into(),
+        error: Some("Terlalu banyak redirect.".into()),
     }
 }
 

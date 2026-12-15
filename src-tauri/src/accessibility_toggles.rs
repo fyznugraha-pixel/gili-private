@@ -191,6 +191,7 @@ fn send_key_chord(keys: &[VIRTUAL_KEY]) {
             },
         });
     }
+    crate::taskbar_hotkey::suppress_flyout_win_guard_for_ms(500);
     unsafe {
         let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
     }

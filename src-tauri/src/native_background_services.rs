@@ -87,10 +87,23 @@ pub fn get_prayer_snapshot_for_standby(completed_mask: u8) -> Value {
     } else {
         0
     };
-    let effective_city = if custom_city_enabled {
-        custom_city_name.as_deref().unwrap_or(&geo.0)
+    let (effective_city, eff_lat, eff_lon, eff_offset) = if custom_city_enabled {
+        let cname = custom_city_name.as_deref().unwrap_or(&geo.0);
+        let ckey = cname.trim().to_ascii_lowercase();
+        let cached = CACHED_PRAYER_GEO
+            .get_or_init(|| Mutex::new(None))
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .filter(|(k, _)| *k == ckey)
+            .map(|(_, coords)| coords.clone());
+        if let Some((resolved_name, rlat, rlon)) = cached {
+            (resolved_name, rlat, rlon, 0)
+        } else {
+            (cname.to_string(), geo.1, geo.2, city_offset_min)
+        }
     } else {
-        &geo.0
+        (geo.0.clone(), geo.1, geo.2, 0)
     };
     let st = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
     let empty_holidays = std::path::PathBuf::new();
@@ -102,9 +115,9 @@ pub fn get_prayer_snapshot_for_standby(completed_mask: u8) -> Value {
         &empty_holidays,
     );
     let snap = gili_widgets::providers::prayer_calc::build_prayer_snapshot(
-        effective_city,
-        geo.1,
-        geo.2,
+        &effective_city,
+        eff_lat,
+        eff_lon,
         local_tz_offset_hours(),
         st.wYear as i32,
         st.wMonth as i32,
@@ -118,11 +131,11 @@ pub fn get_prayer_snapshot_for_standby(completed_mask: u8) -> Value {
         "hijriDate": hijri.hijri_formatted,
         "completedMask": completed_mask,
         "timings": {
-            "Fajr": apply_hhmm_offset(&snap.times.subuh, city_offset_min),
-            "Dhuhr": apply_hhmm_offset(&snap.times.dzuhur, city_offset_min),
-            "Asr": apply_hhmm_offset(&snap.times.ashar, city_offset_min),
-            "Maghrib": apply_hhmm_offset(&snap.times.maghrib, city_offset_min),
-            "Isha": apply_hhmm_offset(&snap.times.isya, city_offset_min),
+            "Fajr": apply_hhmm_offset(&snap.times.subuh, eff_offset),
+            "Dhuhr": apply_hhmm_offset(&snap.times.dzuhur, eff_offset),
+            "Asr": apply_hhmm_offset(&snap.times.ashar, eff_offset),
+            "Maghrib": apply_hhmm_offset(&snap.times.maghrib, eff_offset),
+            "Isha": apply_hhmm_offset(&snap.times.isya, eff_offset),
         }
     })
 }
@@ -847,6 +860,49 @@ fn fetch_and_push_aqi(city: &str, lat: f64, lon: f64) -> bool {
 }
 
 static PRAYER_FORCE_REFRESH: AtomicBool = AtomicBool::new(false);
+static CACHED_PRAYER_GEO: OnceLock<Mutex<Option<(String, (String, f64, f64))>>> = OnceLock::new();
+
+fn resolve_prayer_city_coords(city_name: &str) -> Option<(String, f64, f64)> {
+    let trimmed = city_name.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let key = trimmed.to_ascii_lowercase();
+    let slot = CACHED_PRAYER_GEO.get_or_init(|| Mutex::new(None));
+    if let Some((cached_key, coords)) = slot.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+        if cached_key == key {
+            return Some(coords);
+        }
+    }
+
+    let mut encoded = String::with_capacity(trimmed.len() * 2);
+    for b in trimmed.as_bytes() {
+        if b.is_ascii_alphanumeric() || matches!(*b, b'-' | b'_' | b'.' | b'~') {
+            encoded.push(*b as char);
+        } else {
+            use std::fmt::Write;
+            let _ = write!(&mut encoded, "%{:02X}", b);
+        }
+    }
+    let url = format!(
+        "https://geocoding-api.open-meteo.com/v1/search?name={}&count=1&format=json",
+        encoded
+    );
+    let resp = ureq::get(&url).timeout(Duration::from_secs(4)).call().ok()?;
+    let raw = resp.into_string().ok()?;
+    let v: Value = serde_json::from_str(&raw).ok()?;
+    let first = v.get("results")?.as_array()?.first()?;
+    let name = first
+        .get("name")
+        .and_then(|x| x.as_str())
+        .unwrap_or(trimmed)
+        .to_string();
+    let lat = first.get("latitude").and_then(|x| x.as_f64())?;
+    let lon = first.get("longitude").and_then(|x| x.as_f64())?;
+    let coords = (name, lat, lon);
+    *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, coords.clone()));
+    Some(coords)
+}
 
 pub(crate) fn trigger_prayer_refresh_now() {
     PRAYER_FORCE_REFRESH.store(true, Ordering::SeqCst);
@@ -934,10 +990,15 @@ fn sync_prayer_and_check_alerts(
     } else {
         0
     };
-    let effective_city = if custom_city_enabled {
-        custom_city_name.as_deref().unwrap_or(city)
+    let (effective_city, eff_lat, eff_lon, eff_offset) = if custom_city_enabled {
+        let cname = custom_city_name.as_deref().unwrap_or(city);
+        if let Some((resolved_name, rlat, rlon)) = resolve_prayer_city_coords(cname) {
+            (resolved_name, rlat, rlon, 0)
+        } else {
+            (cname.to_string(), lat, lon, city_offset_min)
+        }
     } else {
-        city
+        (city.to_string(), lat, lon, 0)
     };
 
     let empty_holidays = std::path::PathBuf::new();
@@ -949,9 +1010,9 @@ fn sync_prayer_and_check_alerts(
         &empty_holidays,
     );
     let snap = gili_widgets::providers::prayer_calc::build_prayer_snapshot(
-        effective_city,
-        lat,
-        lon,
+        &effective_city,
+        eff_lat,
+        eff_lon,
         tz,
         year,
         month,
@@ -961,13 +1022,13 @@ fn sync_prayer_and_check_alerts(
         hijri.is_ramadan,
     );
 
-    let imsak = apply_hhmm_offset(&snap.times.imsak, city_offset_min);
-    let terbit = apply_hhmm_offset(&snap.times.terbit, city_offset_min);
-    let subuh = apply_hhmm_offset(&snap.times.subuh, city_offset_min);
-    let dzuhur = apply_hhmm_offset(&snap.times.dzuhur, city_offset_min);
-    let ashar = apply_hhmm_offset(&snap.times.ashar, city_offset_min);
-    let maghrib = apply_hhmm_offset(&snap.times.maghrib, city_offset_min);
-    let isya = apply_hhmm_offset(&snap.times.isya, city_offset_min);
+    let imsak = apply_hhmm_offset(&snap.times.imsak, eff_offset);
+    let terbit = apply_hhmm_offset(&snap.times.terbit, eff_offset);
+    let subuh = apply_hhmm_offset(&snap.times.subuh, eff_offset);
+    let dzuhur = apply_hhmm_offset(&snap.times.dzuhur, eff_offset);
+    let ashar = apply_hhmm_offset(&snap.times.ashar, eff_offset);
+    let maghrib = apply_hhmm_offset(&snap.times.maghrib, eff_offset);
+    let isya = apply_hhmm_offset(&snap.times.isya, eff_offset);
 
     let timings_json = json!({
         "Imsak": imsak,

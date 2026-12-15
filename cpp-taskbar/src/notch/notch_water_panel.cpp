@@ -219,8 +219,8 @@ void draw_notch_water_panel(
     D2D1_COLOR_F accent = D2D1::ColorF(0.220f, 0.741f, 0.973f, alpha);     // #38BDF8
     D2D1_COLOR_F accent_deep = D2D1::ColorF(0.008f, 0.518f, 0.780f, alpha); // #0284C7
     D2D1_COLOR_F fg = is_light ? D2D1::ColorF(0.06f, 0.09f, 0.16f, alpha) : D2D1::ColorF(1, 1, 1, alpha);
-    D2D1_COLOR_F sub = D2D1::ColorF(0.631f, 0.631f, 0.667f, alpha);
-    D2D1_COLOR_F dim = D2D1::ColorF(0.443f, 0.443f, 0.478f, alpha);
+    D2D1_COLOR_F sub = is_light ? D2D1::ColorF(0.32f, 0.36f, 0.44f, alpha) : D2D1::ColorF(1, 1, 1, 0.72f * alpha);
+    D2D1_COLOR_F dim = is_light ? D2D1::ColorF(0.45f, 0.49f, 0.56f, alpha) : D2D1::ColorF(1, 1, 1, 0.56f * alpha);
     D2D1_COLOR_F orange = D2D1::ColorF(0.984f, 0.573f, 0.235f, alpha);     // #FB923C
     D2D1_COLOR_F emerald = D2D1::ColorF(0.204f, 0.827f, 0.600f, alpha);    // #34D399
 
@@ -229,16 +229,16 @@ void draw_notch_water_panel(
 
     winrt::com_ptr<ID2D1SolidColorBrush> stroke_br, card_bg, back_wave_br, sky_tint, orange_tint, em_tint,
         white_br, subtle_bg, accent_br, dash_br;
-    dc->CreateSolidColorBrush(D2D1::ColorF(0.165f, 0.165f, 0.192f, alpha), stroke_br.put());
-    dc->CreateSolidColorBrush(D2D1::ColorF(0.090f, 0.090f, 0.110f, alpha), card_bg.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.14f * alpha) : D2D1::ColorF(1, 1, 1, 0.16f * alpha), stroke_br.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.06f * alpha) : D2D1::ColorF(0.06f, 0.07f, 0.10f, 0.34f * alpha), card_bg.put());
     dc->CreateSolidColorBrush(D2D1::ColorF(0.220f, 0.741f, 0.973f, 0.35f * alpha), back_wave_br.put());
     dc->CreateSolidColorBrush(D2D1::ColorF(0.220f, 0.741f, 0.973f, 0.15f * alpha), sky_tint.put());
     dc->CreateSolidColorBrush(D2D1::ColorF(0.984f, 0.573f, 0.235f, 0.16f * alpha), orange_tint.put());
     dc->CreateSolidColorBrush(D2D1::ColorF(0.204f, 0.827f, 0.600f, 0.18f * alpha), em_tint.put());
     dc->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, alpha), white_br.put());
-    dc->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 0.06f * alpha), subtle_bg.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.05f * alpha) : D2D1::ColorF(1, 1, 1, 0.10f * alpha), subtle_bg.put());
     dc->CreateSolidColorBrush(accent, accent_br.put());
-    dc->CreateSolidColorBrush(D2D1::ColorF(0.204f, 0.204f, 0.235f, alpha), dash_br.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.18f * alpha) : D2D1::ColorF(1, 1, 1, 0.22f * alpha), dash_br.put());
 
     // 1. Left: Animated Liquid Water Capsule (68x136, rx=34)
     D2D1_ROUNDED_RECT cap_rr = D2D1::RoundedRect(rc.capsule, 34.0f, 34.0f);

@@ -72,6 +72,7 @@ bool StandbyWindow::create_or_update(
     closing_ = false;
     night_override_ = -1;
     has_wake_anchor_ = false;
+    has_last_mouse_pt_ = false;
     opened_ms_ = GetTickCount64();
     QueryPerformanceFrequency(&qpc_freq_);
     has_last_tick_qpc_ = false;
@@ -104,6 +105,9 @@ bool StandbyWindow::create_or_update(
         }
         target_stage_alpha_ = 1.0f;
         if (!req.animate) stage_alpha_ = 1.0f;
+        if (hud_visible_) {
+            SetTimer(hwnd_, kHudHideTimerId, 4500, nullptr);
+        }
         sync_timer_cadence();
         render_frame();
         return true;
@@ -424,6 +428,11 @@ void StandbyWindow::sync_timer_cadence() {
 void StandbyWindow::bump_hud() {
     if (ctx_.close_on_activity || !hwnd_) return;
     hud_visible_ = true;
+    POINT pt{};
+    RECT wr{};
+    if (GetCursorPos(&pt) && GetWindowRect(hwnd_, &wr) && PtInRect(&wr, pt)) {
+        SetCursor(LoadCursorW(nullptr, IDC_ARROW));
+    }
     SetTimer(hwnd_, kHudHideTimerId, 4500, nullptr);
     sync_timer_cadence();
 }
@@ -619,6 +628,30 @@ void StandbyWindow::render_to_dc(ID2D1DeviceContext* dc, float stage_a, POINT at
     dc->SetTransform(root_xf);
 
     D2D1_COLOR_F tint = dominant_tint_from_media(media_);
+
+    if (night) {
+        in.hud_bg_luma = 0.0f;
+        in.dots_bg_luma = 0.0f;
+    } else {
+        float base_l = sb_color_luma(pal.bg);
+        if (cfg_.active_screen == StandbyScreen::Media && media_.has_media && !media_.title.empty()) {
+            auto calc_media_band_luma = [&](float cover_luma, float radial_a, float vig_a) -> float {
+                if (!artwork_.ambient_bitmap() || in.deep_eco) {
+                    return sb_color_luma(tint) * 0.25f;
+                }
+                // Estimate actual perceived brightness behind the top/bottom liquid-glass pill over bright album covers
+                float cover_l = std::clamp(cover_luma, 0.0f, 1.0f);
+                float tint_l = sb_color_luma(tint);
+                float blended = cover_l * (1.0f - radial_a * 0.30f) + tint_l * (radial_a * 0.30f);
+                return std::clamp(blended * (1.0f - vig_a * 0.28f), 0.0f, 1.0f);
+            };
+            in.hud_bg_luma = std::max(base_l, calc_media_band_luma(artwork_.top_luma(), 0.52f, 0.32f));
+            in.dots_bg_luma = std::max(base_l, calc_media_band_luma(artwork_.bottom_luma(), 0.62f, 0.42f));
+        } else {
+            in.hud_bg_luma = base_l;
+            in.dots_bg_luma = base_l;
+        }
+    }
 
     switch (cfg_.active_screen) {
         case StandbyScreen::Widgets: {
@@ -1071,6 +1104,17 @@ LRESULT CALLBACK StandbyWindow::wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM 
             if (wp == kHudHideTimerId) {
                 KillTimer(hwnd, kHudHideTimerId);
                 self->hud_visible_ = false;
+                POINT cur_pt{};
+                if (GetCursorPos(&cur_pt) && ScreenToClient(hwnd, &cur_pt)) {
+                    self->last_mouse_pt_ = cur_pt;
+                    self->has_last_mouse_pt_ = true;
+                }
+                if (GetCursorPos(&cur_pt)) {
+                    RECT wrc{};
+                    if (GetWindowRect(hwnd, &wrc) && PtInRect(&wrc, cur_pt)) {
+                        SetCursor(nullptr);
+                    }
+                }
                 self->sync_timer_cadence();
                 return 0;
             }
@@ -1100,10 +1144,39 @@ LRESULT CALLBACK StandbyWindow::wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM 
                 }
                 return 0;
             }
-            self->hover_x_ = static_cast<float>(px) / self->dpr_;
-            self->hover_y_ = static_cast<float>(py) / self->dpr_;
+            // Windows posts synthetic 0px WM_MOUSEMOVE whenever a sibling window updates SetWindowRgn
+            // (e.g. Idle Notch resizing on lyric line changes) or desk speakers cause 1-3px optical jitter.
+            // Require real pointer travel (>= 8px to wake hidden HUD, >= 6px to extend visible HUD).
+            if (!self->has_last_mouse_pt_) {
+                self->last_mouse_pt_ = POINT{ px, py };
+                self->has_last_mouse_pt_ = true;
+                self->hover_x_ = static_cast<float>(px) / self->dpr_;
+                self->hover_y_ = static_cast<float>(py) / self->dpr_;
+                return 0;
+            }
+            int mdx = px - self->last_mouse_pt_.x;
+            int mdy = py - self->last_mouse_pt_.y;
+            int dist2 = mdx * mdx + mdy * mdy;
             bool was_hud_visible = self->hud_visible_;
-            self->bump_hud();
+            if (!was_hud_visible) {
+                if (dist2 < 64) { // < 8px: ignore synthetic WM_MOUSEMOVE & micro-jitter
+                    return 0;
+                }
+                self->last_mouse_pt_ = POINT{ px, py };
+                self->hover_x_ = static_cast<float>(px) / self->dpr_;
+                self->hover_y_ = static_cast<float>(py) / self->dpr_;
+                self->bump_hud();
+            } else {
+                if (dist2 == 0) {
+                    return 0;
+                }
+                self->hover_x_ = static_cast<float>(px) / self->dpr_;
+                self->hover_y_ = static_cast<float>(py) / self->dpr_;
+                if (dist2 >= 36) { // >= 6px deliberate movement resets auto-hide timer
+                    self->last_mouse_pt_ = POINT{ px, py };
+                    self->bump_hud();
+                }
+            }
 
             int hk = -1;
             int hi = -1;

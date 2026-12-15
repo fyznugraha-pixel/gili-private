@@ -5,11 +5,36 @@ export interface PinnedAppMatcherInput {
   args?: string;
   arguments?: string;
   lnkPath?: string;
+  aumid?: string;
 }
 
 export interface RunningWindowMatcherInput {
   process_name: string;
   title: string;
+  app_user_model_id?: string;
+  app_display_name?: string;
+}
+
+export function extractWindowPwaKey(win: RunningWindowMatcherInput): string | null {
+  const aumid = (win.app_user_model_id || "").trim().toLowerCase();
+  if (!aumid) return null;
+  const crx = aumid.match(/_crx_([a-z0-9]+)/i)?.[1];
+  if (crx) return `crx:${crx.toLowerCase()}`;
+  const p = (win.process_name || "").toLowerCase();
+  if (BROWSER_EXES.has(p) && !/^(msedge|chrome|brave|vivaldi|opera)(beta|dev|canary)?(\.userdata\..*)?$/i.test(aumid)) {
+    return `aumid:${aumid}`;
+  }
+  return null;
+}
+
+function extractPinnedPwaKey(app: PinnedAppMatcherInput): string | null {
+  const aumid = (app.aumid || "").trim().toLowerCase();
+  const crxFromAumid = aumid.match(/_crx_([a-z0-9]+)/i)?.[1];
+  if (crxFromAumid) return `crx:${crxFromAumid.toLowerCase()}`;
+  const rawArgs = app.args ?? app.arguments ?? "";
+  const appId = rawArgs.match(/--app-id=["']?([^\s"']+)/i)?.[1];
+  if (appId) return `crx:${appId.toLowerCase()}`;
+  return null;
 }
 
 const BROWSER_PROXY_MAP: Record<string, string> = {
@@ -98,8 +123,8 @@ export function isBrowserPwaShortcut(app: PinnedAppMatcherInput): boolean {
 }
 
 function isStandaloneBrowserWindowTitle(title: string, appName: string): boolean {
-  const t = title.trim().toLowerCase();
-  const needle = appName.trim().toLowerCase();
+  const t = title.replace(/\u200B/g, "").trim().toLowerCase();
+  const needle = appName.replace(/\u200B/g, "").trim().toLowerCase();
   if (!t || needle.length < 2) return false;
   if (
     t.endsWith(" - google chrome") ||
@@ -108,7 +133,10 @@ function isStandaloneBrowserWindowTitle(title: string, appName: string): boolean
   ) {
     return false;
   }
-  return t === needle || t.includes(needle);
+  if (t === needle) return true;
+  // Require delimited match so "YouTube Music" never matches "YouTube"
+  const segments = t.split(/\s+[-|—–]\s+/).map((s) => s.trim());
+  return segments.includes(needle);
 }
 
 interface KnownAppMetaDef {
@@ -220,10 +248,21 @@ export function matchesPinnedApp(
   const p = (win.process_name || "").toLowerCase();
   if (!p) return false;
 
+  const winPwaKey = extractWindowPwaKey(win);
+  const pinnedPwaKey = extractPinnedPwaKey(app);
+  if (winPwaKey && pinnedPwaKey) {
+    return winPwaKey === pinnedPwaKey;
+  }
+
   const pwaBrowserExe = getExpectedBrowserExeForPwa(app);
   if (pwaBrowserExe) {
     const matchesBrowser = p === pwaBrowserExe || BROWSER_PROXY_MAP[p] === pwaBrowserExe;
     return matchesBrowser && isStandaloneBrowserWindowTitle(win.title || "", app.name);
+  }
+
+  // Never let the base browser icon swallow a running browser PWA window.
+  if (winPwaKey) {
+    return false;
   }
 
   const targetExe = extractTargetExecutable(app.targetPath, app.args ?? app.arguments);

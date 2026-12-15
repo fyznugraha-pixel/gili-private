@@ -29,6 +29,7 @@ add_library(gili_taskbar_core STATIC
     src/flyouts/flyout_math.cpp
     src/notch/notch_geometry.cpp
     src/notch/notch_ipc.cpp
+    src/notch/notch_ai_markdown.cpp
     src/notch/notch_media_math.cpp
     src/notch/notch_lyrics_inflate.cpp
     src/notch/notch_lyrics_parsers.cpp
@@ -106,6 +107,7 @@ add_library(gili_ui_runtime STATIC
     src/notch/notch_todo_calendar.cpp
     src/notch/notch_todo_panel.cpp
     src/notch/notch_pomodoro_panel.cpp
+    src/notch/notch_drop_target.cpp
     src/notch/notch_dropshelf_panel.cpp
     src/notch/notch_sysmon_panel.cpp
     src/notch/notch_volume_mixer_panel.cpp
@@ -117,8 +119,10 @@ add_library(gili_ui_runtime STATIC
     src/notch/notch_prayer_celestial.cpp
     src/notch/notch_prayer_panel.cpp
     src/notch/notch_prayer_subviews.cpp
+    src/notch/notch_ai_chat_panel.cpp
     src/notch/notch_settings_color_picker.cpp
     src/notch/notch_settings_panel.cpp
+    src/notch/notch_liquid_glass.cpp
     src/notch/notch_window.cpp
     src/widgets/core_widgets.cpp
     src/widgets/module_visuals.cpp

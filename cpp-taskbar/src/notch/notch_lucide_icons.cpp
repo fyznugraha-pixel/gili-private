@@ -1027,6 +1027,30 @@ void draw_lucide_icon(
             g.line(2.8f, 2.8f, 21.2f, 21.2f);
             break;
         }
+        case LucideIcon::MessageCircle: {
+            // Lucide MessageCircle: circular speech bubble seamlessly joined to bottom-left tail
+            g.arc(12.2f, 11.8f, 8.2f, 156.0f, 484.0f, true);
+            const float tail[] = { 7.61f, 18.60f, 3.2f, 20.6f, 4.71f, 15.13f };
+            g.rounded_polyline(tail, 3, 0.8f);
+            break;
+        }
+        case LucideIcon::ArrowUp: {
+            const float head[] = { 6.0f, 11.2f, 12.0f, 5.2f, 18.0f, 11.2f };
+            g.polyline(head, 3);
+            g.line(12.0f, 5.6f, 12.0f, 19.0f);
+            break;
+        }
+        case LucideIcon::Bot: {
+            g.line(12.0f, 4.0f, 12.0f, 8.0f);
+            g.circle(12.0f, 3.2f, 0.9f, true);
+            g.rrect(4.0f, 8.0f, 16.0f, 12.0f, 3.0f);
+            g.line(2.0f, 14.0f, 4.0f, 14.0f);
+            g.line(20.0f, 14.0f, 22.0f, 14.0f);
+            g.circle(9.2f, 13.6f, 1.0f, true);
+            g.circle(14.8f, 13.6f, 1.0f, true);
+            g.line(9.5f, 17.0f, 14.5f, 17.0f);
+            break;
+        }
     }
 }
 

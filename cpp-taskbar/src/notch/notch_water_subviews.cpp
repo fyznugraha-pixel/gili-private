@@ -49,9 +49,10 @@ void draw_ws_text(
     }
 }
 
-void draw_toggle_switch(ID2D1DeviceContext* dc, float x, float y, bool on, D2D1_COLOR_F accent, float alpha) {
+void draw_toggle_switch(ID2D1DeviceContext* dc, float x, float y, bool on, D2D1_COLOR_F accent, bool is_light, float alpha) {
     winrt::com_ptr<ID2D1SolidColorBrush> trk, wbr;
-    dc->CreateSolidColorBrush(on ? accent : D2D1::ColorF(0.204f, 0.204f, 0.235f, alpha), trk.put());
+    D2D1_COLOR_F off_col = is_light ? D2D1::ColorF(0, 0, 0, 0.16f * alpha) : D2D1::ColorF(1, 1, 1, 0.20f * alpha);
+    dc->CreateSolidColorBrush(on ? accent : off_col, trk.put());
     dc->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, alpha), wbr.put());
     if (trk) dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x, y, x + 38.0f, y + 22.0f), 11.0f, 11.0f), trk.get());
     if (wbr) dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(on ? (x + 27.0f) : (x + 11.0f), y + 11.0f), 8.5f, 8.5f), wbr.get());
@@ -107,7 +108,7 @@ void draw_notch_water_subview(
     float bot = cr.bottom - 3.0f;
 
     D2D1_COLOR_F fg = is_light ? D2D1::ColorF(0.06f, 0.09f, 0.16f, alpha) : D2D1::ColorF(1, 1, 1, alpha);
-    D2D1_COLOR_F sub = D2D1::ColorF(0.541f, 0.541f, 0.580f, alpha);
+    D2D1_COLOR_F sub = is_light ? D2D1::ColorF(0.32f, 0.36f, 0.44f, alpha) : D2D1::ColorF(0.65f, 0.67f, 0.72f, alpha);
     D2D1_COLOR_F accent = D2D1::ColorF(0.220f, 0.741f, 0.973f, alpha);
     D2D1_COLOR_F orange = D2D1::ColorF(0.984f, 0.573f, 0.235f, alpha);
     D2D1_COLOR_F emerald = D2D1::ColorF(0.204f, 0.827f, 0.600f, alpha);
@@ -115,16 +116,16 @@ void draw_notch_water_subview(
 
     winrt::com_ptr<ID2D1SolidColorBrush> btn_bg, card_bg, card_brd, tab_bg, tab_act, accent_br, orange_br,
         orange_tint, sky_tint, line_bg, red_bg, red_br;
-    dc->CreateSolidColorBrush(D2D1::ColorF(0.090f, 0.090f, 0.110f, alpha), btn_bg.put());
-    dc->CreateSolidColorBrush(D2D1::ColorF(0.071f, 0.071f, 0.090f, alpha), card_bg.put());
-    dc->CreateSolidColorBrush(D2D1::ColorF(0.118f, 0.118f, 0.145f, alpha), card_brd.put());
-    dc->CreateSolidColorBrush(D2D1::ColorF(0.071f, 0.071f, 0.086f, alpha), tab_bg.put());
-    dc->CreateSolidColorBrush(D2D1::ColorF(0.165f, 0.165f, 0.192f, alpha), tab_act.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.06f * alpha) : D2D1::ColorF(1, 1, 1, 0.10f * alpha), btn_bg.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.05f * alpha) : D2D1::ColorF(0.06f, 0.07f, 0.10f, 0.34f * alpha), card_bg.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.11f * alpha) : D2D1::ColorF(1, 1, 1, 0.14f * alpha), card_brd.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.05f * alpha) : D2D1::ColorF(1, 1, 1, 0.07f * alpha), tab_bg.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.12f * alpha) : D2D1::ColorF(1, 1, 1, 0.18f * alpha), tab_act.put());
     dc->CreateSolidColorBrush(accent, accent_br.put());
     dc->CreateSolidColorBrush(orange, orange_br.put());
     dc->CreateSolidColorBrush(D2D1::ColorF(0.984f, 0.573f, 0.235f, 0.16f * alpha), orange_tint.put());
     dc->CreateSolidColorBrush(D2D1::ColorF(0.220f, 0.741f, 0.973f, 0.16f * alpha), sky_tint.put());
-    dc->CreateSolidColorBrush(D2D1::ColorF(0.114f, 0.114f, 0.137f, alpha), line_bg.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.10f * alpha) : D2D1::ColorF(1, 1, 1, 0.14f * alpha), line_bg.put());
     dc->CreateSolidColorBrush(D2D1::ColorF(1.0f, 0.42f, 0.35f, 0.12f * alpha), red_bg.put());
     dc->CreateSolidColorBrush(D2D1::ColorF(0.86f, 0.15f, 0.15f, alpha), red_br.put());
 
@@ -175,7 +176,8 @@ void draw_notch_water_subview(
         for (int i = 0; i < 7; ++i) {
             float dx = rl + col_w * (static_cast<float>(i) + 0.5f);
             if (i == 6) {
-                draw_arc_ring(dc, dx, dot_y, 10.0f, static_cast<float>(water_today_percent(st)), orange, D2D1::ColorF(0.165f, 0.165f, 0.192f, alpha), 2.8f);
+                D2D1_COLOR_F ring_trk = is_light ? D2D1::ColorF(0, 0, 0, 0.12f * alpha) : D2D1::ColorF(1, 1, 1, 0.18f * alpha);
+                draw_arc_ring(dc, dx, dot_y, 10.0f, static_cast<float>(water_today_percent(st)), orange, ring_trk, 2.8f);
             } else {
                 bool ach = (st.week_ml[static_cast<size_t>(i)] >= st.settings.daily_target_ml * st.settings.streak_threshold_pct / 100);
                 dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(dx, dot_y), 5.0f, 5.0f), ach ? orange_br.get() : tab_act.get());
@@ -403,7 +405,7 @@ void draw_notch_water_subview(
         draw_ws_text(dc, dwrite, L"oz", 11.0f, DWRITE_FONT_WEIGHT_MEDIUM, uoz, st.settings.unit_oz ? fg : sub, DWRITE_TEXT_ALIGNMENT_CENTER);
     } else if (st.settings_tab == NotchWaterSettingsTab::Reminders) {
         draw_row_label(0, trw(L"Pengingat Minum", L"Drink Reminder"), trw(L"Tampilkan pengingat halus di Notch saat waktunya", L"Show gentle Notch reminder when due"));
-        draw_toggle_switch(dc, scard.right - 52.0f, scard.top + (rh - 22.0f) * 0.5f, st.settings.reminder_enabled, accent, alpha);
+        draw_toggle_switch(dc, scard.right - 52.0f, scard.top + (rh - 22.0f) * 0.5f, st.settings.reminder_enabled, accent, is_light, alpha);
 
         draw_row_label(1, trw(L"Interval Pengingat", L"Reminder Interval"), trw(L"Seberapa sering mengingatkan untuk minum", L"How often to remind you to hydrate"));
         const wchar_t* ivs[4] = { trw(L"1j", L"1h"), trw(L"1.5j", L"1.5h"), trw(L"2j", L"2h"), trw(L"3j", L"3h") };
@@ -419,7 +421,7 @@ void draw_notch_water_subview(
         }
 
         draw_row_label(2, trw(L"Jangan Ganggu saat Fokus", L"Do Not Disturb on Focus"), trw(L"Jeda pengingat minum saat Pomodoro Fokus", L"Pause water reminders during Pomodoro Focus"));
-        draw_toggle_switch(dc, scard.right - 52.0f, scard.top + rh * 2.0f + (rh - 22.0f) * 0.5f, st.settings.dnd_focus, accent, alpha);
+        draw_toggle_switch(dc, scard.right - 52.0f, scard.top + rh * 2.0f + (rh - 22.0f) * 0.5f, st.settings.dnd_focus, accent, is_light, alpha);
     } else {
         draw_row_label(0, trw(L"Batas Streak", L"Streak Threshold"), trw(L"Target harian minimum untuk jaga streak", L"Minimum daily target required to keep streak"));
         int thr_ml = st.settings.daily_target_ml * st.settings.streak_threshold_pct / 100;
@@ -429,7 +431,7 @@ void draw_notch_water_subview(
             10.8f, DWRITE_FONT_WEIGHT_BOLD, badge, orange, DWRITE_TEXT_ALIGNMENT_CENTER);
 
         draw_row_label(1, trw(L"Pakai Jeda Streak Otomatis", L"Auto-use Streak Freeze"), trw(L"Lindungi streak otomatis saat hari terlewat", L"Protect streak automatically on missed days"));
-        draw_toggle_switch(dc, scard.right - 52.0f, scard.top + rh + (rh - 22.0f) * 0.5f, st.settings.auto_use_freeze, accent, alpha);
+        draw_toggle_switch(dc, scard.right - 52.0f, scard.top + rh + (rh - 22.0f) * 0.5f, st.settings.auto_use_freeze, accent, is_light, alpha);
 
         draw_row_label(2, trw(L"Hapus Semua Riwayat", L"Clear All History"), trw(L"Reset seluruh catatan minum dan hitungan streak", L"Reset all hydration records and streak count"));
         float r2y = scard.top + rh * 2.0f + (rh - 28.0f) * 0.5f;
@@ -437,7 +439,7 @@ void draw_notch_water_subview(
             D2D1_RECT_F b_ok = D2D1::RectF(scard.right - 110.0f, r2y, scard.right - 14.0f, r2y + 28.0f);
             D2D1_RECT_F b_no = D2D1::RectF(b_ok.left - 58.0f, r2y, b_ok.left - 6.0f, r2y + 28.0f);
             if (red_br) dc->FillRoundedRectangle(D2D1::RoundedRect(b_ok, 14.0f, 14.0f), red_br.get());
-            draw_ws_text(dc, dwrite, trw(L"Ya, Hapus", L"Confirm Delete"), 10.5f, DWRITE_FONT_WEIGHT_BOLD, b_ok, fg, DWRITE_TEXT_ALIGNMENT_CENTER);
+            draw_ws_text(dc, dwrite, trw(L"Ya, Hapus", L"Confirm Delete"), 10.5f, DWRITE_FONT_WEIGHT_BOLD, b_ok, D2D1::ColorF(1, 1, 1, alpha), DWRITE_TEXT_ALIGNMENT_CENTER);
             draw_ws_text(dc, dwrite, trw(L"Batal", L"Cancel"), 10.5f, DWRITE_FONT_WEIGHT_MEDIUM, b_no, sub, DWRITE_TEXT_ALIGNMENT_CENTER);
         } else {
             D2D1_RECT_F b_del = D2D1::RectF(scard.right - 98.0f, r2y, scard.right - 14.0f, r2y + 28.0f);

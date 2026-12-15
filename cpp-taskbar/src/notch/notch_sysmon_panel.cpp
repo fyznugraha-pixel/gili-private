@@ -219,20 +219,20 @@ void draw_notch_sysmon_panel(
 
     SysMonRects rc = compute_sysmon_rects(content_rect);
     D2D1_COLOR_F fg = is_light ? D2D1::ColorF(0.08f, 0.10f, 0.14f, alpha) : D2D1::ColorF(1, 1, 1, alpha);
-    D2D1_COLOR_F sub = is_light ? D2D1::ColorF(0.32f, 0.36f, 0.44f, alpha) : D2D1::ColorF(0.631f, 0.631f, 0.667f, alpha);
+    D2D1_COLOR_F sub = is_light ? D2D1::ColorF(0.32f, 0.36f, 0.44f, alpha) : D2D1::ColorF(1, 1, 1, 0.72f * alpha);
     D2D1_COLOR_F c_cpu = D2D1::ColorF(0.220f, 0.510f, 0.965f, alpha);   // #3882F6
     D2D1_COLOR_F c_gpu = D2D1::ColorF(0.655f, 0.545f, 0.980f, alpha);   // #A78BFA
     D2D1_COLOR_F c_wifi = D2D1::ColorF(0.204f, 0.765f, 0.627f, alpha);  // #34C3A0
     D2D1_COLOR_F c_mem = D2D1::ColorF(0.961f, 0.710f, 0.192f, alpha);   // #F5B531
 
     winrt::com_ptr<ID2D1SolidColorBrush> bar_bg, bar_brd, active_tab_br, card_bg, card_hov, card_brd, track_br;
-    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.06f * alpha) : D2D1::ColorF(0.071f, 0.071f, 0.086f, alpha), bar_bg.put());
-    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.10f * alpha) : D2D1::ColorF(1, 1, 1, 0.06f * alpha), bar_brd.put());
-    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(1, 1, 1, 0.88f * alpha) : D2D1::ColorF(0.165f, 0.165f, 0.192f, alpha), active_tab_br.put());
-    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.045f * alpha) : D2D1::ColorF(0.063f, 0.063f, 0.082f, alpha), card_bg.put());
-    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.085f * alpha) : D2D1::ColorF(0.082f, 0.082f, 0.108f, alpha), card_hov.put());
-    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.11f * alpha) : D2D1::ColorF(0.118f, 0.118f, 0.145f, alpha), card_brd.put());
-    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.10f * alpha) : D2D1::ColorF(0.114f, 0.114f, 0.145f, alpha), track_br.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.06f * alpha) : D2D1::ColorF(0.06f, 0.07f, 0.10f, 0.34f * alpha), bar_bg.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.10f * alpha) : D2D1::ColorF(1, 1, 1, 0.14f * alpha), bar_brd.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(1, 1, 1, 0.88f * alpha) : D2D1::ColorF(1, 1, 1, 0.18f * alpha), active_tab_br.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.045f * alpha) : D2D1::ColorF(0.06f, 0.07f, 0.10f, 0.34f * alpha), card_bg.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.085f * alpha) : D2D1::ColorF(0.06f, 0.07f, 0.10f, 0.48f * alpha), card_hov.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.11f * alpha) : D2D1::ColorF(1, 1, 1, 0.14f * alpha), card_brd.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.10f * alpha) : D2D1::ColorF(1, 1, 1, 0.14f * alpha), track_br.put());
 
     // 1. Sub-tab Selector Bar (Summary | CPU | GPU | Wi-Fi | Memory)
     if (bar_bg && bar_brd) {

@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { load } from "@tauri-apps/plugin-store";
 import { check, Update } from "@tauri-apps/plugin-updater";
 import { getTaskbarProStatus } from "./taskbarProService";
 
@@ -64,6 +65,14 @@ export async function downloadAndInstallAppUpdate(
   if (await isStoreManagedApp()) {
     throw new Error("Updates for Microsoft Store builds are managed through Microsoft Store.");
   }
+  // Flush pending settings before the NSIS updater triggers std::process::exit(0).
+  try {
+    const s = await load("settings.json", { autoSave: true });
+    await s.save();
+  } catch {}
+  try {
+    await invoke("flush_all_settings");
+  } catch {}
   let totalLength = 0;
   let downloadedBytes = 0;
 

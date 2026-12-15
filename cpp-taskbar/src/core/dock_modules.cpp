@@ -94,7 +94,7 @@ const std::vector<CatalogModuleTheme>& catalog_table() {
           0x0d2e3d, 0x114357, 0x091f2a, 0x34d399, false, false, 3, ModuleVisualKind::TogglePill, ModuleIconKind::Radio },
 
         // 29..34 Produktif
-        { "hitung_mundur", "Hitung mundur", "Countdown", "3h", "Deadline rilis", "3h",
+        { "hitung_mundur", "Hitung mundur", "Countdown", "H-7", "Target Fokus", "H-7",
           0x1e1b6e, 0x312e81, 0x171554, 0xa5b4fc, false, false, 2, ModuleVisualKind::IconText, ModuleIconKind::Hourglass },
         { "kalkulator_konverter", "Kalkulator & konverter", "Calculator & Converter", "1.250", "Konversi", "=",
           0x242428, 0x1c1c1e, 0x141416, 0xff9500, false, false, 2, ModuleVisualKind::IconText, ModuleIconKind::Calculator },
@@ -312,7 +312,7 @@ ModuleSnapshot make_default_module_snapshot(const std::string& id) {
         else if (canonical == "kontrol_media") { s.secondary_text = "Controls"; }
         else if (canonical == "kutipan_harian") { s.primary_text = "Focus on one thing"; s.secondary_text = "Daily quote"; }
         else if (canonical == "mixer_suara") { s.secondary_text = "4 apps"; }
-        else if (canonical == "hitung_mundur") { s.primary_text = "3d"; s.secondary_text = "Release deadline"; s.compact_text = "3d"; }
+        else if (canonical == "hitung_mundur") { s.primary_text = "7d"; s.secondary_text = "Focus Target"; s.compact_text = "7d"; }
         else if (canonical == "kalkulator_konverter") { s.secondary_text = "Convert"; }
         else if (canonical == "waktu_layar") { s.primary_text = "4h 15m"; s.secondary_text = "Today"; s.compact_text = "4h"; }
         else if (canonical == "jadwal_kelas") { s.primary_text = "Databases"; s.secondary_text = "13:00 · Rm 302"; }

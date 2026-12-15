@@ -117,6 +117,7 @@ void draw_tab_glyph(ID2D1DeviceContext* dc, int idx, const D2D1_RECT_F& rc, D2D1
         LucideIcon::ClipboardList,
         LucideIcon::Droplet,
         LucideIcon::Moon,
+        LucideIcon::MessageCircle,
         LucideIcon::Settings,
         LucideIcon::Bell
     };

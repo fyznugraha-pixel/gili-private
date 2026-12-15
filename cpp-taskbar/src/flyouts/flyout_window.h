@@ -74,6 +74,10 @@ public:
     void apply_popover_store_json(const JsonValue& store_obj);
     JsonValue export_popover_store_json() const;
     void sync_module_snapshots(const std::vector<ModuleSnapshot>& mods);
+    void refresh_countdown_if_day_changed();
+    bool has_live_countdown_snapshot() const {
+        return popover_state_.live_snapshots.find("hitung_mundur") != popover_state_.live_snapshots.end();
+    }
     void sync_audio_spectrum(const AudioSpectrumState& spec);
     void apply_app_audio_delta(uint32_t pid, const std::string& name, double volume_0_1, bool has_vol, bool muted, bool has_mute);
     void set_piped_mode(bool piped) { piped_mode_ = piped; }
@@ -124,7 +128,9 @@ private:
     std::string notified_target_;
     bool win_key_down_in_wnd_ = false;
     bool win_key_interrupted_in_wnd_ = false;
+    uint64_t last_win_key_toggle_qpc_ = 0;
     bool search_apps_hydrated_ = false;
+    int last_countdown_day_key_ = 0;
     uint32_t seen_device_gen_ = 0;
     uint64_t anim_start_qpc_ = 0;
     double qpc_freq_ms_ = 1.0;
@@ -166,7 +172,8 @@ private:
 
     bool reattach_dcomp_visuals();
     void ensure_surface_and_backdrop();
-    void sync_dynamic_popover_size();
+    void compute_current_target_size(FlyoutTarget target, const std::string& module_id, float& out_w, float& out_h) const;
+    void sync_dynamic_flyout_size();
     void apply_backdrop_brushes();
     void render_edge_refraction_mask();
     void render_content();

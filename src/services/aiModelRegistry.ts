@@ -175,7 +175,7 @@ function getAllCustomModelsMap(): Record<string, AiModelConfig[]> {
   return {};
 }
 
-function getSavedCustomModels(provider: AiProviderId): AiModelConfig[] {
+export function getSavedCustomModels(provider: AiProviderId): AiModelConfig[] {
   const map = getAllCustomModelsMap();
   const list = map[provider];
   return Array.isArray(list) ? list : [];

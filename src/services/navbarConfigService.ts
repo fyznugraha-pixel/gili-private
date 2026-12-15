@@ -1,5 +1,5 @@
 import { load, Store } from "@tauri-apps/plugin-store";
-import { emit } from "@tauri-apps/api/event";
+import { emit, listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import {
   NavbarConfig,
@@ -120,6 +120,34 @@ export function subscribeToNavbarConfig(
     };
     window.addEventListener("gili-navbar-config-sync", domHandler);
     unlistenFns.push(() => window.removeEventListener("gili-navbar-config-sync", domHandler));
+
+    // 4. Tauri backend events (when native C++ sidecar reorders modules or toggles module views)
+    let disposed = false;
+    const handleBackendPayload = (payload: unknown) => {
+      if (disposed || !payload || typeof payload !== "object") return;
+      const normalized = normalizeNavbarConfig(payload as Partial<NavbarConfig>);
+      const isSelfEcho =
+        pendingConfigToSave !== null &&
+        JSON.stringify(normalized) === JSON.stringify(pendingConfigToSave);
+      if (!isSelfEcho) {
+        if (debouncedSaveTimer) {
+          clearTimeout(debouncedSaveTimer);
+          debouncedSaveTimer = null;
+        }
+        pendingConfigToSave = null;
+      }
+      try {
+        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(normalized));
+      } catch {}
+      onUpdate(normalized);
+    };
+    const p1 = listen<NavbarConfig>("navbar_config_updated", (ev) => handleBackendPayload(ev.payload));
+    const p2 = listen<NavbarConfig>("gili-navbar-config-sync", (ev) => handleBackendPayload(ev.payload));
+    unlistenFns.push(() => {
+      disposed = true;
+      p1.then((fn) => fn()).catch(() => {});
+      p2.then((fn) => fn()).catch(() => {});
+    });
   }
 
   return () => {
@@ -539,9 +567,11 @@ export async function saveNavbarConfig(config: NavbarConfig): Promise<NavbarConf
   pendingConfigToSave = normalized;
   if (debouncedSaveTimer) clearTimeout(debouncedSaveTimer);
   debouncedSaveTimer = setTimeout(() => {
+    debouncedSaveTimer = null;
     if (pendingConfigToSave) {
-      flushConfigToStore(pendingConfigToSave);
+      const toFlush = pendingConfigToSave;
       pendingConfigToSave = null;
+      flushConfigToStore(toFlush);
     }
   }, 250);
 

@@ -674,4 +674,136 @@ void popover_draw_weather_art(
     }
 }
 
+namespace {
+
+int64_t cd_days_from_civil(int y, int m, int d) {
+    y -= (m <= 2) ? 1 : 0;
+    const int64_t era = (y >= 0 ? y : y - 399) / 400;
+    const unsigned yoe = static_cast<unsigned>(y - era * 400);
+    const unsigned doy = (153u * static_cast<unsigned>(m + (m > 2 ? -3 : 9)) + 2u) / 5u + static_cast<unsigned>(d) - 1u;
+    const unsigned doe = yoe * 365u + yoe / 4u - yoe / 100u + doy;
+    return era * 146097 + static_cast<int64_t>(doe) - 719468;
+}
+
+void cd_civil_from_days(int64_t z, int& y, int& m, int& d) {
+    z += 719468;
+    const int64_t era = (z >= 0 ? z : z - 146096) / 146097;
+    const unsigned doe = static_cast<unsigned>(z - era * 146097);
+    const unsigned yoe = (doe - doe / 1460u + doe / 36524u - doe / 146096u) / 365u;
+    int64_t yy = static_cast<int64_t>(yoe) + era * 400;
+    const unsigned doy = doe - (365u * yoe + yoe / 4u - yoe / 100u);
+    const unsigned mp = (5u * doy + 2u) / 153u;
+    d = static_cast<int>(doy - (153u * mp + 2u) / 5u + 1u);
+    m = static_cast<int>(mp) + (mp < 10u ? 3 : -9);
+    y = static_cast<int>(yy + (m <= 2 ? 1 : 0));
+}
+
+int cd_days_in_month(int y, int m) {
+    static const int kDim[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+    if (m < 1 || m > 12) return 30;
+    int d = kDim[m - 1];
+    if (m == 2 && ((y % 4 == 0 && y % 100 != 0) || (y % 400 == 0))) d = 29;
+    return d;
+}
+
+int cd_dow(int y, int m, int d) {
+    int64_t days = cd_days_from_civil(y, m, d);
+    int r = static_cast<int>((days + 4) % 7);
+    return (r < 0) ? (r + 7) : r;
+}
+
+} // namespace
+
+void popover_set_countdown_offset_days(CatalogPopoverState& st, int offset_days) {
+    SYSTEMTIME now{};
+    GetLocalTime(&now);
+    int64_t target = cd_days_from_civil(now.wYear, now.wMonth, now.wDay) + offset_days;
+    cd_civil_from_days(target, st.countdown_year, st.countdown_month, st.countdown_day);
+    st.countdown_view_year = st.countdown_year;
+    st.countdown_view_month = st.countdown_month;
+}
+
+void popover_ensure_countdown_defaults(CatalogPopoverState& st) {
+    if (st.countdown_year < 1970 || st.countdown_year > 2199 || st.countdown_month < 1 || st.countdown_month > 12 || st.countdown_day < 1) {
+        popover_set_countdown_offset_days(st, 7);
+    } else {
+        st.countdown_day = std::clamp(st.countdown_day, 1, cd_days_in_month(st.countdown_year, st.countdown_month));
+    }
+    if (st.countdown_view_year < 1970 || st.countdown_view_month < 1 || st.countdown_view_month > 12) {
+        st.countdown_view_year = st.countdown_year;
+        st.countdown_view_month = st.countdown_month;
+    }
+}
+
+PopoverCountdownInfo popover_compute_countdown_info(int target_year, int target_month, int target_day) {
+    PopoverCountdownInfo out{};
+    SYSTEMTIME now{};
+    GetLocalTime(&now);
+    const int64_t today_serial = cd_days_from_civil(now.wYear, now.wMonth, now.wDay);
+    const int64_t target_serial = cd_days_from_civil(target_year, target_month, target_day);
+    out.diff_days = static_cast<int>(target_serial - today_serial);
+
+    if (out.diff_days > 0) {
+        const int64_t secs_left_today =
+            static_cast<int64_t>(23 - now.wHour) * 3600 +
+            static_cast<int64_t>(59 - now.wMinute) * 60 +
+            static_cast<int64_t>(60 - now.wSecond);
+        const int64_t total_secs = static_cast<int64_t>(out.diff_days - 1) * 86400 + secs_left_today;
+        out.rem_days = static_cast<int>(total_secs / 86400);
+        out.rem_hours = static_cast<int>((total_secs % 86400) / 3600);
+        out.rem_mins = static_cast<int>((total_secs % 3600) / 60);
+        out.rem_secs = static_cast<int>(total_secs % 60);
+
+        // Scale bar smoothly across 30-day window (or wider window if target is > 30 days away)
+        const float denom = (out.diff_days <= 30) ? 30.0f : static_cast<float>(std::min(365, out.diff_days + 15));
+        out.progress = std::clamp((denom - static_cast<float>(out.diff_days)) / denom, 0.08f, 0.98f);
+    } else {
+        out.progress = 1.0f;
+    }
+    return out;
+}
+
+ModuleSnapshot popover_build_countdown_snapshot(const CatalogPopoverState& st) {
+    CatalogPopoverState copy = st;
+    popover_ensure_countdown_defaults(copy);
+    const PopoverCountdownInfo info = popover_compute_countdown_info(copy.countdown_year, copy.countdown_month, copy.countdown_day);
+
+    static const char* kShortMonId[12] = { "Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des" };
+    static const char* kShortMonEn[12] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
+    const char* const* kShortMon = is_id_ui() ? kShortMonId : kShortMonEn;
+    const int mi = std::clamp(copy.countdown_month - 1, 0, 11);
+
+    std::string badge;
+    if (info.diff_days > 0) {
+        badge = is_id_ui() ? ("H-" + std::to_string(info.diff_days)) : (std::to_string(info.diff_days) + "d");
+    } else if (info.diff_days == 0) {
+        badge = is_id_ui() ? "H!" : "D!";
+    } else {
+        badge = "+" + std::to_string(-info.diff_days);
+    }
+
+    std::string label = copy.countdown_title;
+    if (label.empty()) {
+        label = std::to_string(copy.countdown_day) + " " + kShortMon[mi];
+    }
+
+    ModuleSnapshot s = make_default_module_snapshot("hitung_mundur");
+    s.primary_text = badge;
+    s.compact_text = badge;
+    s.secondary_text = label;
+    s.progress = info.progress;
+    s.active = (info.diff_days >= 0);
+    return s;
+}
+
+float compute_countdown_popover_height(const CatalogPopoverState& st) {
+    CatalogPopoverState copy = st;
+    popover_ensure_countdown_defaults(copy);
+    int first_dow = cd_dow(copy.countdown_view_year, copy.countdown_view_month, 1);
+    int dim = cd_days_in_month(copy.countdown_view_year, copy.countdown_view_month);
+    int num_rows = (first_dow + dim + 6) / 7;
+    // Header(44) + Hero(76) + TitleInput(38) + CalHeader(28) + DayHeaders(16) + Grid(rows*24) + QuickRow(36) + Pad(26)
+    return 264.0f + static_cast<float>(num_rows) * 24.0f;
+}
+
 } // namespace gili

@@ -7,6 +7,23 @@
 
 namespace gili {
 
+void compute_tray_flyout_size(const TrayFlyoutState& state, float& out_w, float& out_h) {
+    out_w = 260.0f;
+    const float chrome_h = 104.0f + (state.feedback_text.empty() ? 0.0f : 30.0f);
+    float body_h = 92.0f;
+    if (state.is_loading && state.items.empty()) {
+        body_h = 96.0f;
+    } else if (state.items.empty()) {
+        body_h = 92.0f;
+    } else {
+        const size_t n = std::min<size_t>(state.items.size(), 48);
+        const int rows = static_cast<int>((n + 3) / 4);
+        const float grid_h = static_cast<float>(rows) * 48.0f - 8.0f + 4.0f;
+        body_h = std::clamp(grid_h, 44.0f, 236.0f);
+    }
+    out_h = chrome_h + body_h;
+}
+
 float draw_tray_flyout(
     FlyoutDrawCtx& ctx,
     const TrayFlyoutState& state,
@@ -54,8 +71,9 @@ float draw_tray_flyout(
             flyout_draw_chevron_up(ctx, win_x + 10.0f, btn_y + btn_sz * 0.5f, 10.0f, c);
             flyout_draw_text(ctx, "Windows", D2D1::RectF(win_x + 18.0f, btn_y, win_x + win_w - 4.0f, btn_y + btn_sz), 10.5f, DWRITE_FONT_WEIGHT_MEDIUM, c);
         },
-        [emit_action]() {
+        [emit_action, close_flyout]() {
             emit_action({ "tray", "open_windows_overflow", "", "", 0.0, false, 0, 0 });
+            close_flyout();
         }
     );
 
@@ -149,13 +167,13 @@ float draw_tray_flyout(
         flyout_draw_text(
             ctx,
             state.load_error ? tr("Gagal membaca aplikasi tray.", "Failed to read tray apps.") : tr("Tidak ada ikon tray terdeteksi", "No tray icons detected"),
-            D2D1::RectF(x0 + 8.0f, body_top + 28.0f, x1 - 8.0f, body_top + 56.0f),
+            D2D1::RectF(x0 + 8.0f, body_top + 16.0f, x1 - 8.0f, body_top + 44.0f),
             11.0f,
             DWRITE_FONT_WEIGHT_REGULAR,
             ctx.pal.text_2,
             DWRITE_TEXT_ALIGNMENT_CENTER
         );
-        const RectF act_r{ x0 + (x1 - x0 - 140.0f) * 0.5f, body_top + 66.0f, 140.0f, 26.0f };
+        const RectF act_r{ x0 + (x1 - x0 - 140.0f) * 0.5f, body_top + 52.0f, 140.0f, 26.0f };
         bool hov = (ctx.hovered_id == "tray_empty_action");
         flyout_draw_chip(ctx, D2D1::RectF(act_r.x, act_r.y, act_r.x + act_r.width, act_r.y + act_r.height), 7.0f, hov, false);
         flyout_draw_text(ctx, state.load_error ? tr("Coba lagi", "Try again") : tr("Buka Tray Windows (^)", "Open Windows Tray (^)"), D2D1::RectF(act_r.x, act_r.y, act_r.x + act_r.width, act_r.y + act_r.height), 11.0f, DWRITE_FONT_WEIGHT_MEDIUM, ctx.pal.text, DWRITE_TEXT_ALIGNMENT_CENTER);
@@ -164,8 +182,9 @@ float draw_tray_flyout(
             act_r,
             false,
             false,
-            [emit_action, err = state.load_error]() {
+            [emit_action, close_flyout, err = state.load_error]() {
                 emit_action({ "tray", err ? "refresh" : "open_windows_overflow", "", "", 0.0, false, 0, 0 });
+                if (!err) close_flyout();
             },
             nullptr,
             nullptr,
@@ -182,7 +201,7 @@ float draw_tray_flyout(
             int col = static_cast<int>(i % 4);
             int row = static_cast<int>(i / 4);
             float tx = x0 + 4.0f + static_cast<float>(col) * (tile + gap_x);
-            float ty = body_top + static_cast<float>(row) * (tile + gap_y) - ctx.scroll_y;
+            float ty = body_top + 4.0f + static_cast<float>(row) * (tile + gap_y) - ctx.scroll_y;
             if (ty + tile < body_top - 10.0f || ty > body_bottom + 10.0f) continue;
 
             std::string tid = "tray_item_" + std::to_string(i);
@@ -248,7 +267,7 @@ float draw_tray_flyout(
             });
         }
         int rows = static_cast<int>((n + 3) / 4);
-        content_h = static_cast<float>(rows) * (tile + gap_y);
+        content_h = std::max(0.0f, 4.0f + static_cast<float>(rows) * (tile + gap_y) - gap_y);
     }
 
     ctx.dc->PopAxisAlignedClip();

@@ -129,7 +129,7 @@ void draw_notch_media_expanded_panel(
     if (!drew_cover) {
         // 1:1 MediaThumbnail.tsx:56-60 neutral fallback card with Music2 icon (no fake demo gradient)
         winrt::com_ptr<ID2D1SolidColorBrush> fb_bg;
-        D2D1_COLOR_F bg_c = is_light ? D2D1::ColorF(0, 0, 0, 0.06f * alpha) : D2D1::ColorF(0.15f, 0.15f, 0.17f, 0.85f * alpha);
+        D2D1_COLOR_F bg_c = is_light ? D2D1::ColorF(0, 0, 0, 0.06f * alpha) : D2D1::ColorF(0.06f, 0.07f, 0.10f, 0.36f * alpha);
         if (SUCCEEDED(dc->CreateSolidColorBrush(bg_c, fb_bg.put())) && fb_bg) {
             dc->FillRoundedRectangle(D2D1::RoundedRect(r.album_rc, 12.0f, 12.0f), fb_bg.get());
         }

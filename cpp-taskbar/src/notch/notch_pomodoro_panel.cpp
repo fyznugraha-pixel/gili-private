@@ -130,7 +130,7 @@ PomoSettingsRects compute_pomo_settings_rects(const D2D1_RECT_F& rc) {
 
 void draw_countdown_ring(ID2D1DeviceContext* dc, float cx, float cy, float radius, float ratio, D2D1_COLOR_F accent, bool is_light, float alpha) {
     winrt::com_ptr<ID2D1SolidColorBrush> trk, act;
-    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.12f * alpha) : D2D1::ColorF(0.114f, 0.114f, 0.145f, alpha), trk.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.12f * alpha) : D2D1::ColorF(1, 1, 1, 0.14f * alpha), trk.put());
     dc->CreateSolidColorBrush(accent, act.put());
     if (trk) dc->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), radius, radius), trk.get(), 9.0f);
     if (!act || ratio <= 0.004f) return;
@@ -254,25 +254,25 @@ void draw_notch_pomodoro_panel(
     if (!dc || !dwrite || alpha <= 0.02f) return;
 
     D2D1_COLOR_F fg = is_light ? D2D1::ColorF(0.06f, 0.09f, 0.16f, alpha) : D2D1::ColorF(1, 1, 1, alpha);
-    D2D1_COLOR_F sub = is_light ? D2D1::ColorF(0.32f, 0.36f, 0.44f, alpha) : D2D1::ColorF(0.631f, 0.631f, 0.667f, alpha);
+    D2D1_COLOR_F sub = is_light ? D2D1::ColorF(0.32f, 0.36f, 0.44f, alpha) : D2D1::ColorF(1, 1, 1, 0.72f * alpha);
     D2D1_COLOR_F blue = D2D1::ColorF(0.22f, 0.51f, 0.96f, alpha);
 
     // Settings Sub-View (1:1 PomodoroPanel.tsx:125-260)
     if (st.show_settings) {
         PomoSettingsRects sr = compute_pomo_settings_rects(content_rect);
         winrt::com_ptr<ID2D1SolidColorBrush> cbg, cbrd, div_br, btn_br, sw_on, sw_off, white_br;
-        dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.05f * alpha) : D2D1::ColorF(0.063f, 0.063f, 0.082f, alpha), cbg.put());
-        dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.11f * alpha) : D2D1::ColorF(0.118f, 0.118f, 0.145f, alpha), cbrd.put());
-        dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.08f * alpha) : D2D1::ColorF(0.118f, 0.118f, 0.145f, alpha), div_br.put());
-        dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.08f * alpha) : D2D1::ColorF(0.114f, 0.114f, 0.145f, alpha), btn_br.put());
+        dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.05f * alpha) : D2D1::ColorF(0.06f, 0.07f, 0.10f, 0.34f * alpha), cbg.put());
+        dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.11f * alpha) : D2D1::ColorF(1, 1, 1, 0.14f * alpha), cbrd.put());
+        dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.08f * alpha) : D2D1::ColorF(1, 1, 1, 0.10f * alpha), div_br.put());
+        dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.08f * alpha) : D2D1::ColorF(1, 1, 1, 0.12f * alpha), btn_br.put());
         dc->CreateSolidColorBrush(blue, sw_on.put());
-        dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.16f * alpha) : D2D1::ColorF(0.165f, 0.165f, 0.192f, alpha), sw_off.put());
+        dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.16f * alpha) : D2D1::ColorF(1, 1, 1, 0.20f * alpha), sw_off.put());
         dc->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, alpha), white_br.put());
 
         float bcx = (sr.btn_back.left + sr.btn_back.right) * 0.5f;
         float bcy = (sr.btn_back.top + sr.btn_back.bottom) * 0.5f;
         winrt::com_ptr<ID2D1SolidColorBrush> hov_br;
-        dc->CreateSolidColorBrush(D2D1::ColorF(0.20f, 0.20f, 0.24f, alpha), hov_br.put());
+        dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.14f * alpha) : D2D1::ColorF(1, 1, 1, 0.20f * alpha), hov_br.put());
         ID2D1SolidColorBrush* back_fill = (inter.hovered == NotchPomoHitZone::SettingsBackBtn && hov_br) ? hov_br.get() : btn_br.get();
         if (back_fill) dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(bcx, bcy), 12.0f, 12.0f), back_fill);
         draw_lucide_icon(dc, LucideIcon::ChevronLeft, bcx, bcy, 14.0f, fg, 2.0f);
@@ -370,10 +370,10 @@ void draw_notch_pomodoro_panel(
 
     // 2) Top Row: Mode Switcher + Settings Circle
     winrt::com_ptr<ID2D1SolidColorBrush> bar_bg, bar_brd, tab_act, btn_bg;
-    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.06f * alpha) : D2D1::ColorF(0.071f, 0.071f, 0.086f, alpha), bar_bg.put());
-    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.10f * alpha) : D2D1::ColorF(1, 1, 1, 0.06f * alpha), bar_brd.put());
-    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(1, 1, 1, 0.88f * alpha) : D2D1::ColorF(0.165f, 0.165f, 0.192f, alpha), tab_act.put());
-    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.07f * alpha) : D2D1::ColorF(0.090f, 0.090f, 0.110f, alpha), btn_bg.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.06f * alpha) : D2D1::ColorF(0.06f, 0.07f, 0.10f, 0.34f * alpha), bar_bg.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.10f * alpha) : D2D1::ColorF(1, 1, 1, 0.14f * alpha), bar_brd.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(1, 1, 1, 0.88f * alpha) : D2D1::ColorF(1, 1, 1, 0.18f * alpha), tab_act.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.07f * alpha) : D2D1::ColorF(0.06f, 0.07f, 0.10f, 0.36f * alpha), btn_bg.put());
 
     if (bar_bg) dc->FillRoundedRectangle(D2D1::RoundedRect(r.mode_bar, 11.0f, 11.0f), bar_bg.get());
     if (bar_brd) dc->DrawRoundedRectangle(D2D1::RoundedRect(r.mode_bar, 11.0f, 11.0f), bar_brd.get(), 1.0f);
@@ -395,9 +395,9 @@ void draw_notch_pomodoro_panel(
     // 3) Task Selector ("FOCUS ON")
     {
         winrt::com_ptr<ID2D1SolidColorBrush> tbg, tbrd, ic_bg;
-        dc->CreateSolidColorBrush(D2D1::ColorF(0.063f, 0.063f, 0.082f, alpha), tbg.put());
-        dc->CreateSolidColorBrush(D2D1::ColorF(0.118f, 0.118f, 0.145f, alpha), tbrd.put());
-        dc->CreateSolidColorBrush(D2D1::ColorF(0.114f, 0.114f, 0.145f, alpha), ic_bg.put());
+        dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.05f * alpha) : D2D1::ColorF(0.06f, 0.07f, 0.10f, 0.34f * alpha), tbg.put());
+        dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.11f * alpha) : D2D1::ColorF(1, 1, 1, 0.14f * alpha), tbrd.put());
+        dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.08f * alpha) : D2D1::ColorF(1, 1, 1, 0.12f * alpha), ic_bg.put());
         if (tbg) dc->FillRoundedRectangle(D2D1::RoundedRect(r.task_btn, 12.0f, 12.0f), tbg.get());
         if (tbrd) dc->DrawRoundedRectangle(D2D1::RoundedRect(r.task_btn, 12.0f, 12.0f), tbrd.get(), 1.0f);
 
@@ -422,7 +422,7 @@ void draw_notch_pomodoro_panel(
         float gap = 6.0f;
         float seg_w = (r.cycle_bar.right - r.cycle_bar.left - gap * (n - 1)) / static_cast<float>(n);
         winrt::com_ptr<ID2D1SolidColorBrush> trk, fill;
-        dc->CreateSolidColorBrush(D2D1::ColorF(0.165f, 0.165f, 0.192f, alpha), trk.put());
+        dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.12f * alpha) : D2D1::ColorF(1, 1, 1, 0.16f * alpha), trk.put());
         dc->CreateSolidColorBrush(D2D1::ColorF(1.0f, 0.541f, 0.478f, alpha), fill.put());
         for (int i = 0; i < n; ++i) {
             float sx = r.cycle_bar.left + i * (seg_w + gap);
@@ -468,9 +468,9 @@ void draw_notch_pomodoro_panel(
     // 6) Task Selector Floating Dropdown Overlay
     if (st.task_dropdown_open) {
         winrt::com_ptr<ID2D1SolidColorBrush> dbg, dbrd, sel_bg;
-        dc->CreateSolidColorBrush(D2D1::ColorF(0.090f, 0.090f, 0.114f, 0.98f * alpha), dbg.put());
-        dc->CreateSolidColorBrush(D2D1::ColorF(0.165f, 0.165f, 0.192f, alpha), dbrd.put());
-        dc->CreateSolidColorBrush(D2D1::ColorF(0.137f, 0.137f, 0.165f, alpha), sel_bg.put());
+        dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(1, 1, 1, 0.90f * alpha) : D2D1::ColorF(0.07f, 0.08f, 0.11f, 0.84f * alpha), dbg.put());
+        dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.14f * alpha) : D2D1::ColorF(1, 1, 1, 0.18f * alpha), dbrd.put());
+        dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.08f * alpha) : D2D1::ColorF(1, 1, 1, 0.14f * alpha), sel_bg.put());
         if (dbg) dc->FillRoundedRectangle(D2D1::RoundedRect(r.task_dropdown, 12.0f, 12.0f), dbg.get());
         if (dbrd) dc->DrawRoundedRectangle(D2D1::RoundedRect(r.task_dropdown, 12.0f, 12.0f), dbrd.get(), 1.0f);
 

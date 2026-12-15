@@ -789,27 +789,13 @@ fn is_fullscreen_app_covering_navbar(navbar_win: &tauri::WebviewWindow) -> bool 
     };
 
     unsafe {
-        let mut fg = GetForegroundWindow();
+        let fg = GetForegroundWindow();
         if fg.0.is_null() || fg == nav_hwnd {
             return false;
         }
         if !is_external_user_window(fg) {
-            // Preserve fullscreen state when Gili's own flyout opens over a fullscreen app.
-            if crate::taskbar_flyout::is_taskbar_flyout_open() {
-                let prev = LAST_EXTERNAL_FG_HWND.load(Ordering::Relaxed);
-                if prev != 0 {
-                    let prev_hwnd = HWND(prev as *mut _);
-                    if IsWindow(prev_hwnd).as_bool() && is_external_user_window(prev_hwnd) {
-                        fg = prev_hwnd;
-                    } else {
-                        return false;
-                    }
-                } else {
-                    return false;
-                }
-            } else {
-                return false;
-            }
+            // Reveal navbar when Start Menu, Search, Shell flyout, or Gili's own flyout is active.
+            return false;
         }
 
         let nav_mon = MonitorFromWindow(nav_hwnd, MONITOR_DEFAULTTONEAREST);
@@ -835,7 +821,7 @@ fn is_fullscreen_app_covering_navbar(navbar_win: &tauri::WebviewWindow) -> bool 
         let style = GetWindowLongW(fg, GWL_STYLE) as u32;
         let has_caption = (style & WS_CAPTION.0) == WS_CAPTION.0;
         let is_maximized = (style & WS_MAXIMIZE.0) != 0;
-        let is_fullscreen_style = !has_caption || !is_maximized;
+        let is_fullscreen_style = !has_caption && !is_maximized;
 
         let covers_full_monitor = win_rect.left <= mon.left + 2
             && win_rect.top <= mon.top + 2
@@ -2223,7 +2209,7 @@ pub fn broadcast_navbar_config_update(app: tauri::AppHandle, config: serde_json:
     let _ = app.emit("navbar_config_updated", &config);
     let _ = app.emit("gili-navbar-config-sync", &config);
     if crate::taskbar_sidecar::is_cpp_sidecar_mode() {
-        crate::native_settings_sync::set_setting_in_cache("opt_navbar_config", config.clone(), false);
+        crate::native_settings_sync::set_setting_in_cache("opt_navbar_config", config.clone(), true);
         let mut cfg_out = config.clone();
         if let Some(obj) = cfg_out.as_object_mut() {
             if !obj.contains_key("language") {
@@ -2750,6 +2736,12 @@ pub struct RunningAppInfo {
     pub is_active: bool,
     pub is_minimized: bool,
     pub icon_base64: Option<String>,
+    #[serde(default)]
+    pub app_user_model_id: Option<String>,
+    #[serde(default)]
+    pub app_display_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relaunch_command: Option<String>,
 }
 
 unsafe fn get_window_cloaked_flags(hwnd: HWND) -> u32 {
@@ -3037,13 +3029,50 @@ pub fn enumerate_running_windows(
         let hwnd_val = hwnd.0 as isize;
         let skip_icon = !ctx.include_icons || ctx.known_hwnds.contains(&hwnd_val);
 
+        let is_uwp_exe = {
+            let low = full_path.to_ascii_lowercase();
+            low.contains("\\windowsapps\\") || low.contains("\\systemapps\\")
+        };
+        let win_identity = if crate::windows_pinned_apps::is_chromium_browser_exe(&process_name) || is_uwp_exe {
+            crate::windows_pinned_apps::query_window_app_identity(hwnd)
+        } else {
+            crate::windows_pinned_apps::WindowAppIdentity::default()
+        };
+        let is_pwa_window = crate::windows_pinned_apps::extract_pwa_identity_key(
+            &process_name,
+            win_identity.aumid.as_deref(),
+            win_identity.relaunch_cmd.as_deref().unwrap_or(""),
+        )
+        .is_some();
+
+        let uwp_aumid_shell_icon = || -> Option<String> {
+            let a = win_identity.aumid.as_deref().filter(|s| !s.trim().is_empty())?;
+            crate::windows_pinned_apps::get_cached_or_extract_icon(&format!(
+                "shell:AppsFolder\\{}",
+                a.trim()
+            ))
+        };
+
         let icon_base64 = if skip_icon {
             None
+        } else if is_pwa_window {
+            win_identity
+                .icon_path
+                .as_deref()
+                .and_then(crate::windows_pinned_apps::get_cached_or_extract_icon)
+                .or_else(|| crate::windows_pinned_apps::extract_native_icon_from_hwnd(hwnd))
+                .or_else(|| {
+                    (!full_path.is_empty())
+                        .then(|| crate::windows_pinned_apps::get_cached_or_extract_icon(&full_path))
+                        .flatten()
+                })
         } else if !full_path.is_empty() {
             crate::windows_pinned_apps::get_cached_or_extract_icon(&full_path)
+                .or_else(uwp_aumid_shell_icon)
                 .or_else(|| crate::windows_pinned_apps::extract_native_icon_from_hwnd(hwnd))
         } else {
-            crate::windows_pinned_apps::extract_native_icon_from_hwnd(hwnd)
+            uwp_aumid_shell_icon()
+                .or_else(|| crate::windows_pinned_apps::extract_native_icon_from_hwnd(hwnd))
         };
 
         ctx.windows.push(RunningAppInfo {
@@ -3054,6 +3083,9 @@ pub fn enumerate_running_windows(
             is_active,
             is_minimized,
             icon_base64,
+            app_user_model_id: win_identity.aumid,
+            app_display_name: win_identity.display_name,
+            relaunch_command: win_identity.relaunch_cmd,
         });
 
         BOOL(1)
@@ -3220,6 +3252,7 @@ pub fn trigger_start_menu() {
     if crate::shell_surface_toggle::was_just_open(crate::shell_surface_toggle::Surface::Start) {
         return;
     }
+    crate::taskbar_hotkey::suppress_flyout_win_guard_for_ms(450);
     crate::shell_surface_toggle::record_surface_opened(crate::shell_surface_toggle::Surface::Start);
     unsafe {
         keybd_event(VK_LWIN.0 as u8, 0, KEYEVENTF_EXTENDEDKEY, 0);
@@ -3238,6 +3271,7 @@ pub fn trigger_windows_search() {
     if crate::shell_surface_toggle::was_just_open(crate::shell_surface_toggle::Surface::Search) {
         return;
     }
+    crate::taskbar_hotkey::suppress_flyout_win_guard_for_ms(450);
     crate::shell_surface_toggle::record_surface_opened(
         crate::shell_surface_toggle::Surface::Search,
     );
@@ -3262,6 +3296,7 @@ pub fn trigger_quick_settings() {
     ) {
         return;
     }
+    crate::taskbar_hotkey::suppress_flyout_win_guard_for_ms(450);
     crate::shell_surface_toggle::record_surface_opened(
         crate::shell_surface_toggle::Surface::QuickSettings,
     );
@@ -3281,6 +3316,7 @@ pub fn trigger_quick_settings() {
 
 #[tauri::command]
 pub fn trigger_volume_flyout() {
+    crate::taskbar_hotkey::suppress_flyout_win_guard_for_ms(450);
     unsafe {
         keybd_event(VK_LWIN.0 as u8, 0, KEYEVENTF_EXTENDEDKEY, 0);
         keybd_event(VK_CONTROL.0 as u8, 0, KEYBD_EVENT_FLAGS(0), 0);
@@ -3304,6 +3340,7 @@ pub fn trigger_notification_center() {
     ) {
         return;
     }
+    crate::taskbar_hotkey::suppress_flyout_win_guard_for_ms(450);
     crate::shell_surface_toggle::record_surface_opened(
         crate::shell_surface_toggle::Surface::Notifications,
     );

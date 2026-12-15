@@ -703,7 +703,12 @@ fn reconcile_taskbar_after_license_check(app: &AppHandle) {
         crate::taskbar_safety::init_taskbar_switches_from_disk();
         let (enabled, hide_taskbar) = read_disk_navbar_flags();
         if enabled {
-            crate::navbar_window::show_or_create_navbar_window(app);
+            if crate::taskbar_sidecar::is_cpp_sidecar_mode() {
+                crate::navbar_window::hide_navbar_window(app);
+                let _ = crate::taskbar_sidecar::start_taskbar_sidecar(app);
+            } else {
+                crate::navbar_window::show_or_create_navbar_window(app);
+            }
             if hide_taskbar {
                 crate::taskbar_manager::set_taskbar_visible(false);
             }

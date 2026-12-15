@@ -471,8 +471,9 @@ impl WidgetRenderItem {
         RectF::new(x0, y0, w, h)
     }
 
-    /// Collects strict content hit regions so empty transparent space remains click-through.
-    pub fn compute_hit_regions(&mut self, edit_mode: bool) {
+    /// Collects content hit regions matching SetWindowRgn so empty desktop remains click-through
+    /// while frameless widgets can be grabbed anywhere inside their visual content bounds.
+    pub fn compute_hit_regions(&mut self, _edit_mode: bool) {
         self.content_hit_rects.clear();
         if self.background_mode != BackgroundMode::None {
             self.content_hit_rects.push(HitRegion {
@@ -480,7 +481,7 @@ impl WidgetRenderItem {
                 slot_id: self.slot_id.clone(),
                 action_id: None,
             });
-        } else if edit_mode {
+        } else {
             self.content_hit_rects.push(HitRegion {
                 bounds: self.visual_content_bounds(),
                 slot_id: self.slot_id.clone(),

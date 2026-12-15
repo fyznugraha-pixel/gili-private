@@ -6,11 +6,12 @@
 namespace gili {
 
 // Native panel ids: 0 media, 1 control, 2 todo, 3 pomodoro, 4 shelf, 5 sysmon,
-// 6 mixer, 7 notes, 8 clipboard, 9 water, 10 prayer.
-// Virtual dock tab ids: 11 settings, 12 notifications.
-constexpr int kNotchTabCount = 11;
-constexpr int kNotchSettingsTabId = 11;
-constexpr int kNotchNotifTabId = 12;
+// 6 mixer, 7 notes, 8 clipboard, 9 water, 10 prayer, 11 ai_chat.
+// Virtual dock tab ids: 12 settings, 13 notifications.
+constexpr int kNotchTabCount = 12;
+constexpr int kNotchAiChatTabId = 11;
+constexpr int kNotchSettingsTabId = 12;
+constexpr int kNotchNotifTabId = 13;
 
 inline std::vector<int> notch_default_tab_order() {
     std::vector<int> order;
@@ -18,11 +19,11 @@ inline std::vector<int> notch_default_tab_order() {
     return order;
 }
 
-// Names match ManageableTabId in tabConfigService.ts. Returns -1 for tabs the native notch has no panel for.
+// Names match ManageableTabId in tabConfigService.ts. Returns -1 for unknown tabs.
 inline int notch_tab_id_from_name(const std::string& name) {
     static const char* kNames[kNotchTabCount] = {
         "media_expanded", "quick_control", "todo", "pomodoro", "drop_shelf", "sys_monitor",
-        "volume_mixer", "mini_note", "clipboard", "water_reminder", "prayer_reminder"
+        "volume_mixer", "mini_note", "clipboard", "water_reminder", "prayer_reminder", "ai_chat"
     };
     for (int i = 0; i < kNotchTabCount; ++i) {
         if (name == kNames[i]) return i;

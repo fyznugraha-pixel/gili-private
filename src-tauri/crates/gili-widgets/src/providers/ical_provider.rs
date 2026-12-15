@@ -66,6 +66,48 @@ pub fn validate_ical_url(raw: &str) -> Result<String, String> {
     Ok(normalized)
 }
 
+pub(crate) fn is_disallowed_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            let oct = v4.octets();
+            let is_cgnat = oct[0] == 100 && (64..=127).contains(&oct[1]);
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_multicast()
+                || v4.is_broadcast()
+                || is_cgnat
+        }
+        std::net::IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_disallowed_ip(std::net::IpAddr::V4(v4));
+            }
+            let seg0 = v6.segments()[0];
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (seg0 & 0xfe00) == 0xfc00
+                || (seg0 & 0xffc0) == 0xfe80
+        }
+    }
+}
+
+fn is_numeric_or_shorthand_ip_host(h: &str) -> bool {
+    let labels: Vec<&str> = h.split('.').collect();
+    if labels.is_empty() {
+        return false;
+    }
+    labels.iter().all(|part| {
+        !part.is_empty()
+            && (part.bytes().all(|b| b.is_ascii_digit())
+                || part
+                    .strip_prefix("0x")
+                    .map(|hex| !hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+                    .unwrap_or(false))
+    })
+}
+
 pub(crate) fn is_disallowed_ical_host(host: &str) -> bool {
     let h = host.trim().trim_end_matches('.').to_ascii_lowercase();
     if h.is_empty()
@@ -79,32 +121,17 @@ pub(crate) fn is_disallowed_ical_host(host: &str) -> bool {
         || h.starts_with("10.")
         || h.starts_with("192.168.")
         || h.starts_with("169.254.")
-        || h.starts_with("fc")
-        || h.starts_with("fd")
         || h.starts_with("fe80:")
         || h.starts_with("::ffff:")
     {
         return true;
     }
     if let Ok(ip) = h.parse::<std::net::IpAddr>() {
-        return match ip {
-            std::net::IpAddr::V4(v4) => {
-                v4.is_loopback()
-                    || v4.is_private()
-                    || v4.is_link_local()
-                    || v4.is_unspecified()
-                    || v4.is_multicast()
-            }
-            std::net::IpAddr::V6(v6) => {
-                let seg0 = v6.segments()[0];
-                v6.is_loopback()
-                    || v6.is_unspecified()
-                    || v6.is_multicast()
-                    || (seg0 & 0xfe00) == 0xfc00
-                    || (seg0 & 0xffc0) == 0xfe80
-                    || v6.to_ipv4_mapped().is_some()
-            }
-        };
+        return is_disallowed_ip(ip);
+    }
+    // Reject non-canonical / shorthand numeric IPv4 literals (e.g. 127.1, 2130706433, 0x7f000001)
+    if is_numeric_or_shorthand_ip_host(&h) {
+        return true;
     }
     if let Some(rest) = h.strip_prefix("172.") {
         if let Some(second_octet) = rest.split('.').next().and_then(|s| s.parse::<u8>().ok()) {
@@ -114,6 +141,76 @@ pub(crate) fn is_disallowed_ical_host(host: &str) -> bool {
         }
     }
     false
+}
+
+pub(crate) fn extract_host_and_port_https(url: &str) -> Option<(String, u16)> {
+    let after = url.strip_prefix("https://")?;
+    let authority = after.split(&['/', '?', '#'][..]).next().unwrap_or("");
+    let host_port = authority.rsplit('@').next().unwrap_or(authority);
+    if host_port.starts_with('[') {
+        let end_bracket = host_port.find(']')?;
+        let host = host_port[1..end_bracket].to_ascii_lowercase();
+        let port = host_port[end_bracket + 1..]
+            .strip_prefix(':')
+            .and_then(|p| p.parse::<u16>().ok())
+            .unwrap_or(443);
+        Some((host, port))
+    } else if let Some((h, p)) = host_port.rsplit_once(':') {
+        let port = p.parse::<u16>().ok().unwrap_or(443);
+        Some((h.to_ascii_lowercase(), port))
+    } else {
+        Some((host_port.to_ascii_lowercase(), 443))
+    }
+}
+
+pub(crate) fn verify_resolved_host_public(url: &str) -> Result<(), String> {
+    use std::net::ToSocketAddrs;
+    let (host, port) = extract_host_and_port_https(url)
+        .ok_or_else(|| "Host URL tidak valid.".to_string())?;
+    if is_disallowed_ical_host(&host) {
+        return Err("Host lokal atau privat tidak diizinkan.".to_string());
+    }
+    let addrs = (host.as_str(), port)
+        .to_socket_addrs()
+        .map_err(|_| "Gagal menyelesaikan alamat host.".to_string())?;
+    let mut resolved_any = false;
+    for addr in addrs {
+        resolved_any = true;
+        if is_disallowed_ip(addr.ip()) {
+            return Err("Host mengarah ke alamat IP lokal atau privat yang tidak diizinkan.".to_string());
+        }
+    }
+    if !resolved_any {
+        return Err("Host tidak memiliki alamat IP yang valid.".to_string());
+    }
+    Ok(())
+}
+
+pub(crate) fn resolve_redirect_url(base_url: &str, location: &str) -> Result<String, String> {
+    let loc = location.trim();
+    if loc.is_empty() {
+        return Err("Header Location redirect kosong.".to_string());
+    }
+    if loc.starts_with("https://") || loc.starts_with("http://") || loc.starts_with("webcal://") {
+        return Ok(loc.to_string());
+    }
+    if loc.starts_with("//") {
+        return Ok(format!("https:{loc}"));
+    }
+    let after_scheme = base_url
+        .strip_prefix("https://")
+        .ok_or_else(|| "Base URL redirect tidak valid.".to_string())?;
+    let authority = after_scheme.split(&['/', '?', '#'][..]).next().unwrap_or("");
+    if loc.starts_with('/') {
+        Ok(format!("https://{authority}{loc}"))
+    } else {
+        let base_no_q = base_url.split(&['?', '#'][..]).next().unwrap_or(base_url);
+        let prefix = match base_no_q.rfind('/') {
+            Some(idx) if idx >= "https://".len() => &base_no_q[..=idx],
+            _ => return Ok(format!("https://{authority}/{loc}")),
+        };
+        Ok(format!("{prefix}{loc}"))
+    }
 }
 
 /// Converts Gregorian `(year, month 1..=12, day 1..=31)` to days since `1970-01-01`.
@@ -724,17 +821,21 @@ pub fn parse_ics_events_in_window(
         // Expand search window backwards by (span_days - 1) so multi-day events starting just before win_start still appear
         let eff_win_start = win_start - (span_days - 1);
         let mut occ_days: Vec<i64> = if let Some(ref rrule) = ev.rrule {
-            let raw_src_day = parse_ics_datetime(&ev.dtstart_params, &ev.dtstart_val, 0)
-                .map(|d| d.day_serial);
-            let shifted_by_tz = ev.dtstart_val.ends_with('Z')
-                || ev.dtstart_val.ends_with('z')
-                || parse_tzid_utc_offset_mins(&ev.dtstart_params).is_some();
-            let day_delta = if shifted_by_tz {
-                raw_src_day
-                    .map(|raw_d| dtstart.day_serial - raw_d)
-                    .unwrap_or(0)
+            let src_offset_mins = if ev.dtstart_val.ends_with('Z') || ev.dtstart_val.ends_with('z')
+            {
+                Some(0)
             } else {
-                0
+                parse_tzid_utc_offset_mins(&ev.dtstart_params)
+            };
+            let (day_delta, rrule_tz_offset) = if let Some(src_off) = src_offset_mins {
+                let raw_src_day = parse_ics_datetime(&ev.dtstart_params, &ev.dtstart_val, src_off)
+                    .map(|d| d.day_serial);
+                let delta = raw_src_day
+                    .map(|raw_d| dtstart.day_serial - raw_d)
+                    .unwrap_or(0);
+                (delta, src_off)
+            } else {
+                (0, tz_offset_mins)
             };
             if day_delta != 0 {
                 let src_start = ParsedIcsDt {
@@ -745,7 +846,7 @@ pub fn parse_ics_events_in_window(
                 expand_rrule_days(
                     src_start,
                     rrule,
-                    tz_offset_mins,
+                    rrule_tz_offset,
                     eff_win_start - day_delta,
                     win_end - day_delta,
                 )
@@ -753,7 +854,7 @@ pub fn parse_ics_events_in_window(
                 .map(|d| d + day_delta)
                 .collect()
             } else {
-                expand_rrule_days(dtstart, rrule, tz_offset_mins, eff_win_start, win_end)
+                expand_rrule_days(dtstart, rrule, rrule_tz_offset, eff_win_start, win_end)
             }
         } else if dtstart.day_serial >= eff_win_start && dtstart.day_serial <= win_end {
             vec![dtstart.day_serial]
@@ -823,24 +924,42 @@ pub fn fetch_ical_feed(
     today_ymd: (i32, u32, u32),
     tz_offset_mins: i32,
 ) -> Result<IcalFeedSnapshot, String> {
-    let url = validate_ical_url(raw_url)?;
+    let mut current_url = validate_ical_url(raw_url)?;
     let agent = ureq::AgentBuilder::new()
+        .redirects(0)
         .timeout(Duration::from_secs(10))
         .build();
 
-    let resp = agent
-        .get(&url)
-        .set("User-Agent", "Gili-Desktop-Widgets/1.0")
-        .set("Accept", "text/calendar, text/plain, */*")
-        .call()
-        .map_err(|err| match err {
-            ureq::Error::Status(code, _) => {
-                format!("Server kalender mengembalikan status HTTP {code}.")
-            }
-            ureq::Error::Transport(_) => {
-                "Gagal terhubung ke server kalender (periksa koneksi atau URL).".to_string()
-            }
-        })?;
+    let mut final_resp = None;
+    for _ in 0..=5 {
+        verify_resolved_host_public(&current_url)?;
+        let resp = agent
+            .get(&current_url)
+            .set("User-Agent", "Gili-Desktop-Widgets/1.0")
+            .set("Accept", "text/calendar, text/plain, */*")
+            .call()
+            .map_err(|err| match err {
+                ureq::Error::Status(code, _) => {
+                    format!("Server kalender mengembalikan status HTTP {code}.")
+                }
+                ureq::Error::Transport(_) => {
+                    "Gagal terhubung ke server kalender (periksa koneksi atau URL).".to_string()
+                }
+            })?;
+        let status = resp.status();
+        if matches!(status, 301 | 302 | 303 | 307 | 308) {
+            let loc = resp
+                .header("Location")
+                .ok_or_else(|| "Redirect kalender tidak memiliki header Location.".to_string())?;
+            let resolved = resolve_redirect_url(&current_url, loc)?;
+            current_url = validate_ical_url(&resolved)?;
+            continue;
+        }
+        final_resp = Some(resp);
+        break;
+    }
+    let resp = final_resp
+        .ok_or_else(|| "Terlalu banyak redirect pada tautan kalender.".to_string())?;
 
     let mut buf = Vec::with_capacity(16 * 1024);
     resp.into_reader()
@@ -879,6 +998,47 @@ mod tests {
         assert!(validate_ical_url("https://127.0.0.1:8080/cal.ics").is_err());
         assert!(validate_ical_url("https://192.168.1.5/cal.ics").is_err());
         assert!(validate_ical_url("https://172.20.0.1/cal.ics").is_err());
+        assert!(validate_ical_url("https://127.1/cal.ics").is_err());
+        assert!(validate_ical_url("https://2130706433/cal.ics").is_err());
+        assert!(validate_ical_url("https://0x7f000001/cal.ics").is_err());
+        assert!(validate_ical_url("https://[fc00::1]/cal.ics").is_err());
+        assert!(validate_ical_url("https://fdroid.org/cal.ics").is_ok());
+        assert!(validate_ical_url("https://fcm.googleapis.com/cal.ics").is_ok());
+    }
+
+    #[test]
+    fn ics_rrule_with_tzid_crossing_utc_midnight_preserves_weekday() {
+        let wib_sample = concat!(
+            "BEGIN:VCALENDAR\r\n",
+            "BEGIN:VEVENT\r\n",
+            "SUMMARY:Morning Run WIB\r\n",
+            "DTSTART;TZID=Asia/Jakarta:20260402T050000\r\n",
+            "RRULE:FREQ=WEEKLY;BYDAY=TH;COUNT=3\r\n",
+            "END:VEVENT\r\n",
+            "END:VCALENDAR\r\n",
+        );
+        let wib_events = parse_ics_events(wib_sample, (2026, 4, 1), 420);
+        let wib_dates: Vec<_> = wib_events
+            .iter()
+            .filter_map(|e| e.date_key.as_deref())
+            .collect();
+        assert_eq!(wib_dates, vec!["2026-04-02", "2026-04-09", "2026-04-16"]);
+
+        let ny_sample = concat!(
+            "BEGIN:VCALENDAR\r\n",
+            "BEGIN:VEVENT\r\n",
+            "SUMMARY:Late Study NY\r\n",
+            "DTSTART;TZID=America/New_York:20260401T210000\r\n",
+            "RRULE:FREQ=WEEKLY;BYDAY=WE;COUNT=2\r\n",
+            "END:VEVENT\r\n",
+            "END:VCALENDAR\r\n",
+        );
+        let ny_events = parse_ics_events(ny_sample, (2026, 4, 1), -300);
+        let ny_dates: Vec<_> = ny_events
+            .iter()
+            .filter_map(|e| e.date_key.as_deref())
+            .collect();
+        assert_eq!(ny_dates, vec!["2026-04-01", "2026-04-08"]);
     }
 
     #[test]

@@ -708,4 +708,58 @@ float draw_idle_clock_text(
     return w_hh + w_col + w_mm;
 }
 
+void draw_idle_ai_thinking_spinner(
+    ID2D1DeviceContext* dc,
+    float cx,
+    float cy,
+    float phase_rad,
+    bool is_light,
+    float alpha
+) {
+    if (!dc || alpha <= 0.02f) return;
+    const float rad = 5.2f;
+    D2D1_COLOR_F track_col = is_light
+        ? D2D1::ColorF(0.04f, 0.52f, 1.0f, 0.22f * alpha)
+        : D2D1::ColorF(0.22f, 0.74f, 0.97f, 0.22f * alpha);
+    D2D1_COLOR_F arc_col = is_light
+        ? D2D1::ColorF(0.04f, 0.52f, 1.0f, 0.95f * alpha)
+        : D2D1::ColorF(0.22f, 0.74f, 0.97f, 0.98f * alpha);
+
+    winrt::com_ptr<ID2D1SolidColorBrush> trk_br, arc_br;
+    dc->CreateSolidColorBrush(track_col, trk_br.put());
+    dc->CreateSolidColorBrush(arc_col, arc_br.put());
+    if (trk_br) {
+        dc->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), rad, rad), trk_br.get(), 1.7f);
+    }
+    if (!arc_br) return;
+
+    winrt::com_ptr<ID2D1Factory> factory;
+    dc->GetFactory(factory.put());
+    if (!factory) return;
+
+    winrt::com_ptr<ID2D1PathGeometry> geo;
+    winrt::com_ptr<ID2D1GeometrySink> sink;
+    if (SUCCEEDED(factory->CreatePathGeometry(geo.put())) && SUCCEEDED(geo->Open(sink.put()))) {
+        constexpr float kSweep = 3.9f; // ~225 deg smooth arc
+        float a0 = phase_rad;
+        float a1 = a0 + kSweep;
+        sink->BeginFigure(D2D1::Point2F(cx + rad * std::cos(a0), cy + rad * std::sin(a0)), D2D1_FIGURE_BEGIN_HOLLOW);
+        D2D1_ARC_SEGMENT seg{};
+        seg.point = D2D1::Point2F(cx + rad * std::cos(a1), cy + rad * std::sin(a1));
+        seg.size = D2D1::SizeF(rad, rad);
+        seg.sweepDirection = D2D1_SWEEP_DIRECTION_CLOCKWISE;
+        seg.arcSize = D2D1_ARC_SIZE_LARGE;
+        sink->AddArc(seg);
+        sink->EndFigure(D2D1_FIGURE_END_OPEN);
+        sink->Close();
+
+        winrt::com_ptr<ID2D1StrokeStyle> ss;
+        factory->CreateStrokeStyle(
+            D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND),
+            nullptr, 0, ss.put()
+        );
+        dc->DrawGeometry(geo.get(), arc_br.get(), 1.85f, ss.get());
+    }
+}
+
 } // namespace gili

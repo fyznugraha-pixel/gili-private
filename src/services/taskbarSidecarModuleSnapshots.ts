@@ -262,26 +262,33 @@ function buildStreakSnapshot(): SidecarModuleSnapshot {
   };
 }
 
-function buildCountdownSnapshot(): SidecarModuleSnapshot {
+function buildCountdownSnapshot(): SidecarModuleSnapshot | null {
   const raw = safeJsonParse<Array<{ title?: string; targetDate?: string }> | { title?: string; targetDate?: string }>("gili_countdown_v1");
   const first = Array.isArray(raw) ? raw[0] : raw;
-  const prefix = tr("H-", "D-");
   if (!first?.targetDate) {
-    return {
-      id: "hitung_mundur",
-      primaryText: tr("Atur target", "Set target"),
-      secondaryText: tr("Hitung mundur", "Countdown"),
-      compactText: `${prefix}0`,
-      progress: 0.5,
-    };
+    // Do not overwrite native C++ sidecar Countdown when localStorage has no legacy entry
+    return null;
   }
-  const diffDays = Math.max(0, Math.ceil((new Date(first.targetDate).getTime() - Date.now()) / 86400000));
+  const m = first.targetDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  const targetMs = m
+    ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime()
+    : new Date(first.targetDate).getTime();
+  if (!Number.isFinite(targetMs)) return null;
+  const now = new Date();
+  const todayMs = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const diffDays = Math.round((targetMs - todayMs) / 86400000);
+  const prefix = tr("H-", "D-");
+  const label = diffDays > 0
+    ? `${prefix}${diffDays}`
+    : diffDays === 0
+      ? tr("Hari H", "Today")
+      : `+${Math.abs(diffDays)}${tr("h", "d")}`;
   return {
     id: "hitung_mundur",
-    primaryText: `${prefix}${diffDays}`,
+    primaryText: label,
     secondaryText: (first.title || "Target").slice(0, 20),
-    compactText: `${prefix}${diffDays}`,
-    progress: Math.max(0.08, Math.min(1, 1 - diffDays / 60)),
+    compactText: label,
+    progress: diffDays <= 0 ? 1 : Math.max(0.08, Math.min(1, 1 - diffDays / 60)),
   };
 }
 
@@ -404,9 +411,11 @@ export function collectLocalStatefulSnapshots(): {
     buildWaterSnapshot(),
     buildCalendarSnapshot(),
     buildStreakSnapshot(),
-    buildCountdownSnapshot(),
     ...buildWeatherAndAqiSnapshots(),
   ];
+
+  const countdown = buildCountdownSnapshot();
+  if (countdown) snapshots.push(countdown);
 
   const prayer = buildPrayerSnapshot();
   if (prayer) snapshots.push(prayer);
@@ -465,39 +474,113 @@ export function collectLocalStatefulSnapshots(): {
     });
   }
 
-  const ambient = safeJsonParse<{ activeSound?: string; playing?: boolean }>("gili_ambient_prefs_v1");
+  const ambient = safeJsonParse<{
+    modeIdx?: number;
+    volume?: number;
+    activeSound?: string;
+    playing?: boolean;
+  }>("gili_ambient_prefs_v1");
   if (ambient) {
+    const presetLabels: Array<[string, string]> = [
+      ["Hujan", "Rain"],
+      ["Kafe", "Cafe"],
+      ["Ombak", "Waves"],
+      ["Api Unggun", "Fireplace"],
+    ];
+    const presetIdx =
+      typeof ambient.modeIdx === "number" &&
+      ambient.modeIdx >= 0 &&
+      ambient.modeIdx < presetLabels.length
+        ? ambient.modeIdx
+        : 0;
+    const presetName = tr(presetLabels[presetIdx][0], presetLabels[presetIdx][1]);
+    const volPct =
+      typeof ambient.volume === "number"
+        ? Math.round(Math.max(0, Math.min(1, ambient.volume)) * 100)
+        : null;
     snapshots.push({
       id: "suara_ambient",
-      primaryText: ambient.activeSound || tr("Hujan Ringan", "Light Rain"),
-      secondaryText: ambient.playing ? tr("Diputar", "Playing") : tr("Siap", "Ready"),
-      compactText: ambient.playing ? "ON" : "OFF",
+      primaryText: ambient.activeSound || presetName,
+      secondaryText: ambient.playing
+        ? tr("Diputar", "Playing")
+        : volPct !== null
+        ? `${volPct}%`
+        : tr("Siap", "Ready"),
+      compactText: ambient.playing ? "ON" : volPct !== null ? `${volPct}%` : "OFF",
       active: Boolean(ambient.playing),
     });
   }
 
-  const mood = safeJsonParse<{ dateKey?: string; label?: string; mood?: string }>("gili_mood_daily_v2");
-  if (mood?.label || mood?.mood) {
-    snapshots.push({
-      id: "check_in_mood",
-      primaryText: mood.label || mood.mood || tr("Tenang", "Calm"),
-      secondaryText: tr("Mood hari ini", "Today's mood"),
-      compactText: "Mood",
-    });
+  const mood = safeJsonParse<{
+    date?: string;
+    dateKey?: string;
+    label?: string;
+    mood?: number | string;
+  }>("gili_mood_daily_v2");
+  if (mood) {
+    const moodDate = mood.date || mood.dateKey;
+    const isTodayMood = !moodDate || moodDate === getLocalDateKey();
+    if (isTodayMood) {
+      const moodLabels: Array<[string, string]> = [
+        ["Berat", "Heavy"],
+        ["Kurang", "Low"],
+        ["Biasa", "Okay"],
+        ["Baik", "Good"],
+        ["Hebat", "Great"],
+      ];
+      let resolvedLabel = mood.label || "";
+      if (!resolvedLabel && typeof mood.mood === "number" && mood.mood >= 0 && mood.mood < moodLabels.length) {
+        resolvedLabel = tr(moodLabels[mood.mood][0], moodLabels[mood.mood][1]);
+      } else if (!resolvedLabel && typeof mood.mood === "string" && mood.mood.trim()) {
+        resolvedLabel = mood.mood.trim();
+      }
+      if (resolvedLabel) {
+        snapshots.push({
+          id: "check_in_mood",
+          primaryText: resolvedLabel,
+          secondaryText: tr("Mood hari ini", "Today's mood"),
+          compactText: resolvedLabel,
+          active: true,
+        });
+      }
+    }
   }
 
-  const eye = safeJsonParse<{ remainingSec?: number; intervalMin?: number; running?: boolean }>("gili_eye_rest_v2");
-  if (eye && typeof eye.remainingSec === "number") {
-    const total = Math.max(60, (eye.intervalMin || 20) * 60);
-    const remMin = Math.max(1, Math.ceil(eye.remainingSec / 60));
-    snapshots.push({
-      id: "istirahat_mata",
-      primaryText: tr(`${remMin}m lagi`, `${remMin}m left`),
-      secondaryText: "20-20-20",
-      compactText: `${remMin}m`,
-      progress: Math.max(0.05, Math.min(1, eye.remainingSec / total)),
-      active: Boolean(eye.running),
-    });
+  const eye = safeJsonParse<{
+    mode?: "work" | "break";
+    secondsLeft?: number;
+    totalSeconds?: number;
+    isRunning?: boolean;
+    endAtMs?: number | null;
+    remainingSec?: number;
+    intervalMin?: number;
+    running?: boolean;
+  }>("gili_eye_rest_v2");
+  if (eye) {
+    const running = Boolean(eye.isRunning ?? eye.running);
+    const rawRemSec =
+      running && typeof eye.endAtMs === "number"
+        ? Math.max(0, Math.ceil((eye.endAtMs - Date.now()) / 1000))
+        : typeof eye.secondsLeft === "number"
+        ? eye.secondsLeft
+        : typeof eye.remainingSec === "number"
+        ? eye.remainingSec
+        : null;
+    if (rawRemSec !== null) {
+      const total = Math.max(20, eye.totalSeconds || (eye.intervalMin || 20) * 60);
+      const isBreak = eye.mode === "break";
+      const remMin = Math.max(1, Math.ceil(rawRemSec / 60));
+      snapshots.push({
+        id: "istirahat_mata",
+        primaryText: isBreak
+          ? tr(`Istirahat ${rawRemSec}d`, `Break ${rawRemSec}s`)
+          : tr(`${remMin}m lagi`, `${remMin}m left`),
+        secondaryText: "20-20-20",
+        compactText: isBreak ? `${rawRemSec}s` : `${remMin}m`,
+        progress: Math.max(0.05, Math.min(1, rawRemSec / total)),
+        active: running,
+      });
+    }
   }
 
   return { snapshots, pomodoroRunning: pomo.isRunning };

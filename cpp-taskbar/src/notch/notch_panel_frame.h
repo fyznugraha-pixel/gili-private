@@ -24,8 +24,8 @@ enum class PanelFrameHitZone {
 struct PanelFrameState {
     std::string title = "Now Playing";
     int current_tab_idx = 0;
-    int total_tabs = 11;
-    std::vector<int> tab_order = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 }; // visible panel ids in dock order
+    int total_tabs = 12;
+    std::vector<int> tab_order = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 }; // visible panel ids in dock order
     bool has_prev = false;
     bool has_next = true;
     bool notif_active = false;

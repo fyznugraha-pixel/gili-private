@@ -183,7 +183,9 @@ pub fn ensure_watcher() {
             let mut cached_surface: Option<Surface> = None;
 
             loop {
-                if !crate::navbar_window::is_navbar_enabled() {
+                if !crate::navbar_window::is_navbar_enabled()
+                    && !crate::taskbar_sidecar::is_cpp_sidecar_mode()
+                {
                     cached_fg_hwnd = 0;
                     cached_surface = None;
                     std::thread::sleep(Duration::from_millis(250));
@@ -250,6 +252,16 @@ fn dismiss_surface_state() {
         keybd_event(VK_ESCAPE.0 as u8, 0, Default::default(), 0);
         keybd_event(VK_ESCAPE.0 as u8, 0, KEYEVENTF_KEYUP, 0);
     }
+}
+
+/// Dismisses the native Windows Start Menu (`StartMenuExperienceHost.exe`) if it is
+/// currently foreground, preventing Gili Start from stacking on top of native Start.
+pub fn dismiss_native_start_if_open() -> bool {
+    if matches!(foreground_surface(), Some(Surface::Start)) {
+        dismiss_surface_state();
+        return true;
+    }
+    false
 }
 
 /// Returns true if clicking the button just now should CLOSE the surface (or already closed it

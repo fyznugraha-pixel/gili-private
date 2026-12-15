@@ -1,20 +1,18 @@
 use crate::windows_pinned_apps::{
-    detect_app_id, detect_icon_type, get_cached_icon_only, get_cached_or_extract_icon,
-    hbitmap_to_base64, insert_cached_icon, resolve_shortcut_with_options, WindowsPinnedApp,
+    detect_app_id, detect_icon_type, extract_shell_item_icon, get_cached_icon_only,
+    get_cached_or_extract_icon, insert_cached_icon, resolve_shortcut_with_options,
+    WindowsPinnedApp,
 };
 use crate::ComGuard;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use windows::core::{GUID, PCWSTR};
-use windows::Win32::Foundation::SIZE;
-use windows::Win32::Graphics::Gdi::DeleteObject;
+use windows::core::GUID;
 use windows::Win32::System::Com::{CoTaskMemFree, COINIT_APARTMENTTHREADED};
 use windows::Win32::UI::Shell::{
     BHID_EnumItems, FOLDERID_AppsFolder, FOLDERID_CommonPrograms, FOLDERID_Desktop,
-    FOLDERID_Programs, FOLDERID_PublicDesktop, IEnumShellItems, IShellItem,
-    IShellItemImageFactory, KF_FLAG_DEFAULT, SHCreateItemFromParsingName, SHGetKnownFolderItem,
-    SHGetKnownFolderPath, SIGDN, SIGDN_FILESYSPATH, SIGDN_NORMALDISPLAY,
-    SIGDN_PARENTRELATIVEPARSING, SIIGBF, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY,
+    FOLDERID_Programs, FOLDERID_PublicDesktop, IEnumShellItems, IShellItem, KF_FLAG_DEFAULT,
+    SHGetKnownFolderItem, SHGetKnownFolderPath, SIGDN, SIGDN_FILESYSPATH, SIGDN_NORMALDISPLAY,
+    SIGDN_PARENTRELATIVEPARSING,
 };
 
 pub(crate) fn should_skip_shortcut(name: &str) -> bool {
@@ -161,6 +159,7 @@ fn resolve_url_shortcut(path: &Path) -> Option<WindowsPinnedApp> {
         icon_base64,
         icon_type: detect_icon_type(&name, &url),
         lnk_path,
+        aumid: None,
     })
 }
 
@@ -217,6 +216,7 @@ fn collect_apps_folder_items() -> Vec<WindowsPinnedApp> {
                 arguments: String::new(),
                 icon_base64,
                 lnk_path,
+                aumid: Some(parsing),
             });
         }
     }
@@ -270,6 +270,7 @@ fn collect_registry_app_paths() -> Vec<WindowsPinnedApp> {
                 icon_base64: get_cached_icon_only(&cleaned),
                 icon_type: detect_icon_type(stem, &cleaned),
                 lnk_path: String::new(),
+                aumid: None,
             });
         }
     }
@@ -306,6 +307,7 @@ fn collect_common_windows_utilities() -> Vec<WindowsPinnedApp> {
                 icon_base64: get_cached_icon_only(&target),
                 icon_type: detect_icon_type(display_name, &target),
                 lnk_path: String::new(),
+                aumid: None,
             })
         })
         .collect()
@@ -433,25 +435,6 @@ pub(crate) fn collect_all_installed_apps() -> Vec<WindowsPinnedApp> {
     apps
 }
 
-unsafe fn extract_shell_item_icon(parsing_path: &str) -> Option<String> {
-    let wide: Vec<u16> = parsing_path
-        .encode_utf16()
-        .chain(std::iter::once(0))
-        .collect();
-    let factory: IShellItemImageFactory =
-        SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None).ok()?;
-
-    let size = SIZE { cx: 64, cy: 64 };
-    let hbm = factory
-        .GetImage(size, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK)
-        .or_else(|_| factory.GetImage(size, SIIGBF_ICONONLY))
-        .or_else(|_| factory.GetImage(size, SIIGBF(0)))
-        .ok()?;
-    let result = hbitmap_to_base64(hbm);
-    let _ = DeleteObject(hbm);
-    result
-}
-
 pub(crate) fn resolve_single_app_icon(lnk_path: &str, target_path: &str) -> Option<String> {
     let cache_key = if !lnk_path.is_empty() {
         lnk_path
@@ -466,7 +449,7 @@ pub(crate) fn resolve_single_app_icon(lnk_path: &str, target_path: &str) -> Opti
     }
 
     let extracted = if lnk_path.starts_with("shell:") {
-        if !target_path.is_empty() && Path::new(target_path).exists() {
+        if !target_path.is_empty() && Path::new(target_path).is_file() {
             get_cached_or_extract_icon(target_path)
                 .or_else(|| unsafe { extract_shell_item_icon(lnk_path) })
         } else {
@@ -477,14 +460,14 @@ pub(crate) fn resolve_single_app_icon(lnk_path: &str, target_path: &str) -> Opti
             .and_then(|(_, icon)| icon)
             .and_then(|icon_path| {
                 Path::new(&icon_path)
-                    .exists()
+                    .is_file()
                     .then(|| get_cached_or_extract_icon(&icon_path))
                     .flatten()
             });
         from_url_icon
             .or_else(|| unsafe { extract_shell_item_icon(lnk_path) })
             .or_else(|| get_cached_or_extract_icon(lnk_path))
-    } else if !target_path.is_empty() && Path::new(target_path).exists() {
+    } else if !target_path.is_empty() && Path::new(target_path).is_file() {
         get_cached_or_extract_icon(target_path).or_else(|| {
             (!lnk_path.is_empty())
                 .then(|| get_cached_or_extract_icon(lnk_path))
@@ -547,6 +530,7 @@ mod tests {
                 icon_base64: None,
                 icon_type: Some("code".into()),
                 lnk_path: "shell:AppsFolder\\Microsoft.VisualStudioCode".into(),
+                aumid: None,
             },
         );
         push_or_merge_app(
@@ -562,6 +546,7 @@ mod tests {
                 icon_type: Some("code".into()),
                 lnk_path: "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\VS Code.lnk"
                     .into(),
+                aumid: None,
             },
         );
 

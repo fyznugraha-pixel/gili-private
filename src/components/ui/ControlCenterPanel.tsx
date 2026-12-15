@@ -253,7 +253,10 @@ export const ControlCenterPanel: React.FC<ControlCenterPanelProps> = ({
 
       if (now - lastVolInvokeRef.current >= 40) {
         lastVolInvokeRef.current = now;
-        if (volTimeoutRef.current) clearTimeout(volTimeoutRef.current);
+        if (volTimeoutRef.current) {
+          clearTimeout(volTimeoutRef.current);
+          volTimeoutRef.current = null;
+        }
         invoke("set_master_volume", { level: clamped / 100.0 }).catch(console.error);
       } else if (!volTimeoutRef.current) {
         volTimeoutRef.current = setTimeout(() => {
@@ -284,7 +287,10 @@ export const ControlCenterPanel: React.FC<ControlCenterPanelProps> = ({
 
       if (now - lastBrightInvokeRef.current >= 60) {
         lastBrightInvokeRef.current = now;
-        if (brightTimeoutRef.current) clearTimeout(brightTimeoutRef.current);
+        if (brightTimeoutRef.current) {
+          clearTimeout(brightTimeoutRef.current);
+          brightTimeoutRef.current = null;
+        }
         invoke("set_brightness", { level: clamped }).catch(console.error);
       } else if (!brightTimeoutRef.current) {
         brightTimeoutRef.current = setTimeout(() => {

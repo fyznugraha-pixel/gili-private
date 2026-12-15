@@ -247,6 +247,10 @@ D2D1_COLOR_F sb_with_alpha(D2D1_COLOR_F c, float alpha) {
     return c;
 }
 
+float sb_color_luma(D2D1_COLOR_F c) {
+    return std::clamp(0.299f * c.r + 0.587f * c.g + 0.114f * c.b, 0.0f, 1.0f);
+}
+
 StandbyPalette resolve_standby_palette(const StandbyConfig& cfg, bool night) {
     StandbyPalette p{};
     p.night = night;
@@ -797,6 +801,157 @@ std::string sb_format_countdown(int diff_min, bool is_id) {
     return buf;
 }
 
+namespace {
+
+void draw_sb_liquid_glass_pill(
+    ID2D1DeviceContext* dc,
+    const D2D1_RECT_F& r,
+    float radius,
+    bool night,
+    bool light_bg,
+    bool hovered,
+    float alpha
+) {
+    if (!dc || alpha <= 0.004f) return;
+    const float w = r.right - r.left;
+    const float h = r.bottom - r.top;
+    if (w <= 2.0f || h <= 2.0f) return;
+
+    // 1. Subtle ambient shadow halo so clear glass floats cleanly off the StandBy canvas
+    D2D1_RECT_F sh_rc = D2D1::RectF(r.left, r.top + 2.0f, r.right, r.bottom + 3.5f);
+    float sh_a = night ? 0.22f : (light_bg ? 0.08f : 0.16f);
+    sb_fill_round_rect(dc, sh_rc, radius + 1.0f, D2D1::ColorF(0.0f, 0.0f, 0.0f, sh_a * alpha));
+
+    // 2. Ultra-clear transparent glass body (adapts automatically between dark and light/white backdrops)
+    D2D1_GRADIENT_STOP body_stops[3]{};
+    if (night) {
+        float lift = hovered ? 0.05f : 0.0f;
+        body_stops[0] = { 0.0f,  D2D1::ColorF(1.0f, 0.36f, 0.32f, (0.11f + lift) * alpha) };
+        body_stops[1] = { 0.50f, D2D1::ColorF(0.28f, 0.05f, 0.06f, (0.14f + lift * 0.6f) * alpha) };
+        body_stops[2] = { 1.0f,  D2D1::ColorF(0.14f, 0.03f, 0.04f, (0.18f + lift * 0.6f) * alpha) };
+    } else if (light_bg) {
+        float lift = hovered ? 0.08f : 0.0f;
+        body_stops[0] = { 0.0f,  D2D1::ColorF(1.0f, 1.0f, 1.0f, (0.44f + lift) * alpha) };
+        body_stops[1] = { 0.50f, D2D1::ColorF(0.94f, 0.96f, 1.0f, (0.24f + lift * 0.5f) * alpha) };
+        body_stops[2] = { 1.0f,  D2D1::ColorF(0.88f, 0.92f, 0.98f, (0.30f + lift * 0.5f) * alpha) };
+    } else {
+        float lift = hovered ? 0.06f : 0.0f;
+        body_stops[0] = { 0.0f,  D2D1::ColorF(1.0f, 1.0f, 1.0f, (0.11f + lift) * alpha) };
+        body_stops[1] = { 0.50f, D2D1::ColorF(0.85f, 0.90f, 1.0f, (0.055f + lift * 0.5f) * alpha) };
+        body_stops[2] = { 1.0f,  D2D1::ColorF(1.0f, 1.0f, 1.0f, (0.085f + lift * 0.5f) * alpha) };
+    }
+    winrt::com_ptr<ID2D1GradientStopCollection> body_col;
+    winrt::com_ptr<ID2D1LinearGradientBrush> body_br;
+    if (SUCCEEDED(dc->CreateGradientStopCollection(body_stops, 3, body_col.put())) && body_col &&
+        SUCCEEDED(dc->CreateLinearGradientBrush(
+            D2D1::LinearGradientBrushProperties(D2D1::Point2F(r.left, r.top), D2D1::Point2F(r.left, r.bottom)),
+            body_col.get(), body_br.put())) && body_br) {
+        dc->FillRoundedRectangle(D2D1::RoundedRect(r, radius, radius), body_br.get());
+    }
+
+    // 3. Thin inner refractive edge highlight
+    D2D1_RECT_F inner_rc = D2D1::RectF(r.left + 1.0f, r.top + 1.0f, r.right - 1.0f, r.bottom - 1.0f);
+    float inner_r = std::max(2.0f, radius - 1.0f);
+    D2D1_GRADIENT_STOP inner_stops[3]{};
+    if (night) {
+        inner_stops[0] = { 0.0f,  D2D1::ColorF(1.0f, 0.52f, 0.48f, 0.20f * alpha) };
+        inner_stops[1] = { 0.35f, D2D1::ColorF(1.0f, 0.42f, 0.38f, 0.0f) };
+        inner_stops[2] = { 1.0f,  D2D1::ColorF(1.0f, 0.45f, 0.40f, 0.09f * alpha) };
+    } else if (light_bg) {
+        inner_stops[0] = { 0.0f,  D2D1::ColorF(1.0f, 1.0f, 1.0f, (hovered ? 0.80f : 0.68f) * alpha) };
+        inner_stops[1] = { 0.40f, D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.0f) };
+        inner_stops[2] = { 1.0f,  D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.34f * alpha) };
+    } else {
+        inner_stops[0] = { 0.0f,  D2D1::ColorF(1.0f, 1.0f, 1.0f, (hovered ? 0.28f : 0.22f) * alpha) };
+        inner_stops[1] = { 0.35f, D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.0f) };
+        inner_stops[2] = { 1.0f,  D2D1::ColorF(0.88f, 0.94f, 1.0f, 0.10f * alpha) };
+    }
+    winrt::com_ptr<ID2D1GradientStopCollection> inner_col;
+    winrt::com_ptr<ID2D1LinearGradientBrush> inner_br;
+    if (SUCCEEDED(dc->CreateGradientStopCollection(inner_stops, 3, inner_col.put())) && inner_col &&
+        SUCCEEDED(dc->CreateLinearGradientBrush(
+            D2D1::LinearGradientBrushProperties(D2D1::Point2F(inner_rc.left, inner_rc.top), D2D1::Point2F(inner_rc.left, inner_rc.bottom)),
+            inner_col.get(), inner_br.put())) && inner_br) {
+        dc->DrawRoundedRectangle(D2D1::RoundedRect(inner_rc, inner_r, inner_r), inner_br.get(), 1.0f);
+    }
+
+    // 4. Outer prismatic refractive glass rim (dark hairline on light/white backdrops so pill stays sharp)
+    D2D1_GRADIENT_STOP rim_stops[3]{};
+    if (night) {
+        rim_stops[0] = { 0.0f, D2D1::ColorF(1.0f, 0.48f, 0.43f, 0.44f * alpha) };
+        rim_stops[1] = { 0.5f, D2D1::ColorF(1.0f, 0.28f, 0.24f, 0.14f * alpha) };
+        rim_stops[2] = { 1.0f, D2D1::ColorF(1.0f, 0.48f, 0.43f, 0.28f * alpha) };
+    } else if (light_bg) {
+        rim_stops[0] = { 0.0f, D2D1::ColorF(0.06f, 0.08f, 0.14f, (hovered ? 0.26f : 0.19f) * alpha) };
+        rim_stops[1] = { 0.5f, D2D1::ColorF(0.06f, 0.08f, 0.14f, 0.10f * alpha) };
+        rim_stops[2] = { 1.0f, D2D1::ColorF(0.06f, 0.08f, 0.14f, 0.20f * alpha) };
+    } else {
+        rim_stops[0] = { 0.0f, D2D1::ColorF(1.0f, 1.0f, 1.0f, (hovered ? 0.54f : 0.42f) * alpha) };
+        rim_stops[1] = { 0.5f, D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.12f * alpha) };
+        rim_stops[2] = { 1.0f, D2D1::ColorF(0.86f, 0.94f, 1.0f, 0.28f * alpha) };
+    }
+    winrt::com_ptr<ID2D1GradientStopCollection> rim_col;
+    winrt::com_ptr<ID2D1LinearGradientBrush> rim_br;
+    if (SUCCEEDED(dc->CreateGradientStopCollection(rim_stops, 3, rim_col.put())) && rim_col &&
+        SUCCEEDED(dc->CreateLinearGradientBrush(
+            D2D1::LinearGradientBrushProperties(D2D1::Point2F(r.left, r.top), D2D1::Point2F(r.right, r.bottom)),
+            rim_col.get(), rim_br.put())) && rim_br) {
+        dc->DrawRoundedRectangle(D2D1::RoundedRect(r, radius, radius), rim_br.get(), 1.05f);
+    }
+}
+
+void draw_sb_active_glass_tab(
+    ID2D1DeviceContext* dc,
+    const D2D1_RECT_F& r,
+    float radius,
+    bool night,
+    bool light_bg,
+    float alpha
+) {
+    if (!dc || alpha <= 0.004f) return;
+    // Translucent frosted liquid-glass active capsule (never solid opaque white)
+    D2D1_GRADIENT_STOP stops[2]{};
+    if (night) {
+        stops[0] = { 0.0f, D2D1::ColorF(1.0f, 0.36f, 0.31f, 0.30f * alpha) };
+        stops[1] = { 1.0f, D2D1::ColorF(0.88f, 0.20f, 0.18f, 0.18f * alpha) };
+    } else if (light_bg) {
+        stops[0] = { 0.0f, D2D1::ColorF(0.06f, 0.08f, 0.14f, 0.14f * alpha) };
+        stops[1] = { 1.0f, D2D1::ColorF(0.06f, 0.08f, 0.14f, 0.08f * alpha) };
+    } else {
+        stops[0] = { 0.0f, D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.24f * alpha) };
+        stops[1] = { 1.0f, D2D1::ColorF(0.90f, 0.95f, 1.0f, 0.13f * alpha) };
+    }
+    winrt::com_ptr<ID2D1GradientStopCollection> col;
+    winrt::com_ptr<ID2D1LinearGradientBrush> br;
+    if (SUCCEEDED(dc->CreateGradientStopCollection(stops, 2, col.put())) && col &&
+        SUCCEEDED(dc->CreateLinearGradientBrush(
+            D2D1::LinearGradientBrushProperties(D2D1::Point2F(r.left, r.top), D2D1::Point2F(r.left, r.bottom)),
+            col.get(), br.put())) && br) {
+        dc->FillRoundedRectangle(D2D1::RoundedRect(r, radius, radius), br.get());
+    }
+    D2D1_GRADIENT_STOP rim_stops[2]{};
+    if (night) {
+        rim_stops[0] = { 0.0f, D2D1::ColorF(1.0f, 0.58f, 0.54f, 0.52f * alpha) };
+        rim_stops[1] = { 1.0f, D2D1::ColorF(1.0f, 0.38f, 0.34f, 0.22f * alpha) };
+    } else if (light_bg) {
+        rim_stops[0] = { 0.0f, D2D1::ColorF(0.06f, 0.08f, 0.14f, 0.24f * alpha) };
+        rim_stops[1] = { 1.0f, D2D1::ColorF(0.06f, 0.08f, 0.14f, 0.10f * alpha) };
+    } else {
+        rim_stops[0] = { 0.0f, D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.50f * alpha) };
+        rim_stops[1] = { 1.0f, D2D1::ColorF(0.88f, 0.94f, 1.0f, 0.20f * alpha) };
+    }
+    winrt::com_ptr<ID2D1GradientStopCollection> rcol;
+    winrt::com_ptr<ID2D1LinearGradientBrush> rbr;
+    if (SUCCEEDED(dc->CreateGradientStopCollection(rim_stops, 2, rcol.put())) && rcol &&
+        SUCCEEDED(dc->CreateLinearGradientBrush(
+            D2D1::LinearGradientBrushProperties(D2D1::Point2F(r.left, r.top), D2D1::Point2F(r.right, r.bottom)),
+            rcol.get(), rbr.put())) && rbr) {
+        dc->DrawRoundedRectangle(D2D1::RoundedRect(r, radius, radius), rbr.get(), 1.0f);
+    }
+}
+
+} // namespace
+
 void draw_standby_hud(
     ID2D1DeviceContext* dc,
     IDWriteFactory* dwrite,
@@ -810,12 +965,20 @@ void draw_standby_hud(
     float base_a = in.alpha * (ctx.close_on_activity ? 0.90f : in.hud_alpha);
     if (base_a <= 0.01f) return;
 
+    const bool light_hud = !pal.night && (in.hud_bg_luma >= 0.52f);
+    const bool light_dots = !pal.night && (in.dots_bg_luma >= 0.52f);
+    const D2D1_COLOR_F hud_primary = light_hud ? D2D1::ColorF(0.05f, 0.06f, 0.09f, 1.0f) : pal.text_primary;
+    const D2D1_COLOR_F hud_secondary = light_hud ? D2D1::ColorF(0.14f, 0.16f, 0.22f, 1.0f) : pal.text_secondary;
+    const D2D1_COLOR_F status_dot_col = pal.night
+        ? pal.red
+        : (light_hud ? D2D1::ColorF(0.09f, 0.64f, 0.29f, 1.0f) : pal.green);
+
     float y_off = ctx.close_on_activity ? 0.0f : (1.0f - in.hud_alpha) * -8.0f;
     float top_y = 20.0f + y_off;
-    float pad_x = 24.0f;
+    float pad_x = (in.width < 760.0f) ? 14.0f : 24.0f;
     bool is_id = data.is_id_lang;
 
-    // 1. Left Status Pill
+    // 1. Measure Left Status Pill, Center Switcher, and Right Actions first for collision-free auto-layout
     std::string status_txt;
     if (ctx.close_on_activity) {
         status_txt = in.deep_eco ? (is_id ? "StandBy · Hemat Daya" : "StandBy · Deep Eco")
@@ -829,20 +992,22 @@ void draw_standby_hud(
     }
     std::wstring w_status = sb_utf8_to_wide(status_txt);
     float sw = sb_measure_text_width(dwrite, w_status, L"Segoe UI", 12.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD);
-    float pill_h = 32.0f;
-    D2D1_RECT_F left_pill = D2D1::RectF(pad_x, top_y, pad_x + 36.0f + sw, top_y + pill_h);
-    sb_fill_round_rect(dc, left_pill, pill_h * 0.5f, sb_with_alpha(pal.hud_bg, base_a));
-    sb_stroke_round_rect(dc, left_pill, pill_h * 0.5f, sb_with_alpha(pal.card_border, base_a), 1.0f);
-    sb_fill_circle(dc, left_pill.left + 16.0f, top_y + pill_h * 0.5f, 4.0f, sb_with_alpha(pal.night ? pal.red : pal.green, base_a));
-    sb_draw_text(dc, dwrite, w_status, L"Segoe UI", 12.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        D2D1::RectF(left_pill.left + 26.0f, top_y, left_pill.right - 10.0f, top_y + pill_h),
-        sb_with_alpha(pal.text_primary, base_a));
+    float pill_h = 34.0f;
 
     if (ctx.close_on_activity || in.hud_alpha <= 0.02f) {
+        float max_left_w = std::max(pill_h, in.width - pad_x * 2.0f);
+        float left_w = std::min(44.0f + sw, max_left_w);
+        D2D1_RECT_F left_pill = D2D1::RectF(pad_x, top_y - 1.0f, pad_x + left_w, top_y - 1.0f + pill_h);
+        draw_sb_liquid_glass_pill(dc, left_pill, pill_h * 0.5f, pal.night, light_hud, false, base_a);
+        sb_fill_circle(dc, left_pill.left + 16.0f, (left_pill.top + left_pill.bottom) * 0.5f, 4.0f, sb_with_alpha(status_dot_col, base_a));
+        if (left_w > pill_h + 12.0f) {
+            sb_draw_text(dc, dwrite, w_status, L"Segoe UI", 12.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                D2D1::RectF(left_pill.left + 26.0f, left_pill.top, left_pill.right - 10.0f, left_pill.bottom),
+                sb_with_alpha(hud_primary, base_a));
+        }
         return;
     }
 
-    // 2. Center Screen Switcher Pill
     struct TabSpec { StandbyScreen scr; StandbyIcon icon; const char* en; const char* id; };
     static constexpr TabSpec kTabs[4] = {
         { StandbyScreen::Widgets, StandbyIcon::LayoutGrid, "Widgets", "Widget" },
@@ -851,18 +1016,63 @@ void draw_standby_hud(
         { StandbyScreen::Weather, StandbyIcon::CloudSun,   "Weather", "Cuaca" },
     };
 
+    float full_tab_w[4]{};
+    float full_tabs_w = 8.0f;
+    for (int i = 0; i < 4; ++i) {
+        std::wstring lbl = sb_utf8_to_wide(is_id ? kTabs[i].id : kTabs[i].en);
+        full_tab_w[i] = 44.0f + sb_measure_text_width(dwrite, lbl, L"Segoe UI", 12.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+        full_tabs_w += full_tab_w[i] + (i < 3 ? 4.0f : 0.0f);
+    }
+
+    float btn_h = 38.0f;
+    float btn_y = top_y - 3.0f;
+    std::wstring w_exit = sb_utf8_to_wide(is_id ? "Keluar" : "Exit");
+    float full_exit_w = 46.0f + sb_measure_text_width(dwrite, w_exit, L"Segoe UI", 12.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+    float full_left_w = 44.0f + sw;
+    float full_right_w = btn_h + 8.0f + btn_h + 8.0f + full_exit_w;
+
+    const float full_nav_l = (in.width - full_tabs_w) * 0.5f;
+    const float full_nav_r = full_nav_l + full_tabs_w;
+    bool compact_edges = (pad_x + full_left_w + 12.0f > full_nav_l)
+        || (full_nav_r + 12.0f > in.width - pad_x - full_right_w);
+
+    float left_w = compact_edges ? pill_h : full_left_w;
+    float exit_w = compact_edges ? btn_h : full_exit_w;
+    float right_w = btn_h + 8.0f + btn_h + 8.0f + exit_w;
+
+    bool compact_tabs = compact_edges
+        && ((pad_x + left_w + 10.0f > full_nav_l) || (full_nav_r + 10.0f > in.width - pad_x - right_w));
+
+    float avail_slot_w = std::max(96.0f, (in.width - pad_x - right_w - 10.0f) - (pad_x + left_w + 10.0f));
+    float compact_tab_each = std::min(40.0f, std::max(26.0f, (avail_slot_w - 20.0f) * 0.25f));
     float tab_w[4]{};
     float total_tabs_w = 8.0f;
     for (int i = 0; i < 4; ++i) {
-        std::wstring lbl = sb_utf8_to_wide(is_id ? kTabs[i].id : kTabs[i].en);
-        tab_w[i] = 44.0f + sb_measure_text_width(dwrite, lbl, L"Segoe UI", 12.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+        tab_w[i] = compact_tabs ? compact_tab_each : full_tab_w[i];
         total_tabs_w += tab_w[i] + (i < 3 ? 4.0f : 0.0f);
     }
-    float nav_h = 36.0f;
+
+    // Draw Left Status Pill (compact dot pill on narrow screens)
+    D2D1_RECT_F left_pill = D2D1::RectF(pad_x, top_y - 1.0f, pad_x + left_w, top_y - 1.0f + pill_h);
+    draw_sb_liquid_glass_pill(dc, left_pill, pill_h * 0.5f, pal.night, light_hud, false, base_a);
+    float dot_cx = compact_edges ? ((left_pill.left + left_pill.right) * 0.5f) : (left_pill.left + 16.0f);
+    sb_fill_circle(dc, dot_cx, (left_pill.top + left_pill.bottom) * 0.5f, 4.0f, sb_with_alpha(status_dot_col, base_a));
+    if (!compact_edges) {
+        sb_draw_text(dc, dwrite, w_status, L"Segoe UI", 12.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            D2D1::RectF(left_pill.left + 26.0f, left_pill.top, left_pill.right - 10.0f, left_pill.bottom),
+            sb_with_alpha(hud_primary, base_a));
+    }
+
+    // 2. Center Screen Switcher Pill (auto-centered inside available slot without collision)
+    float nav_h = 38.0f;
+    float slot_min = left_pill.right + 10.0f;
+    float slot_max = in.width - pad_x - right_w - 10.0f;
     float nav_l = (in.width - total_tabs_w) * 0.5f;
-    D2D1_RECT_F nav_rc = D2D1::RectF(nav_l, top_y - 2.0f, nav_l + total_tabs_w, top_y - 2.0f + nav_h);
-    sb_fill_round_rect(dc, nav_rc, nav_h * 0.5f, sb_with_alpha(pal.hud_bg, base_a));
-    sb_stroke_round_rect(dc, nav_rc, nav_h * 0.5f, sb_with_alpha(pal.card_border, base_a), 1.0f);
+    if (nav_l < slot_min || nav_l + total_tabs_w > slot_max) {
+        nav_l = slot_min + std::max(0.0f, (slot_max - slot_min - total_tabs_w) * 0.5f);
+    }
+    D2D1_RECT_F nav_rc = D2D1::RectF(nav_l, top_y - 3.0f, nav_l + total_tabs_w, top_y - 3.0f + nav_h);
+    draw_sb_liquid_glass_pill(dc, nav_rc, nav_h * 0.5f, pal.night, light_hud, false, base_a);
 
     float tx = nav_rc.left + 4.0f;
     for (int i = 0; i < 4; ++i) {
@@ -870,64 +1080,74 @@ void draw_standby_hud(
         bool active = (cfg.active_screen == kTabs[i].scr);
         bool hov = pt_in_rect(in.hover_x, in.hover_y, brc);
         if (active) {
-            D2D1_COLOR_F bg = pal.night ? pal.red : D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f);
-            sb_fill_round_rect(dc, brc, (brc.bottom - brc.top) * 0.5f, sb_with_alpha(bg, base_a));
+            draw_sb_active_glass_tab(dc, brc, (brc.bottom - brc.top) * 0.5f, pal.night, light_hud, base_a);
         } else if (hov) {
-            sb_fill_round_rect(dc, brc, (brc.bottom - brc.top) * 0.5f, sb_with_alpha(pal.muted_chip_bg, base_a));
+            D2D1_COLOR_F hov_bg = pal.night
+                ? D2D1::ColorF(1.0f, 0.35f, 0.30f, 0.22f * base_a)
+                : (light_hud ? D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.08f * base_a)
+                             : D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.14f * base_a));
+            sb_fill_round_rect(dc, brc, (brc.bottom - brc.top) * 0.5f, hov_bg);
         }
-        D2D1_COLOR_F fg = active ? D2D1::ColorF(0.0f, 0.0f, 0.0f, base_a) : sb_with_alpha(pal.text_secondary, base_a);
-        sb_draw_icon(dc, kTabs[i].icon, brc.left + 17.0f, (brc.top + brc.bottom) * 0.5f, 13.5f, fg, 1.6f);
-        std::wstring lbl = sb_utf8_to_wide(is_id ? kTabs[i].id : kTabs[i].en);
-        sb_draw_text(dc, dwrite, lbl, L"Segoe UI", 12.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-            D2D1::RectF(brc.left + 29.0f, brc.top, brc.right - 8.0f, brc.bottom), fg);
+        D2D1_COLOR_F fg = active
+            ? (pal.night ? D2D1::ColorF(1.0f, 0.58f, 0.54f, base_a)
+                         : (light_hud ? D2D1::ColorF(0.05f, 0.06f, 0.09f, base_a)
+                                      : D2D1::ColorF(1.0f, 1.0f, 1.0f, base_a)))
+            : sb_with_alpha(hov ? hud_primary : hud_secondary, (hov ? 0.95f : (light_hud ? 0.78f : 0.72f)) * base_a);
+        if (compact_tabs) {
+            sb_draw_icon(dc, kTabs[i].icon, (brc.left + brc.right) * 0.5f, (brc.top + brc.bottom) * 0.5f, 14.5f, fg, 1.65f);
+        } else {
+            sb_draw_icon(dc, kTabs[i].icon, brc.left + 17.0f, (brc.top + brc.bottom) * 0.5f, 13.5f, fg, 1.6f);
+            std::wstring lbl = sb_utf8_to_wide(is_id ? kTabs[i].id : kTabs[i].en);
+            sb_draw_text(dc, dwrite, lbl, L"Segoe UI", 12.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                D2D1::RectF(brc.left + 29.0f, brc.top, brc.right - 8.0f, brc.bottom), fg);
+        }
         hits.push_back(StandbyHitZone{ brc, StandbyHitKind::SwitchScreen, i, "", 0.0 });
         tx += tab_w[i] + 4.0f;
     }
 
-    // 3. Right Action Buttons (Night Toggle, Settings, Exit)
-    float btn_h = 36.0f;
-    float btn_y = top_y - 2.0f;
-    std::wstring w_exit = sb_utf8_to_wide(is_id ? "Keluar" : "Exit");
-    float exit_w = 46.0f + sb_measure_text_width(dwrite, w_exit, L"Segoe UI", 12.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+    // 3. Right Action Buttons (Night Toggle, Settings, Exit — Liquid Glass)
     D2D1_RECT_F exit_rc = D2D1::RectF(in.width - pad_x - exit_w, btn_y, in.width - pad_x, btn_y + btn_h);
     D2D1_RECT_F set_rc = D2D1::RectF(exit_rc.left - 8.0f - btn_h, btn_y, exit_rc.left - 8.0f, btn_y + btn_h);
     D2D1_RECT_F night_rc = D2D1::RectF(set_rc.left - 8.0f - btn_h, btn_y, set_rc.left - 8.0f, btn_y + btn_h);
 
-    auto draw_hud_btn = [&](const D2D1_RECT_F& r, bool circle) {
+    auto draw_hud_btn = [&](const D2D1_RECT_F& r) {
         bool hov = pt_in_rect(in.hover_x, in.hover_y, r);
-        float rad = (r.bottom - r.top) * 0.5f;
-        sb_fill_round_rect(dc, r, rad, sb_with_alpha(hov ? pal.control_bg : pal.hud_bg, base_a));
-        sb_stroke_round_rect(dc, r, rad, sb_with_alpha(pal.card_border, base_a), 1.0f);
-        (void)circle;
+        draw_sb_liquid_glass_pill(dc, r, (r.bottom - r.top) * 0.5f, pal.night, light_hud, hov, base_a);
     };
 
-    draw_hud_btn(night_rc, true);
+    draw_hud_btn(night_rc);
     sb_draw_icon(dc, pal.night ? StandbyIcon::Sun : StandbyIcon::Moon,
         (night_rc.left + night_rc.right) * 0.5f, (night_rc.top + night_rc.bottom) * 0.5f, 15.0f,
-        sb_with_alpha(pal.text_primary, base_a), 1.6f);
+        sb_with_alpha(hud_primary, base_a), 1.6f);
     hits.push_back(StandbyHitZone{ night_rc, StandbyHitKind::ToggleNight, 0, "", 0.0 });
 
-    draw_hud_btn(set_rc, true);
+    draw_hud_btn(set_rc);
     sb_draw_icon(dc, StandbyIcon::Settings,
         (set_rc.left + set_rc.right) * 0.5f, (set_rc.top + set_rc.bottom) * 0.5f, 15.0f,
-        sb_with_alpha(pal.text_primary, base_a), 1.6f);
+        sb_with_alpha(hud_primary, base_a), 1.6f);
     hits.push_back(StandbyHitZone{ set_rc, StandbyHitKind::OpenSettings, 0, "", 0.0 });
 
-    draw_hud_btn(exit_rc, false);
-    sb_draw_icon(dc, StandbyIcon::CloseX, exit_rc.left + 17.0f, (exit_rc.top + exit_rc.bottom) * 0.5f, 13.0f,
-        sb_with_alpha(pal.text_primary, base_a), 1.7f);
-    sb_draw_text(dc, dwrite, w_exit, L"Segoe UI", 12.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        D2D1::RectF(exit_rc.left + 29.0f, exit_rc.top, exit_rc.right - 10.0f, exit_rc.bottom),
-        sb_with_alpha(pal.text_primary, base_a));
+    draw_hud_btn(exit_rc);
+    if (compact_edges) {
+        sb_draw_icon(dc, StandbyIcon::CloseX, (exit_rc.left + exit_rc.right) * 0.5f, (exit_rc.top + exit_rc.bottom) * 0.5f, 14.0f,
+            sb_with_alpha(hud_primary, base_a), 1.75f);
+    } else {
+        sb_draw_icon(dc, StandbyIcon::CloseX, exit_rc.left + 17.0f, (exit_rc.top + exit_rc.bottom) * 0.5f, 13.0f,
+            sb_with_alpha(hud_primary, base_a), 1.7f);
+        sb_draw_text(dc, dwrite, w_exit, L"Segoe UI", 12.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            D2D1::RectF(exit_rc.left + 29.0f, exit_rc.top, exit_rc.right - 10.0f, exit_rc.bottom),
+            sb_with_alpha(hud_primary, base_a));
+    }
     hits.push_back(StandbyHitZone{ exit_rc, StandbyHitKind::Dismiss, 0, "", 0.0 });
 
-    // 4. Bottom Page Dots Indicator
+    // 4. Bottom Page Dots Indicator (Liquid Glass)
+    const D2D1_COLOR_F dots_primary = light_dots ? D2D1::ColorF(0.05f, 0.06f, 0.09f, 1.0f) : pal.text_primary;
+    const D2D1_COLOR_F dots_secondary = light_dots ? D2D1::ColorF(0.14f, 0.16f, 0.22f, 1.0f) : pal.text_secondary;
     float dots_w = 24.0f + 22.0f + 6.0f * 3.0f + 8.0f * 3.0f;
-    float dots_h = 22.0f;
+    float dots_h = 24.0f;
     float dots_y = in.height - 20.0f - dots_h + (1.0f - in.hud_alpha) * 6.0f;
     D2D1_RECT_F dots_rc = D2D1::RectF((in.width - dots_w) * 0.5f, dots_y, (in.width + dots_w) * 0.5f, dots_y + dots_h);
-    sb_fill_round_rect(dc, dots_rc, dots_h * 0.5f, sb_with_alpha(pal.hud_bg, base_a));
-    sb_stroke_round_rect(dc, dots_rc, dots_h * 0.5f, sb_with_alpha(pal.card_border, base_a), 1.0f);
+    draw_sb_liquid_glass_pill(dc, dots_rc, dots_h * 0.5f, pal.night, light_dots, false, base_a);
 
     float dx = dots_rc.left + 12.0f;
     float dcy = (dots_rc.top + dots_rc.bottom) * 0.5f;
@@ -935,8 +1155,8 @@ void draw_standby_hud(
         bool active = (static_cast<int>(cfg.active_screen) == i);
         float dw = active ? 22.0f : 6.0f;
         D2D1_RECT_F dr = D2D1::RectF(dx, dcy - 3.0f, dx + dw, dcy + 3.0f);
-        D2D1_COLOR_F dc_col = active ? sb_with_alpha(pal.text_primary, 0.95f * base_a)
-                                     : sb_with_alpha(pal.text_secondary, 0.36f * base_a);
+        D2D1_COLOR_F dc_col = active ? sb_with_alpha(dots_primary, 0.95f * base_a)
+                                     : sb_with_alpha(dots_secondary, 0.36f * base_a);
         sb_fill_round_rect(dc, dr, 3.0f, dc_col);
         hits.push_back(StandbyHitZone{
             D2D1::RectF(dx - 3.0f, dots_rc.top, dx + dw + 3.0f, dots_rc.bottom),

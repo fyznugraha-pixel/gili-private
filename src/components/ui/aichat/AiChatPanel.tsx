@@ -65,6 +65,14 @@ import {
   consumeCompletedTokenDelta,
 } from "../../../services/aiBackgroundStreamService";
 import { getLanguage, t, type Language } from "../../../services/i18n";
+import { listen } from "@tauri-apps/api/event";
+import {
+  applyNativeModelChangeToWebview,
+  consumeNativeUsageIntoWebview,
+  pullNativeAiSyncIntoWebview,
+  pushWebviewConversationsToNative,
+  syncAiChatConfigToNative,
+} from "../../../services/aiNativeSync";
 import { readRasterImageFileForVision } from "../../../utils/imageUtils";
 import type {
   AiProviderId,
@@ -229,6 +237,90 @@ export const AiChatPanel: React.FC<AiChatPanelProps> = ({
       }
     } catch {}
   }, [inputPrompt]);
+
+  useEffect(() => {
+    const effectiveProvider = selectedMode === "gili-free" ? "gili_free" : provider;
+    syncAiChatConfigToNative({
+      activeProvider: effectiveProvider,
+      activeModelId: activeModel.id,
+      activeModelName: activeModel.name,
+    });
+  }, [provider, activeModel.id, activeModel.name, selectedMode, keysVersion, activeView]);
+
+  const suppressNextNativePushRef = useRef(false);
+
+  // Two-way sync between Native C++ Notch AI Chat and WebView Gili AI window
+  useEffect(() => {
+    let active = true;
+    const refreshFromNative = async () => {
+      const res = await pullNativeAiSyncIntoWebview();
+      if (!active) return;
+      if (res.usageChanged) {
+        setUsageStats(loadUsageStats());
+      }
+      if (res.conversationsChanged) {
+        const targetId = res.activeConversationId || activeConvIdRef.current;
+        if (targetId && !getActiveAiStreamForConversation(targetId)) {
+          const updated = getConversationById(targetId);
+          if (updated) {
+            suppressNextNativePushRef.current = true;
+            setActiveConversationIdState(updated.id);
+            setMessages(updated.messages);
+          }
+        }
+      }
+    };
+
+    refreshFromNative().catch(() => {});
+
+    const unlistenConv = listen("ai-native-conversations-updated", () => {
+      refreshFromNative().catch(() => {});
+    });
+    const unlistenUsage = listen("ai-native-usage-recorded", () => {
+      consumeNativeUsageIntoWebview()
+        .then((changed) => {
+          if (active && changed) setUsageStats(loadUsageStats());
+        })
+        .catch(() => {});
+    });
+    const unlistenModel = listen<{ provider?: string; modelId?: string }>(
+      "ai-native-model-changed",
+      (event) => {
+        if (!active) return;
+        const p = event.payload?.provider || "";
+        const mid = event.payload?.modelId || "";
+        if (p === "gili_free") {
+          setSelectedMode("gili-free");
+          setActiveModel(getGiliFreeModel());
+          return;
+        }
+        const applied = applyNativeModelChangeToWebview(p, mid);
+        if (applied) {
+          setProvider(applied.provider);
+          setSelectedMode(applied.modelId);
+          setActiveModel(loadActiveModel(applied.provider));
+        }
+      }
+    );
+
+    return () => {
+      active = false;
+      unlistenConv.then((fn) => fn()).catch(() => {});
+      unlistenUsage.then((fn) => fn()).catch(() => {});
+      unlistenModel.then((fn) => fn()).catch(() => {});
+    };
+  }, []);
+
+  useEffect(() => {
+    if (suppressNextNativePushRef.current) {
+      suppressNextNativePushRef.current = false;
+      return;
+    }
+    if (!isStreaming && messages.length > 0 && activeConversationId) {
+      updateConversationMessages(activeConversationId, messages);
+      pushWebviewConversationsToNative();
+    }
+  }, [isStreaming, messages, activeConversationId]);
 
   // Background streams keep running when Island collapses or switches tabs
   useEffect(() => {

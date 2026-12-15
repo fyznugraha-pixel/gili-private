@@ -1,5 +1,6 @@
 #include "flyouts/flyout_notif_calendar.h"
 #include "core/i18n.h"
+#include "notch/notch_app_logos.h"
 #include "widgets/module_visuals.h"
 
 #include <Windows.h>
@@ -186,9 +187,7 @@ float draw_notif_calendar_flyout(
 
                 // App badge + app name + time + X button
                 D2D1_RECT_F badge = D2D1::RectF(cr.x + 10.0f, cr.y + 8.0f, cr.x + 26.0f, cr.y + 24.0f);
-                flyout_draw_chip(ctx, badge, 5.0f, false, false);
-                std::string init = item.app_name.empty() ? "N" : std::string(1, static_cast<char>(std::toupper(static_cast<unsigned char>(item.app_name[0]))));
-                flyout_draw_text(ctx, init, badge, 9.5f, DWRITE_FONT_WEIGHT_BOLD, ctx.pal.link, DWRITE_TEXT_ALIGNMENT_CENTER);
+                draw_notch_app_logo_box(ctx.dc, badge, 5.0f, item.app_name, "message", false, 1.0f, true, item.aumid);
 
                 flyout_draw_text(ctx, item.app_name, D2D1::RectF(cr.x + 32.0f, cr.y + 7.0f, cr.x + cr.width - 72.0f, cr.y + 24.0f), 10.5f, DWRITE_FONT_WEIGHT_MEDIUM, ctx.pal.text_muted);
                 flyout_draw_text(ctx, item.time_str, D2D1::RectF(cr.x + cr.width - 70.0f, cr.y + 7.0f, cr.x + cr.width - 28.0f, cr.y + 24.0f), 10.0f, DWRITE_FONT_WEIGHT_REGULAR, ctx.pal.text_muted, DWRITE_TEXT_ALIGNMENT_TRAILING);
@@ -199,33 +198,41 @@ float draw_notif_calendar_flyout(
                 flyout_draw_text(ctx, item.title, D2D1::RectF(cr.x + 10.0f, cr.y + 26.0f, cr.x + cr.width - 10.0f, cr.y + 44.0f), 12.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, ctx.pal.text);
                 flyout_draw_text(ctx, item.body, D2D1::RectF(cr.x + 10.0f, cr.y + 44.0f, cr.x + cr.width - 10.0f, cr.y + 64.0f), 11.0f, DWRITE_FONT_WEIGHT_REGULAR, ctx.pal.text_2);
 
-                out_controls.push_back({
-                    xid,
-                    xr,
-                    false,
-                    true,
-                    [&state, emit_action, nid = item.id]() {
-                        state.notifications.erase(
-                            std::remove_if(state.notifications.begin(), state.notifications.end(), [&](const NotificationCardData& d) { return d.id == nid; }),
-                            state.notifications.end()
-                        );
-                        emit_action({ "notificationsCalendar", "dismiss_notification", nid, "", 0.0, false, 0, 0 });
-                    },
-                    nullptr,
-                    nullptr,
-                });
-                out_controls.push_back({
-                    cid,
-                    cr,
-                    false,
-                    true,
-                    [emit_action, close_flyout, item]() {
-                        emit_action({ "notificationsCalendar", "open_notification", item.id, item.app_name, 0.0, false, 0, 0 });
-                        close_flyout();
-                    },
-                    nullptr,
-                    nullptr,
-                });
+                const float xr_top = std::max(xr.y, list_top);
+                const float xr_bot = std::min(xr.y + xr.height, list_bottom);
+                if (xr_bot > xr_top) {
+                    out_controls.push_back({
+                        xid,
+                        RectF{ xr.x, xr_top, xr.width, xr_bot - xr_top },
+                        false,
+                        true,
+                        [&state, emit_action, nid = item.id]() {
+                            state.notifications.erase(
+                                std::remove_if(state.notifications.begin(), state.notifications.end(), [&](const NotificationCardData& d) { return d.id == nid; }),
+                                state.notifications.end()
+                            );
+                            emit_action({ "notificationsCalendar", "dismiss_notification", nid, "", 0.0, false, 0, 0 });
+                        },
+                        nullptr,
+                        nullptr,
+                    });
+                }
+                const float cr_top = std::max(cr.y, list_top);
+                const float cr_bot = std::min(cr.y + cr.height, list_bottom);
+                if (cr_bot > cr_top) {
+                    out_controls.push_back({
+                        cid,
+                        RectF{ cr.x, cr_top, cr.width, cr_bot - cr_top },
+                        false,
+                        true,
+                        [emit_action, close_flyout, item]() {
+                            emit_action({ "notificationsCalendar", "open_notification", item.id, item.app_name, 0.0, false, 0, 0 });
+                            close_flyout();
+                        },
+                        nullptr,
+                        nullptr,
+                    });
+                }
             }
             cy += card_h + 8.0f;
         }

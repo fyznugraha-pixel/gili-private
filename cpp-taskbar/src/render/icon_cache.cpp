@@ -156,8 +156,13 @@ winrt::com_ptr<ID2D1Bitmap> IconCache::extract_shell_icon(ID2D1DeviceContext* dc
     if (!wic_factory_ || !dc || path.empty()) return nullptr;
     std::wstring wpath = utf8_to_wide(path);
 
+    std::string low_path = path;
+    for (char& c : low_path) {
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+
     // UWP/Store apps (shell:AppsFolder\<AUMID>) and modern shell items: extract crisp 64x64 icon via IShellItemImageFactory
-    if (path.rfind("shell:AppsFolder\\", 0) == 0 || path.rfind("shell:appsfolder\\", 0) == 0) {
+    if (low_path.rfind("shell:appsfolder\\", 0) == 0) {
         winrt::com_ptr<IShellItemImageFactory> img_fac;
         if (SUCCEEDED(SHCreateItemFromParsingName(wpath.c_str(), nullptr, IID_PPV_ARGS(img_fac.put()))) && img_fac) {
             HBITMAP hbmp = nullptr;
@@ -184,6 +189,17 @@ winrt::com_ptr<ID2D1Bitmap> IconCache::extract_shell_icon(ID2D1DeviceContext* dc
             }
         }
         return nullptr;
+    }
+
+    // Never pass a WindowsApps/SystemApps package folder to SHGetFileInfoW: it returns a File Explorer folder icon.
+    if (low_path.find("\\windowsapps\\") != std::string::npos
+        || low_path.find("\\systemapps\\") != std::string::npos
+        || low_path.find("/windowsapps/") != std::string::npos
+        || low_path.find("/systemapps/") != std::string::npos) {
+        DWORD attrs = GetFileAttributesW(wpath.c_str());
+        if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+            return nullptr;
+        }
     }
 
     HICON hicon = nullptr;
@@ -281,18 +297,26 @@ ID2D1Bitmap* IconCache::get_or_decode_icon(
     if (cur_dev.get() != owner_device_) {
         bitmaps_.clear();
         failed_keys_ms_.clear();
+        data_url_hashes_.clear();
         owner_device_ = cur_dev.get();
     }
 
+    const size_t data_hash = data_url.empty() ? 0 : std::hash<std::string>{}(data_url);
+    auto hit_hash = data_url_hashes_.find(cache_key);
+    const bool data_changed = (data_hash != 0 && (hit_hash == data_url_hashes_.end() || hit_hash->second != data_hash));
+
     auto it = bitmaps_.find(cache_key);
     if (it != bitmaps_.end()) {
-        return it->second.get();
+        if (!data_changed) {
+            return it->second.get();
+        }
+        bitmaps_.erase(it);
     }
 
     // Negative cache avoids re-running synchronous SendMessageTimeoutW / SHGetFileInfoW every frame for broken/hung icons
     const uint64_t now_ms = GetTickCount64();
     if (auto fit = failed_keys_ms_.find(cache_key); fit != failed_keys_ms_.end()) {
-        if (now_ms - fit->second < 8000) {
+        if (!data_changed && (now_ms - fit->second < 8000)) {
             return nullptr;
         }
         failed_keys_ms_.erase(fit);
@@ -301,6 +325,7 @@ ID2D1Bitmap* IconCache::get_or_decode_icon(
     // Cap cache at 256 icons to keep VRAM tightly bounded
     if (bitmaps_.size() >= 256) {
         bitmaps_.clear();
+        data_url_hashes_.clear();
     }
     if (failed_keys_ms_.size() >= 256) {
         failed_keys_ms_.clear();
@@ -324,11 +349,13 @@ ID2D1Bitmap* IconCache::get_or_decode_icon(
     }
     if (!bmp) {
         failed_keys_ms_[cache_key] = now_ms;
+        data_url_hashes_[cache_key] = data_hash;
         return nullptr;
     }
 
     ID2D1Bitmap* raw = bmp.get();
     bitmaps_.emplace(cache_key, std::move(bmp));
+    data_url_hashes_[cache_key] = data_hash;
     return raw;
 }
 
@@ -811,6 +838,19 @@ std::string resolve_macos_icon_slug_native(
         if (contains_word_ci(t, "chrome")) return "chrome";
         return {};
     };
+
+    std::string id_low = normalize(app_id);
+    std::string exe_low = normalize(exe_part);
+    const bool is_pwa = (app_id.rfind("pwa_", 0) == 0)
+        || (app_id.rfind("run_pwa_", 0) == 0)
+        || (id_low.find(" crx ") != std::string::npos)
+        || (exe_low == "msedge proxy.exe")
+        || (exe_low == "chrome proxy.exe");
+
+    if (is_pwa) {
+        // Match only the web app's display name so unrecognized PWAs keep their own icon instead of becoming Edge/Chrome
+        return match_text(normalize(app_name));
+    }
 
     std::string direct = normalize(app_id + " " + app_name);
     std::string slug = match_text(direct);

@@ -82,6 +82,16 @@ pub fn query_system_visual_policy() -> SystemVisualPolicy {
                     let fg = GetForegroundWindow();
                     let mut is_desktop_shell = fg.0.is_null();
                     if !fg.0.is_null() {
+                        let mut fg_pid: u32 = 0;
+                        windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(
+                            fg,
+                            Some(&mut fg_pid),
+                        );
+                        if fg_pid == std::process::id() {
+                            is_desktop_shell = true;
+                        }
+                    }
+                    if !is_desktop_shell && !fg.0.is_null() {
                         let mut cls = [0u16; 64];
                         let len = GetClassNameW(fg, &mut cls);
                         if len > 0 {
@@ -93,6 +103,9 @@ pub fn query_system_visual_policy() -> SystemVisualPolicy {
                                     | "Shell_TrayWnd"
                                     | "Shell_SecondaryTrayWnd"
                                     | "GiliDesktopWidgetsHostV1"
+                                    | "GiliNativeNotchWindowClass"
+                                    | "GiliCppTaskbarDockClass"
+                                    | "GiliNativeFlyoutWindow"
                             ) {
                                 is_desktop_shell = true;
                             }
@@ -154,6 +167,16 @@ pub fn query_dynamic_visual_policy(prev: &SystemVisualPolicy) -> SystemVisualPol
                     let fg = GetForegroundWindow();
                     let mut is_desktop_shell = fg.0.is_null();
                     if !fg.0.is_null() {
+                        let mut fg_pid: u32 = 0;
+                        windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(
+                            fg,
+                            Some(&mut fg_pid),
+                        );
+                        if fg_pid == std::process::id() {
+                            is_desktop_shell = true;
+                        }
+                    }
+                    if !is_desktop_shell && !fg.0.is_null() {
                         let mut cls = [0u16; 64];
                         let len = GetClassNameW(fg, &mut cls);
                         if len > 0 {
@@ -165,6 +188,9 @@ pub fn query_dynamic_visual_policy(prev: &SystemVisualPolicy) -> SystemVisualPol
                                     | "Shell_TrayWnd"
                                     | "Shell_SecondaryTrayWnd"
                                     | "GiliDesktopWidgetsHostV1"
+                                    | "GiliNativeNotchWindowClass"
+                                    | "GiliCppTaskbarDockClass"
+                                    | "GiliNativeFlyoutWindow"
                             ) {
                                 is_desktop_shell = true;
                             }

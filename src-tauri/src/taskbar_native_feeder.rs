@@ -113,6 +113,8 @@ pub fn handle_sidecar_pin_action(
         return;
     }
 
+    let is_shared_browser = crate::windows_pinned_apps::is_chromium_browser_exe(target_path);
+
     if action == "unpin" {
         let mut unpinned = unpinned_ids_store().lock().unwrap_or_else(|e| e.into_inner());
         if !id_clean.is_empty() && !unpinned.iter().any(|x| x == id_clean) {
@@ -127,7 +129,7 @@ pub fn handle_sidecar_pin_action(
             let v_tp = v.get("targetPath").and_then(|x| x.as_str()).unwrap_or("");
             let v_lnk = v.get("lnkPath").and_then(|x| x.as_str()).unwrap_or("");
             let match_id = !id_clean.is_empty() && v_id == id_clean;
-            let match_tp = !target_path.is_empty() && v_tp.eq_ignore_ascii_case(target_path);
+            let match_tp = !is_shared_browser && !target_path.is_empty() && v_tp.eq_ignore_ascii_case(target_path);
             let match_lnk = !lnk_path.is_empty() && v_lnk.eq_ignore_ascii_case(lnk_path);
             !(match_id || match_tp || match_lnk)
         });
@@ -165,11 +167,17 @@ pub fn handle_sidecar_pin_action(
 
         let mut extra = extra_pinned_store().lock().unwrap_or_else(|e| e.into_inner());
         let already = extra.iter().any(|v| {
-            v.get("id").and_then(|x| x.as_str()) == Some(effective_id.as_str())
-                || (!target_path.is_empty()
-                    && v.get("targetPath")
-                        .and_then(|x| x.as_str())
-                        .is_some_and(|p| p.eq_ignore_ascii_case(target_path)))
+            let match_id = v.get("id").and_then(|x| x.as_str()) == Some(effective_id.as_str());
+            let match_lnk = !lnk_path.is_empty()
+                && v.get("lnkPath")
+                    .and_then(|x| x.as_str())
+                    .is_some_and(|p| p.eq_ignore_ascii_case(lnk_path));
+            let match_tp = !is_shared_browser
+                && !target_path.is_empty()
+                && v.get("targetPath")
+                    .and_then(|x| x.as_str())
+                    .is_some_and(|p| p.eq_ignore_ascii_case(target_path));
+            match_id || match_lnk || match_tp
         });
         if !already {
             extra.push(json!({
@@ -230,19 +238,22 @@ pub fn handle_sidecar_reorder_apps(val: &Value) {
 }
 
 pub fn handle_sidecar_reorder_modules(val: &Value) {
-    let Some(mut nav_cfg) = crate::native_settings_sync::get_navbar_config_with_language() else {
+    let Some(mut nav_cfg) = crate::native_settings_sync::get_setting("opt_navbar_config") else {
         return;
     };
-    let Some(mods) = nav_cfg.get("modules").and_then(|v| v.as_array()).cloned() else {
+    let has_core_keys = nav_cfg.get("enabled").is_some() || nav_cfg.get("shape").is_some();
+    if !has_core_keys {
         return;
-    };
+    }
 
     let mut incoming_meta: HashMap<String, &Value> = HashMap::new();
+    let mut incoming_canon_meta: HashMap<String, &Value> = HashMap::new();
     let order: Vec<String> = if let Some(mod_arr) = val.get("modules").and_then(|v| v.as_array()) {
         let mut ids = Vec::with_capacity(mod_arr.len());
         for item in mod_arr {
             if let Some(id) = item.get("id").and_then(|v| v.as_str()) {
                 incoming_meta.insert(id.to_string(), item);
+                incoming_canon_meta.insert(canonicalize_catalog_module_id(id), item);
                 ids.push(id.to_string());
             }
         }
@@ -259,16 +270,29 @@ pub fn handle_sidecar_reorder_modules(val: &Value) {
         return;
     }
 
-    let rank: HashMap<&str, usize> = order
+    let mods = nav_cfg
+        .get("modules")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .or_else(|| val.get("modules").and_then(|v| v.as_array()).cloned());
+    let Some(mut sorted) = mods else {
+        return;
+    };
+
+    let rank: HashMap<String, usize> = order
         .iter()
         .enumerate()
-        .map(|(i, id)| (id.as_str(), i))
+        .flat_map(|(i, id)| {
+            let cid = canonicalize_catalog_module_id(id);
+            [(id.clone(), i), (cid, i)]
+        })
         .collect();
-    let mut sorted = mods;
+
     for m in &mut sorted {
         let Some(obj) = m.as_object_mut() else { continue };
         let id = obj.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
-        if let Some(inc) = incoming_meta.get(&id) {
+        let cid = canonicalize_catalog_module_id(&id);
+        if let Some(inc) = incoming_meta.get(&id).or_else(|| incoming_canon_meta.get(&cid)) {
             if let Some(g) = inc.get("group").and_then(|v| v.as_u64()) {
                 obj.insert("group".to_string(), json!(g));
             }
@@ -279,19 +303,37 @@ pub fn handle_sidecar_reorder_modules(val: &Value) {
                 obj.insert("view".to_string(), json!(vw));
             }
             if let Some(fw) = inc.get("fwZone").and_then(|v| v.as_str()) {
-                obj.insert("fwZone".to_string(), json!(fw));
+                if fw.is_empty() {
+                    obj.remove("fwZone");
+                } else {
+                    obj.insert("fwZone".to_string(), json!(fw));
+                }
             }
         }
     }
     sorted.sort_by_key(|m| {
         let id = m.get("id").and_then(|v| v.as_str()).unwrap_or("");
-        rank.get(id).copied().unwrap_or(usize::MAX)
+        rank.get(id)
+            .or_else(|| rank.get(&canonicalize_catalog_module_id(id)))
+            .copied()
+            .unwrap_or(usize::MAX)
     });
     if let Some(obj) = nav_cfg.as_object_mut() {
         obj.insert("modules".to_string(), Value::Array(sorted));
     }
     crate::native_settings_sync::persist_navbar_config_from_rust(&nav_cfg);
-    crate::taskbar_sidecar::push_taskbar_sidecar_config(nav_cfg);
+    if let Some(app) = crate::taskbar_sidecar::sidecar_app_handle() {
+        let _ = app.emit("navbar_config_updated", &nav_cfg);
+        let _ = app.emit("gili-navbar-config-sync", &nav_cfg);
+    }
+    let mut cfg_for_sidecar = nav_cfg;
+    if let Some(obj) = cfg_for_sidecar.as_object_mut() {
+        obj.insert(
+            "language".to_string(),
+            Value::String(crate::native_settings_sync::get_setting_str("opt_language", "en")),
+        );
+    }
+    crate::taskbar_sidecar::push_taskbar_sidecar_config(cfg_for_sidecar);
 }
 
 fn canonicalize_catalog_module_id(raw: &str) -> String {
@@ -349,7 +391,14 @@ pub fn set_sidecar_module_view(module_id: &str, view: &str) -> bool {
     }
     if updated {
         crate::native_settings_sync::persist_navbar_config_from_rust(&nav_cfg);
-        crate::taskbar_sidecar::push_taskbar_sidecar_config(nav_cfg.clone());
+        let mut cfg_for_sidecar = nav_cfg.clone();
+        if let Some(obj) = cfg_for_sidecar.as_object_mut() {
+            obj.insert(
+                "language".to_string(),
+                Value::String(crate::native_settings_sync::get_setting_str("opt_language", "en")),
+            );
+        }
+        crate::taskbar_sidecar::push_taskbar_sidecar_config(cfg_for_sidecar);
         if let Some(app) = crate::taskbar_sidecar::sidecar_app_handle() {
             let _ = app.emit("navbar_config_updated", &nav_cfg);
             let _ = app.emit("gili-navbar-config-sync", &nav_cfg);
@@ -916,6 +965,7 @@ pub fn ensure_native_taskbar_feeder_started() {
             let mut window_icon_cache: HashMap<isize, String> = HashMap::new();
             let mut window_first_seen: HashMap<isize, u64> = HashMap::new();
             let mut running_first_seen: HashMap<String, u64> = HashMap::new();
+            let mut last_windows_pinned_ids: Option<HashSet<String>> = None;
             let mut next_win_seq: u64 = 1;
             let mut next_run_seq: u64 = 1;
             let mut last_apps_digest = String::new();
@@ -958,6 +1008,44 @@ pub fn ensure_native_taskbar_feeder_started() {
                 window_icon_cache.retain(|h, _| active_hwnds.contains(h));
                 window_first_seen.retain(|h, _| active_hwnds.contains(h));
 
+                // If a brand-new app was just pinned on the Windows Taskbar, clear any old
+                // Gili unpin override for that ID so newly pinned Windows apps always appear.
+                let current_win_pinned_ids: HashSet<String> = pinned
+                    .iter()
+                    .map(|p| {
+                        if !p.id.is_empty() {
+                            p.id.clone()
+                        } else {
+                            let exe = extract_exe_key(&p.target_path);
+                            let nk = p.name.trim().to_ascii_lowercase();
+                            format!("pinned_{}", if !exe.is_empty() { exe } else { nk })
+                        }
+                    })
+                    .collect();
+                if let Some(ref prev_ids) = last_windows_pinned_ids {
+                    let newly_added: Vec<String> = current_win_pinned_ids
+                        .difference(prev_ids)
+                        .cloned()
+                        .collect();
+                    if !newly_added.is_empty() {
+                        let mut unpinned_guard = unpinned_ids_store()
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner());
+                        let before = unpinned_guard.len();
+                        unpinned_guard.retain(|id| !newly_added.iter().any(|n| n == id));
+                        if unpinned_guard.len() != before {
+                            let updated = unpinned_guard.clone();
+                            drop(unpinned_guard);
+                            crate::native_settings_sync::set_setting_in_cache(
+                                APP_UNPINNED_KEY,
+                                json!(updated),
+                                true,
+                            );
+                        }
+                    }
+                }
+                last_windows_pinned_ids = Some(current_win_pinned_ids);
+
                 let unpinned_set: HashSet<String> = unpinned_ids_store()
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
@@ -975,10 +1063,18 @@ pub fn ensure_native_taskbar_feeder_started() {
                 let mut seen_pinned_ids: HashSet<String> = HashSet::new();
 
                 for p in &pinned {
-                    let is_webapp = p.arguments.to_ascii_lowercase().contains("--app=")
-                        || p.arguments.to_ascii_lowercase().contains("--app-id=");
                     let exe = extract_exe_key(&p.target_path);
                     let exe_stem = strip_exe_suffix(&exe);
+                    let pwa_key = crate::windows_pinned_apps::extract_pwa_identity_key(
+                        &p.target_path,
+                        p.aumid.as_deref(),
+                        &p.arguments,
+                    );
+                    let is_webapp = pwa_key.is_some()
+                        || exe == "msedge_proxy.exe"
+                        || exe == "chrome_proxy.exe"
+                        || p.arguments.to_ascii_lowercase().contains("--app=")
+                        || p.arguments.to_ascii_lowercase().contains("--app-id=");
                     let name_key = p.name.trim().to_ascii_lowercase();
                     let id = if !p.id.is_empty() {
                         p.id.clone()
@@ -1004,6 +1100,18 @@ pub fn ensure_native_taskbar_feeder_started() {
                         is_active: false,
                         windows: Vec::new(),
                     });
+                    if let Some(pk) = pwa_key {
+                        key_to_idx.entry(pk).or_insert(idx);
+                    }
+                    if let Some(ref aumid) = p.aumid {
+                        let aumid_low = aumid.trim().to_ascii_lowercase();
+                        if !aumid_low.is_empty() {
+                            key_to_idx.entry(format!("uwp_aumid:{}", aumid_low)).or_insert(idx);
+                            if let Some((pfn, _)) = aumid_low.split_once('!') {
+                                key_to_idx.entry(format!("uwp_pfn:{}", pfn)).or_insert(idx);
+                            }
+                        }
+                    }
                     if !is_webapp && !exe.is_empty() && !is_generic_host_exe(&exe) {
                         key_to_idx.entry(exe.clone()).or_insert(idx);
                         if !exe_stem.is_empty() {
@@ -1011,7 +1119,11 @@ pub fn ensure_native_taskbar_feeder_started() {
                         }
                     }
                     if !name_key.is_empty() {
-                        key_to_idx.entry(name_key).or_insert(idx);
+                        if is_webapp {
+                            key_to_idx.entry(format!("pwa_name:{}", name_key)).or_insert(idx);
+                        } else {
+                            key_to_idx.entry(name_key).or_insert(idx);
+                        }
                     }
                 }
 
@@ -1019,9 +1131,20 @@ pub fn ensure_native_taskbar_feeder_started() {
                     let target_path = ep.get("targetPath").and_then(|v| v.as_str()).unwrap_or("").to_string();
                     let lnk_path = ep.get("lnkPath").and_then(|v| v.as_str()).unwrap_or("").to_string();
                     let arguments = ep.get("arguments").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                    let aumid = ep.get("aumid").and_then(|v| v.as_str()).map(|s| s.to_string());
                     let name = ep.get("name").and_then(|v| v.as_str()).unwrap_or("App").to_string();
                     let exe = extract_exe_key(&target_path);
                     let exe_stem = strip_exe_suffix(&exe);
+                    let pwa_key = crate::windows_pinned_apps::extract_pwa_identity_key(
+                        &target_path,
+                        aumid.as_deref(),
+                        &arguments,
+                    );
+                    let is_webapp = pwa_key.is_some()
+                        || exe == "msedge_proxy.exe"
+                        || exe == "chrome_proxy.exe"
+                        || arguments.to_ascii_lowercase().contains("--app=")
+                        || arguments.to_ascii_lowercase().contains("--app-id=");
                     let name_key = name.trim().to_ascii_lowercase();
                     let id = ep
                         .get("id")
@@ -1032,8 +1155,13 @@ pub fn ensure_native_taskbar_feeder_started() {
                     if unpinned_set.contains(&id) || seen_pinned_ids.contains(&id) {
                         continue;
                     }
-                    if !exe.is_empty() && !is_generic_host_exe(&exe) && key_to_idx.contains_key(&exe) {
+                    if !is_webapp && !exe.is_empty() && !is_generic_host_exe(&exe) && key_to_idx.contains_key(&exe) {
                         continue;
+                    }
+                    if let Some(ref pk) = pwa_key {
+                        if key_to_idx.contains_key(pk) {
+                            continue;
+                        }
                     }
                     seen_pinned_ids.insert(id.clone());
                     let icon_path = if !lnk_path.is_empty() { &lnk_path } else { &target_path };
@@ -1057,7 +1185,18 @@ pub fn ensure_native_taskbar_feeder_started() {
                         is_active: false,
                         windows: Vec::new(),
                     });
-                    let is_webapp = false;
+                    if let Some(pk) = pwa_key {
+                        key_to_idx.entry(pk).or_insert(idx);
+                    }
+                    if let Some(ref aumid_val) = aumid {
+                        let aumid_low = aumid_val.trim().to_ascii_lowercase();
+                        if !aumid_low.is_empty() {
+                            key_to_idx.entry(format!("uwp_aumid:{}", aumid_low)).or_insert(idx);
+                            if let Some((pfn, _)) = aumid_low.split_once('!') {
+                                key_to_idx.entry(format!("uwp_pfn:{}", pfn)).or_insert(idx);
+                            }
+                        }
+                    }
                     if !is_webapp && !exe.is_empty() && !is_generic_host_exe(&exe) {
                         key_to_idx.entry(exe.clone()).or_insert(idx);
                         if !exe_stem.is_empty() {
@@ -1065,7 +1204,11 @@ pub fn ensure_native_taskbar_feeder_started() {
                         }
                     }
                     if !name_key.is_empty() {
-                        key_to_idx.entry(name_key).or_insert(idx);
+                        if is_webapp {
+                            key_to_idx.entry(format!("pwa_name:{}", name_key)).or_insert(idx);
+                        } else {
+                            key_to_idx.entry(name_key).or_insert(idx);
+                        }
                     }
                 }
 
@@ -1090,6 +1233,12 @@ pub fn ensure_native_taskbar_feeder_started() {
                         &w.process_name
                     })
                     .to_ascii_lowercase();
+                    let relaunch_args = w.relaunch_command.as_deref().unwrap_or("");
+                    let pwa_key = crate::windows_pinned_apps::extract_pwa_identity_key(
+                        if !exe.is_empty() { &exe } else { &w.process_name },
+                        w.app_user_model_id.as_deref(),
+                        relaunch_args,
+                    );
                     let icon_data = w
                         .icon_base64
                         .clone()
@@ -1108,7 +1257,49 @@ pub fn ensure_native_taskbar_feeder_started() {
                         "isMinimized": w.is_minimized,
                     });
 
-                    let existing_idx = if !exe.is_empty() && !is_generic_host_exe(&exe) {
+                    let uwp_running_match = || -> Option<usize> {
+                        if let Some(ref aumid) = w.app_user_model_id {
+                            let low = aumid.trim().to_ascii_lowercase();
+                            if !low.is_empty() {
+                                if let Some(&i) = key_to_idx.get(&format!("uwp_aumid:{}", low)) {
+                                    return Some(i);
+                                }
+                                if let Some((pfn, _)) = low.split_once('!') {
+                                    if let Some(&i) = key_to_idx.get(&format!("uwp_pfn:{}", pfn)) {
+                                        return Some(i);
+                                    }
+                                }
+                            }
+                        }
+                        if !w.exe_path.is_empty() {
+                            if let Some((aumid, _)) =
+                                crate::windows_pinned_apps::resolve_uwp_package_from_exe_path(&w.exe_path)
+                            {
+                                let low = aumid.to_ascii_lowercase();
+                                if let Some(&i) = key_to_idx.get(&format!("uwp_aumid:{}", low)) {
+                                    return Some(i);
+                                }
+                                if let Some((pfn, _)) = low.split_once('!') {
+                                    if let Some(&i) = key_to_idx.get(&format!("uwp_pfn:{}", pfn)) {
+                                        return Some(i);
+                                    }
+                                }
+                            }
+                        }
+                        None
+                    };
+
+                    // Browser PWAs / desktop web shortcuts must NEVER fall back into the base browser's slot.
+                    let existing_idx = if let Some(ref pk) = pwa_key {
+                        key_to_idx.get(pk).copied().or_else(|| {
+                            w.app_display_name
+                                .as_deref()
+                                .map(|n| format!("pwa_name:{}", n.trim().to_ascii_lowercase()))
+                                .and_then(|k| key_to_idx.get(&k).copied())
+                        })
+                    } else if let Some(uwp_idx) = uwp_running_match() {
+                        Some(uwp_idx)
+                    } else if !exe.is_empty() && !is_generic_host_exe(&exe) {
                         key_to_idx
                             .get(&exe)
                             .copied()
@@ -1139,7 +1330,16 @@ pub fn ensure_native_taskbar_feeder_started() {
                         } else {
                             String::new()
                         };
-                        let item_id = if !exe.is_empty() {
+                        let item_id = if let Some(ref pk) = pwa_key {
+                            let tok: String = pk
+                                .strip_prefix("crx:")
+                                .unwrap_or(pk)
+                                .chars()
+                                .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+                                .take(48)
+                                .collect();
+                            format!("run_pwa_{}", tok)
+                        } else if !exe.is_empty() {
                             if is_generic_host_exe(&exe) {
                                 format!("run_{}_{}", exe, w.hwnd)
                             } else {
@@ -1160,7 +1360,13 @@ pub fn ensure_native_taskbar_feeder_started() {
                             s
                         });
                         active_unpinned.insert(item_id.clone());
-                        let display_name = {
+                        let display_name = if pwa_key.is_some() {
+                            w.app_display_name
+                                .clone()
+                                .filter(|s| !s.trim().is_empty())
+                                .or_else(|| (!w.title.trim().is_empty()).then(|| w.title.clone()))
+                                .unwrap_or_else(|| strip_exe_suffix(&w.process_name))
+                        } else {
                             let s = strip_exe_suffix(&w.process_name);
                             if !s.is_empty() {
                                 s
@@ -1170,6 +1376,22 @@ pub fn ensure_native_taskbar_feeder_started() {
                                 "Window".to_string()
                             }
                         };
+                        let pwa_launch_args = if pwa_key.is_some() {
+                            w.relaunch_command
+                                .as_deref()
+                                .and_then(|cmd| {
+                                    let trimmed = cmd.trim();
+                                    let lower = trimmed.to_ascii_lowercase();
+                                    if let Some(pos) = lower.find("--app") {
+                                        Some(trimmed[pos..].trim().to_string())
+                                    } else {
+                                        None
+                                    }
+                                })
+                                .unwrap_or_default()
+                        } else {
+                            String::new()
+                        };
                         let idx = items.len();
                         items.push(MergedAppItem {
                             id: item_id,
@@ -1177,14 +1399,16 @@ pub fn ensure_native_taskbar_feeder_started() {
                             exe: if !exe.is_empty() { exe.clone() } else { w.process_name.clone() },
                             lnk_path: String::new(),
                             target_path: w.exe_path.clone(),
-                            arguments: String::new(),
+                            arguments: pwa_launch_args,
                             icon_data_url: icon_data,
                             is_pinned: false,
                             is_running: true,
                             is_active: w.is_active,
                             windows: vec![win_entry],
                         });
-                        if !exe.is_empty() && !is_generic_host_exe(&exe) {
+                        if let Some(pk) = pwa_key {
+                            key_to_idx.entry(pk).or_insert(idx);
+                        } else if !exe.is_empty() && !is_generic_host_exe(&exe) {
                             key_to_idx.entry(exe).or_insert(idx);
                             if !proc_stem.is_empty() {
                                 key_to_idx.entry(proc_stem).or_insert(idx);

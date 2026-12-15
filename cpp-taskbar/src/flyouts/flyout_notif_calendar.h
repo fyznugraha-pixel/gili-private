@@ -12,6 +12,7 @@ namespace gili {
 struct NotificationCardData {
     std::string id;
     std::string app_name;
+    std::string aumid;
     std::string title;
     std::string body;
     std::string time_str;

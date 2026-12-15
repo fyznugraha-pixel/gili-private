@@ -80,10 +80,13 @@ struct StandbyFrameInput {
     int local_sec = 0;
     float hover_x = -1.0f;
     float hover_y = -1.0f;
+    float hud_bg_luma = 0.0f;
+    float dots_bg_luma = 0.0f;
 };
 
 D2D1_COLOR_F parse_standby_hex(const std::string& hex, float alpha = 1.0f);
 D2D1_COLOR_F sb_with_alpha(D2D1_COLOR_F c, float alpha);
+float sb_color_luma(D2D1_COLOR_F c);
 StandbyPalette resolve_standby_palette(const StandbyConfig& cfg, bool night);
 
 std::wstring sb_utf8_to_wide(const std::string& s);

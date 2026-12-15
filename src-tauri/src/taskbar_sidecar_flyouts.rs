@@ -200,6 +200,7 @@ pub fn get_recent_notifications_json() -> Vec<Value> {
                 "id": n.id,
                 "numId": (idx + 1) as i64,
                 "appName": n.app_name,
+                "aumid": n.aumid,
                 "title": n.title,
                 "body": n.body,
                 "timeStr": n.time_str,
@@ -273,6 +274,7 @@ fn push_notifications_snapshot() {
                 json!({
                     "id": n.id,
                     "appName": n.app_name,
+                    "aumid": n.aumid,
                     "title": n.title,
                     "body": n.body,
                     "timeStr": n.time_str,
@@ -290,43 +292,55 @@ fn push_notifications_snapshot() {
     );
 }
 
+async fn refresh_and_send_tray_flyout(feedback: Option<(String, bool)>) {
+    let apps = crate::tray_apps::get_tray_background_apps().await;
+    let cache_entries: Vec<CachedTrayItem> = apps
+        .iter()
+        .map(|a| CachedTrayItem {
+            tray_item_id: a.tray_item_id.clone().unwrap_or_default(),
+            name: a.name.clone(),
+            exe_path: a.exe_path.clone(),
+            pid: a.pid,
+        })
+        .collect();
+    *CACHED_TRAY_ITEMS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = cache_entries;
+    let items: Vec<Value> = apps
+        .into_iter()
+        .map(|a| {
+            json!({
+                "pid": a.pid,
+                "hwnd": a.hwnd.unwrap_or(0) as i64,
+                "name": a.name,
+                "process_name": a.process_name,
+                "exe_path": a.exe_path,
+                "tray_item_id": a.tray_item_id.unwrap_or_default(),
+                "tooltip": a.tooltip.unwrap_or_default(),
+                "icon": a.icon_base64.unwrap_or_default(),
+                "is_system_tray": a.is_system_tray,
+                "is_background_tray": a.is_background_tray,
+                "is_minimized": a.is_minimized,
+                "can_close": a.can_close,
+            })
+        })
+        .collect();
+    let (fb_text, fb_err) = feedback.unwrap_or_else(|| (String::new(), false));
+    crate::taskbar_sidecar::send_flyout_data(
+        "tray",
+        &json!({
+            "items": items,
+            "feedback": fb_text,
+            "feedbackIsError": fb_err,
+        }),
+    );
+}
+
 pub fn handle_flyout_request_data(app: AppHandle, target: String) {
     tauri::async_runtime::spawn(async move {
         match target.as_str() {
             "tray" => {
-                let apps = crate::tray_apps::get_tray_background_apps().await;
-                let cache_entries: Vec<CachedTrayItem> = apps
-                    .iter()
-                    .map(|a| CachedTrayItem {
-                        tray_item_id: a.tray_item_id.clone().unwrap_or_default(),
-                        name: a.name.clone(),
-                        exe_path: a.exe_path.clone(),
-                        pid: a.pid,
-                    })
-                    .collect();
-                *CACHED_TRAY_ITEMS
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner()) = cache_entries;
-                let items: Vec<Value> = apps
-                    .into_iter()
-                    .map(|a| {
-                        json!({
-                            "pid": a.pid,
-                            "hwnd": a.hwnd.unwrap_or(0) as i64,
-                            "name": a.name,
-                            "process_name": a.process_name,
-                            "exe_path": a.exe_path,
-                            "tray_item_id": a.tray_item_id.unwrap_or_default(),
-                            "tooltip": a.tooltip.unwrap_or_default(),
-                            "icon": a.icon_base64.unwrap_or_default(),
-                            "is_system_tray": a.is_system_tray,
-                            "is_background_tray": a.is_background_tray,
-                            "is_minimized": a.is_minimized,
-                            "can_close": a.can_close,
-                        })
-                    })
-                    .collect();
-                crate::taskbar_sidecar::send_flyout_data("tray", &json!({ "items": items }));
+                refresh_and_send_tray_flyout(None).await;
             }
             "volume" => {
                 let master_vol = crate::sidecar_get_master_volume().await;
@@ -683,10 +697,15 @@ pub fn handle_flyout_action(app: AppHandle, val: Value) {
                 crate::system_quick_state::open_windows_uri("ms-settings:taskbar");
             }
             ("tray", "open_windows_overflow") => {
+                crate::taskbar_hotkey::suppress_flyout_win_guard_for_ms(900);
+                crate::taskbar_flyout::sync_native_flyout_visibility(false, "");
+                let dock_pos = crate::native_settings_sync::get_setting("opt_navbar_config")
+                    .and_then(|v| v.get("position").and_then(|p| p.as_str()).map(|s| s.to_string()))
+                    .unwrap_or_else(|| "bottom".to_string());
                 crate::windows_tray_overflow::toggle_native_system_tray_overflow(
                     None,
                     1.0,
-                    Some("bottom".to_string()),
+                    Some(dock_pos),
                 );
             }
             ("tray", "invoke_item") => {
@@ -722,9 +741,72 @@ pub fn handle_flyout_action(app: AppHandle, val: Value) {
                 .await;
             }
             ("tray", "close_item") => {
-                let exe_opt = (!extra.is_empty()).then_some(extra);
-                let _ = crate::tray_apps::close_tray_background_app(pid, id, exe_opt).await;
-                handle_flyout_request_data(app, "tray".to_string());
+                let exe_opt = (!extra.is_empty()).then_some(extra.clone());
+                let cached_match = {
+                    let guard = CACHED_TRAY_ITEMS.lock().unwrap_or_else(|e| e.into_inner());
+                    guard
+                        .iter()
+                        .find(|c| {
+                            (pid != 0 && c.pid == pid)
+                                || (!extra.is_empty() && c.exe_path.eq_ignore_ascii_case(&extra))
+                                || (!id.is_empty()
+                                    && (c.name.eq_ignore_ascii_case(&id)
+                                        || std::path::Path::new(&c.exe_path)
+                                            .file_name()
+                                            .and_then(|n| n.to_str())
+                                            .is_some_and(|n| n.eq_ignore_ascii_case(&id))))
+                        })
+                        .cloned()
+                };
+                let res = crate::tray_apps::close_tray_background_app(pid, id.clone(), exe_opt).await;
+                let is_id = !crate::native_settings_sync::get_setting_str("opt_language", "id")
+                    .eq_ignore_ascii_case("en");
+                if res.closed {
+                    refresh_and_send_tray_flyout(None).await;
+                } else if res.requires_admin {
+                    let msg_handoff = if is_id {
+                        "Butuh izin Admin, membuka menu tray...".to_string()
+                    } else {
+                        "Admin required, opening native tray menu...".to_string()
+                    };
+                    refresh_and_send_tray_flyout(Some((msg_handoff, false))).await;
+                    let tray_id = cached_match
+                        .as_ref()
+                        .map(|c| c.tray_item_id.clone())
+                        .filter(|s| !s.is_empty());
+                    let tray_name = cached_match
+                        .as_ref()
+                        .map(|c| c.name.clone())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| resolve_tray_name(&id, &extra, pid));
+                    let _ = tauri::async_runtime::spawn_blocking(|| {
+                        std::thread::sleep(std::time::Duration::from_millis(120));
+                    })
+                    .await;
+                    let menu_ok = crate::windows_tray_overflow::open_system_tray_item_menu_only(
+                        app.clone(),
+                        tray_id,
+                        tray_name,
+                    )
+                    .await;
+                    if !menu_ok {
+                        let msg_err = if is_id {
+                            "Butuh izin Administrator. Klik kanan ikon untuk Quit.".to_string()
+                        } else {
+                            "Administrator privileges required. Right-click to quit.".to_string()
+                        };
+                        refresh_and_send_tray_flyout(Some((msg_err, true))).await;
+                    }
+                } else {
+                    let msg = res.message.unwrap_or_else(|| {
+                        if is_id {
+                            "Gagal menutup aplikasi.".to_string()
+                        } else {
+                            "Failed to close app.".to_string()
+                        }
+                    });
+                    refresh_and_send_tray_flyout(Some((msg, true))).await;
+                }
             }
             ("volume", "set_master_volume") | ("quickSettings", "set_master_volume") => {
                 crate::sidecar_set_master_volume(value as f32);

@@ -363,6 +363,18 @@ export function parseOptionalPercent(raw: unknown): number | null {
   return Math.max(0, Math.min(100, Math.round(num)));
 }
 
+function isTauriRuntime(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    Boolean((window as any).__TAURI_INTERNALS__)
+  );
+}
+
+function mirrorNativeNotchAction(action: string, params: Record<string, any>): void {
+  if (!isTauriRuntime()) return;
+  invoke("execute_native_notch_ai_action", { action, params }).catch(() => {});
+}
+
 /**
  * Executes a single Gili action and triggers corresponding app events / storage updates.
  */
@@ -403,6 +415,7 @@ export async function executeGiliAction(action: GiliActionPayload): Promise<Gili
         const updated = [newItem, ...list];
         localStorage.setItem("island_todo_list", JSON.stringify(updated));
         window.dispatchEvent(new CustomEvent("gili_todos_updated"));
+        mirrorNativeNotchAction(type, params);
         return {
           type,
           success: true,
@@ -441,7 +454,11 @@ export async function executeGiliAction(action: GiliActionPayload): Promise<Gili
         target.lastCompletedAt = Date.now();
         localStorage.setItem("island_todo_list", JSON.stringify(list));
         window.dispatchEvent(new CustomEvent("gili_todos_updated"));
-        playTaskCompleteSound();
+        if (isTauriRuntime()) {
+          mirrorNativeNotchAction(type, params);
+        } else {
+          playTaskCompleteSound();
+        }
 
         return {
           type,
@@ -473,6 +490,7 @@ export async function executeGiliAction(action: GiliActionPayload): Promise<Gili
         const updated = list.filter((item) => item.id !== target.id);
         localStorage.setItem("island_todo_list", JSON.stringify(updated));
         window.dispatchEvent(new CustomEvent("gili_todos_updated"));
+        mirrorNativeNotchAction(type, params);
 
         return {
           type,
@@ -515,6 +533,7 @@ export async function executeGiliAction(action: GiliActionPayload): Promise<Gili
         const updated = [newNote, ...notes];
         saveMiniNotes(updated);
         notifyNotesUpdated();
+        mirrorNativeNotchAction(type, params);
         return {
           type,
           success: true,
@@ -556,6 +575,7 @@ export async function executeGiliAction(action: GiliActionPayload): Promise<Gili
         target.updatedAt = Date.now();
         saveMiniNotes([...notes]);
         notifyNotesUpdated();
+        mirrorNativeNotchAction(type, params);
 
         return {
           type,
@@ -588,6 +608,7 @@ export async function executeGiliAction(action: GiliActionPayload): Promise<Gili
 
         saveMiniNotes(notes.filter((n) => n.id !== target.id));
         notifyNotesUpdated();
+        mirrorNativeNotchAction(type, params);
 
         return {
           type,
@@ -616,6 +637,7 @@ export async function executeGiliAction(action: GiliActionPayload): Promise<Gili
             },
           })
         );
+        mirrorNativeNotchAction(type, params);
 
         let msg = t("aichat_tool_pomo_started");
         if (action === "pause") msg = t("aichat_tool_pomo_paused");
@@ -665,6 +687,7 @@ export async function executeGiliAction(action: GiliActionPayload): Promise<Gili
       const amount = Number(params.amountMl) || 250;
       try {
         logDrink(amount, false);
+        mirrorNativeNotchAction(type, params);
         return {
           type,
           success: true,
@@ -679,6 +702,7 @@ export async function executeGiliAction(action: GiliActionPayload): Promise<Gili
     case "undo_water": {
       try {
         const ok = undoLastDrink();
+        if (ok) mirrorNativeNotchAction(type, params);
         return {
           type,
           success: ok,
@@ -706,6 +730,7 @@ export async function executeGiliAction(action: GiliActionPayload): Promise<Gili
           ? togglePrayerCompleted(prayerId)
           : { completed: completedBefore, isNowCompleted: completedBefore.includes(prayerId) };
         const displayName = getPrayerDisplayName(prayerId);
+        if (shouldToggle) mirrorNativeNotchAction(type, params);
         return {
           type,
           success: true,
@@ -741,20 +766,22 @@ export async function executeGiliAction(action: GiliActionPayload): Promise<Gili
       if (vol !== null) {
         detail.volume = vol;
         changes.push(`Volume: ${vol}%`);
-        invoke("set_master_volume", { level: vol / 100.0 }).catch(() => {});
       }
 
       const brt = parseOptionalPercent(params.brightness);
       if (brt !== null) {
         detail.brightness = brt;
         changes.push(`Brightness: ${brt}%`);
-        invoke("set_brightness", { level: brt }).catch(() => {});
       }
 
       if (changes.length === 0) {
         return { type, success: false, message: t("aichat_tool_unknown_action") };
       }
 
+      // Apply OS volume/brightness/DND once via native backend in Tauri; keep custom event for WebView UI state.
+      if (isTauriRuntime()) {
+        mirrorNativeNotchAction(type, params);
+      }
       window.dispatchEvent(new CustomEvent("gili_ai_system_control", { detail }));
 
       return {
@@ -780,6 +807,7 @@ export async function executeGiliAction(action: GiliActionPayload): Promise<Gili
           new CustomEvent("gili_navigate_tab", { detail: { tab: validTab } })
         );
       }, 380);
+      mirrorNativeNotchAction(type, params);
 
       return {
         type,

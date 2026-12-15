@@ -53,10 +53,11 @@ void draw_st_text(
     }
 }
 
-void draw_st_switch(ID2D1DeviceContext* dc, const D2D1_RECT_F& rc, bool on, bool disabled, float alpha) {
+void draw_st_switch(ID2D1DeviceContext* dc, const D2D1_RECT_F& rc, bool on, bool disabled, bool is_light, float alpha) {
     float a = disabled ? (alpha * 0.40f) : alpha;
     winrt::com_ptr<ID2D1SolidColorBrush> trk, knob;
-    dc->CreateSolidColorBrush(on ? D2D1::ColorF(0.220f, 0.510f, 0.965f, a) : D2D1::ColorF(0.224f, 0.224f, 0.247f, a), trk.put());
+    D2D1_COLOR_F off_col = is_light ? D2D1::ColorF(0, 0, 0, 0.16f * a) : D2D1::ColorF(1, 1, 1, 0.20f * a);
+    dc->CreateSolidColorBrush(on ? D2D1::ColorF(0.220f, 0.510f, 0.965f, a) : off_col, trk.put());
     dc->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, a), knob.put());
     float h = rc.bottom - rc.top;
     float r = h * 0.5f;
@@ -105,7 +106,7 @@ void draw_st_slider(ID2D1DeviceContext* dc, const D2D1_RECT_F& trk, float ratio,
     float cy = (trk.top + trk.bottom) * 0.5f;
     D2D1_RECT_F bar = D2D1::RectF(trk.left, cy - 2.5f, trk.right, cy + 2.5f);
     winrt::com_ptr<ID2D1SolidColorBrush> bg, fg, knob;
-    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.12f * alpha) : D2D1::ColorF(0.14f, 0.14f, 0.17f, alpha), bg.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.12f * alpha) : D2D1::ColorF(1, 1, 1, 0.18f * alpha), bg.put());
     dc->CreateSolidColorBrush(accent, fg.put());
     dc->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, alpha), knob.put());
     if (bg) dc->FillRoundedRectangle(D2D1::RoundedRect(bar, 2.5f, 2.5f), bg.get());
@@ -443,7 +444,7 @@ void draw_notch_settings_panel(
     float dy = cr.top - st.scroll_y;
 
     D2D1_COLOR_F fg = is_light ? D2D1::ColorF(0.06f, 0.09f, 0.16f, alpha) : D2D1::ColorF(0.96f, 0.96f, 0.98f, alpha);
-    D2D1_COLOR_F sub = is_light ? D2D1::ColorF(0.42f, 0.44f, 0.49f, alpha) : D2D1::ColorF(0.56f, 0.56f, 0.62f, alpha);
+    D2D1_COLOR_F sub = is_light ? D2D1::ColorF(0.36f, 0.40f, 0.46f, alpha) : D2D1::ColorF(1, 1, 1, 0.70f * alpha);
     D2D1_COLOR_F blue = D2D1::ColorF(0.220f, 0.510f, 0.965f, alpha);
     D2D1_COLOR_F green = D2D1::ColorF(0.188f, 0.820f, 0.345f, alpha);
     D2D1_COLOR_F sky = D2D1::ColorF(0.220f, 0.741f, 0.973f, alpha);
@@ -451,16 +452,16 @@ void draw_notch_settings_panel(
 
     winrt::com_ptr<ID2D1SolidColorBrush> banner_bg, banner_brd, blue_br, blue_tint, green_tint, sky_tint,
         card_bg, card_brd, inner_bg, pill_bg, scroll_br;
-    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0.039f, 0.518f, 1.0f, 0.08f * alpha) : D2D1::ColorF(0.082f, 0.094f, 0.133f, alpha), banner_bg.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0.039f, 0.518f, 1.0f, 0.10f * alpha) : D2D1::ColorF(0.08f, 0.11f, 0.18f, 0.42f * alpha), banner_bg.put());
     dc->CreateSolidColorBrush(D2D1::ColorF(0.220f, 0.510f, 0.965f, 0.35f * alpha), banner_brd.put());
     dc->CreateSolidColorBrush(blue, blue_br.put());
     dc->CreateSolidColorBrush(D2D1::ColorF(0.220f, 0.510f, 0.965f, 0.14f * alpha), blue_tint.put());
     dc->CreateSolidColorBrush(D2D1::ColorF(0.188f, 0.820f, 0.345f, 0.16f * alpha), green_tint.put());
     dc->CreateSolidColorBrush(D2D1::ColorF(0.220f, 0.741f, 0.973f, 0.16f * alpha), sky_tint.put());
-    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(1, 1, 1, 0.92f * alpha) : D2D1::ColorF(0.071f, 0.075f, 0.094f, alpha), card_bg.put());
-    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.08f * alpha) : D2D1::ColorF(1, 1, 1, 0.075f * alpha), card_brd.put());
-    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.03f * alpha) : D2D1::ColorF(0.047f, 0.047f, 0.063f, alpha), inner_bg.put());
-    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.045f * alpha) : D2D1::ColorF(0.090f, 0.090f, 0.114f, alpha), pill_bg.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(1, 1, 1, 0.56f * alpha) : D2D1::ColorF(0.06f, 0.07f, 0.10f, 0.34f * alpha), card_bg.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.10f * alpha) : D2D1::ColorF(1, 1, 1, 0.14f * alpha), card_brd.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.04f * alpha) : D2D1::ColorF(0.06f, 0.07f, 0.10f, 0.26f * alpha), inner_bg.put());
+    dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.055f * alpha) : D2D1::ColorF(1, 1, 1, 0.10f * alpha), pill_bg.put());
     dc->CreateSolidColorBrush(is_light ? D2D1::ColorF(0, 0, 0, 0.22f * alpha) : D2D1::ColorF(1, 1, 1, 0.22f * alpha), scroll_br.put());
 
     dc->PushAxisAlignedClip(cr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
@@ -503,7 +504,9 @@ void draw_notch_settings_panel(
         float cx = (r.left + r.right) * 0.5f;
         float top_y = r.top + 11.0f;
         winrt::com_ptr<ID2D1SolidColorBrush> bezel_br, diag_stroke;
-        dc->CreateSolidColorBrush(sel ? D2D1::ColorF(1, 1, 1, 0.35f * alpha) : D2D1::ColorF(1, 1, 1, 0.16f * alpha), bezel_br.put());
+        dc->CreateSolidColorBrush(is_light
+            ? (sel ? D2D1::ColorF(0, 0, 0, 0.32f * alpha) : D2D1::ColorF(0, 0, 0, 0.16f * alpha))
+            : (sel ? D2D1::ColorF(1, 1, 1, 0.35f * alpha) : D2D1::ColorF(1, 1, 1, 0.16f * alpha)), bezel_br.put());
         dc->CreateSolidColorBrush(sel ? blue : sub, diag_stroke.put());
         if (bezel_br) dc->DrawLine(D2D1::Point2F(cx - 42.0f, top_y), D2D1::Point2F(cx + 42.0f, top_y), bezel_br.get(), 1.5f);
         if (is_island) {
@@ -559,7 +562,7 @@ void draw_notch_settings_panel(
             D2D1::RectF(er.left + 36.0f, er.top + 2.0f, er.right - 64.0f, er.top + 20.0f), fg);
         draw_st_text(dc, dwrite, dis ? trw(L"Nonaktif pada mode Dynamic Island", L"Disabled in Dynamic Island mode") : trw(L"Kurva halus menyatu dengan tepi layar", L"Smooth bezel curves connecting to screen edge"), 10.2f,
             DWRITE_FONT_WEIGHT_NORMAL, D2D1::RectF(er.left + 36.0f, er.top + 19.0f, er.right - 64.0f, er.bottom), sub);
-        draw_st_switch(dc, off_y(lay.ears_switch, dy), !dis && cfg.ears_enabled, dis, alpha);
+        draw_st_switch(dc, off_y(lay.ears_switch, dy), !dis && cfg.ears_enabled, dis, is_light, alpha);
     }
 
     // 2. Theme & Surface Material
@@ -584,8 +587,8 @@ void draw_notch_settings_panel(
         draw_st_text(dc, dwrite, trw(L"Material Permukaan", L"Surface Material"), 12.2f, DWRITE_FONT_WEIGHT_SEMI_BOLD,
             D2D1::RectF(sr.left + 36.0f, sr.top, sr.left + 150.0f, sr.bottom), fg);
         bool is_custom_surf = !((std::abs(cfg.opacity - 1.0f) <= 0.03f && cfg.blur <= 4.0f) ||
-                                (std::abs(cfg.opacity - 0.80f) <= 0.04f && std::abs(cfg.blur - 60.0f) <= 6.0f) ||
-                                (std::abs(cfg.opacity - 0.45f) <= 0.05f && std::abs(cfg.blur - 35.0f) <= 6.0f));
+                                (std::abs(cfg.opacity - 0.78f) <= 0.04f && std::abs(cfg.blur - 68.0f) <= 8.0f) ||
+                                (std::abs(cfg.opacity - 0.54f) <= 0.05f && std::abs(cfg.blur - 45.0f) <= 8.0f));
         if (is_custom_surf && blue_tint) {
             float scy = (sr.top + sr.bottom) * 0.5f;
             D2D1_RECT_F cb = D2D1::RectF(sr.left + 140.0f, scy - 8.5f, sr.left + 188.0f, scy + 8.5f);
@@ -667,7 +670,7 @@ void draw_notch_settings_panel(
             D2D1::RectF(r4.left + 36.0f, r4.top + 2.0f, r4.right - 64.0f, r4.top + 20.0f), fg);
         draw_st_text(dc, dwrite, trw(L"Sesuaikan ukuran teks UI otomatis dengan aksesibilitas OS", L"Adapt UI typography automatically to OS accessibility scaling"), 10.0f, DWRITE_FONT_WEIGHT_NORMAL,
             D2D1::RectF(r4.left + 36.0f, r4.top + 19.0f, r4.right - 64.0f, r4.bottom), sub);
-        draw_st_switch(dc, off_y(lay.follow_scale_switch, dy), st.follow_system_text_scale, false, alpha);
+        draw_st_switch(dc, off_y(lay.follow_scale_switch, dy), st.follow_system_text_scale, false, is_light, alpha);
     }
 
     // 4. Custom Colors & Motion (with full embedded CustomColorPicker!)
@@ -684,7 +687,7 @@ void draw_notch_settings_panel(
             D2D1::RectF(r1.left + 36.0f, r1.top + 2.0f, r1.right - 64.0f, r1.top + 20.0f), fg);
         draw_st_text(dc, dwrite, trw(L"Pilih warna permukaan kustom, slider HSL, atau 32 templat", L"Pick custom surface color, HSL sliders, or 32 templates"), 10.0f, DWRITE_FONT_WEIGHT_NORMAL,
             D2D1::RectF(r1.left + 36.0f, r1.top + 19.0f, r1.right - 64.0f, r1.bottom), sub);
-        draw_st_switch(dc, off_y(lay.idle_col_switch, dy), cfg.custom_color_enabled, false, alpha);
+        draw_st_switch(dc, off_y(lay.idle_col_switch, dy), cfg.custom_color_enabled, false, is_light, alpha);
         if (lay.has_surface_picker) {
             draw_notch_color_picker(dc, dwrite, off_y(lay.surface_picker_box, dy), cfg.custom_color, st.surface_picker,
                 false, cfg.custom_text_color_enabled ? cfg.custom_text_color : "", is_light, alpha);
@@ -696,7 +699,7 @@ void draw_notch_settings_panel(
             D2D1::RectF(r2.left + 36.0f, r2.top + 2.0f, r2.right - 64.0f, r2.top + 20.0f), fg);
         draw_st_text(dc, dwrite, trw(L"Ubah warna jam, tanggal & baterai pada pil idle", L"Override clock, date & battery text color in idle pill"), 10.0f, DWRITE_FONT_WEIGHT_NORMAL,
             D2D1::RectF(r2.left + 36.0f, r2.top + 19.0f, r2.right - 64.0f, r2.bottom), sub);
-        draw_st_switch(dc, off_y(lay.idle_txt_switch, dy), cfg.custom_text_color_enabled, false, alpha);
+        draw_st_switch(dc, off_y(lay.idle_txt_switch, dy), cfg.custom_text_color_enabled, false, is_light, alpha);
         if (lay.has_text_picker) {
             draw_notch_color_picker(dc, dwrite, off_y(lay.text_picker_box, dy), cfg.custom_text_color, st.text_picker,
                 true, cfg.custom_color_enabled ? cfg.custom_color : "#0f172a", is_light, alpha);
@@ -730,7 +733,7 @@ void draw_notch_settings_panel(
         draw_st_text(dc, dwrite, trw(L"Otomatis Ringkas", L"Auto-Compact"), 12.2f, DWRITE_FONT_WEIGHT_SEMI_BOLD, D2D1::RectF(d2.left + 36.0f, d2.top + 2.0f, d2.right - 64.0f, d2.top + 20.0f), fg);
         draw_st_text(dc, dwrite, st.auto_compact ? (st.auto_compact_maximized ? trw(L"Ringkas saat jendela apa pun dimaksimalkan", L"Compact when any window is maximized") : trw(L"Ringkas saat peramban dimaksimalkan", L"Compact when browser is maximized")) : trw(L"Pertahankan ukuran pil idle tetap sama", L"Keep idle pill size unchanged"),
             10.0f, DWRITE_FONT_WEIGHT_NORMAL, D2D1::RectF(d2.left + 36.0f, d2.top + 19.0f, d2.right - 64.0f, d2.bottom), sub);
-        draw_st_switch(dc, off_y(lay.compact_switch, dy), st.auto_compact, false, alpha);
+        draw_st_switch(dc, off_y(lay.compact_switch, dy), st.auto_compact, false, is_light, alpha);
 
         if (lay.has_compact_mode) {
             D2D1_RECT_F cm = off_y(lay.compact_mode_row, dy);
@@ -744,7 +747,7 @@ void draw_notch_settings_panel(
         draw_st_icon_badge(dc, d3.left, (d3.top + d3.bottom) * 0.5f, LucideIcon::Volume2, D2D1::ColorF(0.14f, 0.11f, 0.19f, alpha), D2D1::ColorF(0.75f, 0.35f, 0.95f, alpha));
         draw_st_text(dc, dwrite, trw(L"Efek Suara", L"Sound Effects"), 12.2f, DWRITE_FONT_WEIGHT_SEMI_BOLD, D2D1::RectF(d3.left + 36.0f, d3.top + 2.0f, d3.right - 64.0f, d3.top + 20.0f), fg);
         draw_st_text(dc, dwrite, trw(L"Suara halus saat berinteraksi dan selesai tugas", L"Subtle audio chimes for actions and completions"), 10.0f, DWRITE_FONT_WEIGHT_NORMAL, D2D1::RectF(d3.left + 36.0f, d3.top + 19.0f, d3.right - 64.0f, d3.bottom), sub);
-        draw_st_switch(dc, off_y(lay.sound_switch, dy), st.sound_fx, false, alpha);
+        draw_st_switch(dc, off_y(lay.sound_switch, dy), st.sound_fx, false, is_light, alpha);
 
         // Weather Location Accordion (1:1 WeatherLocationSetting.tsx)
         D2D1_RECT_F wr = off_y(lay.weather_row, dy);

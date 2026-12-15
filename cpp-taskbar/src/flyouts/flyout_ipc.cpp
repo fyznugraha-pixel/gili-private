@@ -12,6 +12,8 @@ void NativeFlyoutWindow::apply_flyout_data_json(const std::string& target_str, c
         TrayFlyoutState st{};
         st.is_loading = false;
         st.load_error = false;
+        st.feedback_text = data.get_string("feedback", "");
+        st.feedback_is_error = data.get_bool("feedbackIsError", false);
         if (const auto* arr = data.get("items"); arr && arr->is_array()) {
             for (const auto& item : arr->as_array()) {
                 if (!item.is_object()) continue;
@@ -214,6 +216,7 @@ void NativeFlyoutWindow::apply_flyout_data_json(const std::string& target_str, c
                 st.notifications.push_back({
                     n.get_string("id", ""),
                     n.get_string("appName", "Windows"),
+                    n.get_string("aumid", ""),
                     n.get_string("title", ""),
                     n.get_string("body", ""),
                     n.get_string("timeStr", ""),
@@ -261,6 +264,7 @@ void NativeFlyoutWindow::apply_flyout_data_json(const std::string& target_str, c
                 }
             }
             if (visible_ && active_target_ == FlyoutTarget::CatalogModule) {
+                sync_dynamic_flyout_size();
                 render_content();
             }
         }
@@ -293,6 +297,7 @@ void NativeFlyoutWindow::apply_flyout_data_json(const std::string& target_str, c
             mic_updated = true;
         }
         if (mic_updated && visible_ && (active_target_ == FlyoutTarget::CatalogModule || active_target_ == FlyoutTarget::Volume)) {
+            sync_dynamic_flyout_size();
             render_content();
         }
         if (const auto* mc = data.get("miniCalendar"); mc && mc->is_object()) {
@@ -329,7 +334,7 @@ void NativeFlyoutWindow::apply_flyout_data_json(const std::string& target_str, c
             }
             popover_state_.mini_cal_page = 0;
             if (visible_ && active_target_ == FlyoutTarget::CatalogModule) {
-                sync_dynamic_popover_size();
+                sync_dynamic_flyout_size();
                 render_content();
             }
         }
@@ -485,6 +490,28 @@ void NativeFlyoutWindow::apply_popover_store_json(const JsonValue& store_obj) {
         popover_state_.mood_date = today_buf;
     }
     popover_state_.quote_index = std::max(0, static_cast<int>(store_obj.get_number("quoteIndex", popover_state_.quote_index)));
+    {
+        int cy = static_cast<int>(store_obj.get_number("countdownYear", 0.0));
+        int cm = static_cast<int>(store_obj.get_number("countdownMonth", 0.0));
+        int cd = static_cast<int>(store_obj.get_number("countdownDay", 0.0));
+        if (cy >= 1970 && cy <= 2199 && cm >= 1 && cm <= 12 && cd >= 1 && cd <= 31) {
+            popover_state_.countdown_year = cy;
+            popover_state_.countdown_month = cm;
+            popover_state_.countdown_day = cd;
+            popover_state_.countdown_view_year = cy;
+            popover_state_.countdown_view_month = cm;
+        }
+        if (store_obj.get("countdownTitle") != nullptr) {
+            popover_state_.countdown_title = store_obj.get_string("countdownTitle", "");
+        }
+        popover_ensure_countdown_defaults(popover_state_);
+        ModuleSnapshot cs = popover_build_countdown_snapshot(popover_state_);
+        popover_state_.live_snapshots["hitung_mundur"] = cs;
+        if (on_snapshot_) on_snapshot_(cs);
+        SYSTEMTIME st_now{};
+        GetLocalTime(&st_now);
+        last_countdown_day_key_ = st_now.wYear * 10000 + st_now.wMonth * 100 + st_now.wDay;
+    }
     if (popover_state_.live_snapshots.find("catat_cepat") == popover_state_.live_snapshots.end()) {
         std::string note = store_obj.get_string("quickNote", "");
         if (!note.empty()) popover_state_.quick_note = note;
@@ -571,6 +598,10 @@ JsonValue NativeFlyoutWindow::export_popover_store_json() const {
     root["moodDate"] = popover_state_.mood_date;
     root["quoteIndex"] = popover_state_.quote_index;
     root["quickNote"] = popover_state_.quick_note;
+    root["countdownTitle"] = popover_state_.countdown_title;
+    root["countdownYear"] = popover_state_.countdown_year;
+    root["countdownMonth"] = popover_state_.countdown_month;
+    root["countdownDay"] = popover_state_.countdown_day;
 
     JsonArray todos;
     for (const auto& t : popover_state_.todos) {

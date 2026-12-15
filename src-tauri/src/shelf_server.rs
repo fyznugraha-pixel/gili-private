@@ -1,7 +1,10 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
-use std::net::UdpSocket;
+use std::net::{IpAddr, TcpListener, UdpSocket};
+#[cfg(windows)]
+use std::os::windows::io::AsRawSocket;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -227,9 +230,12 @@ fn sanitize_upload_filename(raw: &str) -> String {
         let ext = &cleaned[dot_idx + 1..];
         if dot_idx > 0 {
             let trimmed_stem = raw_stem.trim_end_matches(&['.', ' '][..]);
+            let first_segment = trimmed_stem.split('.').next().unwrap_or(trimmed_stem);
             let safe_stem = if trimmed_stem.is_empty() {
                 "file".to_string()
-            } else if is_windows_reserved_stem(trimmed_stem) {
+            } else if is_windows_reserved_stem(trimmed_stem)
+                || is_windows_reserved_stem(first_segment)
+            {
                 format!("_{}", trimmed_stem)
             } else {
                 trimmed_stem.to_string()
@@ -394,6 +400,7 @@ struct ServerManager {
 }
 
 static SERVER_MANAGER: Mutex<Option<ServerManager>> = Mutex::new(None);
+static FAILED_TOKEN_ATTEMPTS: Mutex<Option<HashMap<IpAddr, (u32, Instant)>>> = Mutex::new(None);
 static NEXT_SERVER_ID: AtomicU64 = AtomicU64::new(1);
 static NEXT_TRANSFER_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -401,6 +408,10 @@ const SESSION_TTL_SECS: u64 = 300;
 const MAX_ACTIVE_TRANSFERS: usize = 8;
 const MAX_TOTAL_TRANSFER_THREADS: usize = 24;
 const UPLOAD_INACTIVITY_TIMEOUT_MS: u64 = 45_000;
+const SOCKET_READ_TIMEOUT_MS: u32 = 15_000;
+const TOKEN_FAIL_WINDOW_SECS: u64 = 60;
+const TOKEN_FAIL_MAX_ATTEMPTS: u32 = 10;
+const TOKEN_FAIL_TRACKED_IPS_MAX: usize = 256;
 
 fn now_millis() -> u64 {
     SystemTime::now()
@@ -457,17 +468,137 @@ pub fn get_computer_name() -> String {
         .unwrap_or_else(|_| "LAPTOP-GILI".to_string())
 }
 
+#[cfg(windows)]
+#[link(name = "bcrypt")]
+extern "system" {
+    fn BCryptGenRandom(
+        h_algorithm: *mut std::ffi::c_void,
+        pb_buffer: *mut u8,
+        cb_buffer: u32,
+        dw_flags: u32,
+    ) -> i32;
+}
+
+fn fill_csprng_bytes(buf: &mut [u8]) {
+    #[cfg(windows)]
+    {
+        const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 0x0000_0002;
+        let status = unsafe {
+            BCryptGenRandom(
+                std::ptr::null_mut(),
+                buf.as_mut_ptr(),
+                buf.len() as u32,
+                BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+            )
+        };
+        if status == 0 {
+            return;
+        }
+    }
+
+    // Fallback using OS-seeded RandomState hashers if BCryptGenRandom is unavailable
+    use std::collections::hash_map::RandomState;
+    use std::hash::{BuildHasher, Hasher};
+    let mut offset = 0usize;
+    let mut counter: u64 = 0;
+    while offset < buf.len() {
+        let mut hasher = RandomState::new().build_hasher();
+        hasher.write_u64(now_millis());
+        hasher.write_u64(counter);
+        let chunk = hasher.finish().to_le_bytes();
+        let take = (buf.len() - offset).min(chunk.len());
+        buf[offset..offset + take].copy_from_slice(&chunk[..take]);
+        offset += take;
+        counter = counter.wrapping_add(1);
+    }
+}
+
 fn generate_token() -> String {
-    let charset = "abcdefghjkmnpqrstuvwxyz23456789";
-    let now = now_millis();
-    let mut rand_val = (now ^ (now >> 7)) as u32;
-    let mut token = String::new();
-    for _ in 0..7 {
-        rand_val = rand_val.wrapping_mul(1103515245).wrapping_add(12345);
-        let idx = (rand_val as usize) % charset.len();
-        token.push(charset.chars().nth(idx).unwrap_or('x'));
+    const CHARSET: &[u8] = b"abcdefghjkmnpqrstuvwxyz23456789";
+    const TOKEN_LEN: usize = 16;
+    // Rejection bound: 248 = 31 * 8 eliminates modulo bias
+    const REJECT_LIMIT: u8 = 248;
+
+    let mut token = String::with_capacity(TOKEN_LEN);
+    let mut raw = [0u8; 32];
+    while token.len() < TOKEN_LEN {
+        fill_csprng_bytes(&mut raw);
+        for &b in &raw {
+            if b < REJECT_LIMIT {
+                token.push(CHARSET[(b as usize) % CHARSET.len()] as char);
+                if token.len() == TOKEN_LEN {
+                    break;
+                }
+            }
+        }
     }
     token
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    let mut diff: u8 = if a.len() == b.len() { 0 } else { 1 };
+    let max_len = a.len().max(b.len());
+    for i in 0..max_len {
+        let ab = a.get(i).copied().unwrap_or(0);
+        let bb = b.get(i).copied().unwrap_or(0);
+        diff |= ab ^ bb;
+    }
+    diff == 0
+}
+
+fn clear_failed_token_attempts() {
+    let mut guard = FAILED_TOKEN_ATTEMPTS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if let Some(map) = guard.as_mut() {
+        map.clear();
+    }
+}
+
+fn is_ip_rate_limited(ip: Option<IpAddr>) -> bool {
+    let Some(peer_ip) = ip else {
+        return false;
+    };
+    let mut guard = FAILED_TOKEN_ATTEMPTS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let Some(map) = guard.as_mut() else {
+        return false;
+    };
+    let now = Instant::now();
+    if let Some((count, window_start)) = map.get(&peer_ip).copied() {
+        if now.duration_since(window_start) >= Duration::from_secs(TOKEN_FAIL_WINDOW_SECS) {
+            map.remove(&peer_ip);
+            return false;
+        }
+        return count >= TOKEN_FAIL_MAX_ATTEMPTS;
+    }
+    false
+}
+
+fn record_failed_token_attempt(ip: Option<IpAddr>) {
+    let Some(peer_ip) = ip else {
+        return;
+    };
+    let mut guard = FAILED_TOKEN_ATTEMPTS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let map = guard.get_or_insert_with(HashMap::new);
+    let now = Instant::now();
+    if map.len() >= TOKEN_FAIL_TRACKED_IPS_MAX {
+        map.retain(|_, (_, started)| {
+            now.duration_since(*started) < Duration::from_secs(TOKEN_FAIL_WINDOW_SECS)
+        });
+        if map.len() >= TOKEN_FAIL_TRACKED_IPS_MAX {
+            map.clear();
+        }
+    }
+    let entry = map.entry(peer_ip).or_insert((0, now));
+    if now.duration_since(entry.1) >= Duration::from_secs(TOKEN_FAIL_WINDOW_SECS) {
+        *entry = (1, now);
+    } else {
+        entry.0 = entry.0.saturating_add(1);
+    }
 }
 
 fn detect_device_name(user_agent: &str, device_param: Option<&str>) -> String {
@@ -622,6 +753,16 @@ impl Drop for TransferSlotGuard {
     }
 }
 
+#[cfg(windows)]
+fn apply_listener_read_timeout(listener: &TcpListener, timeout_ms: u32) {
+    use windows::Win32::Networking::WinSock::{setsockopt, SOCKET, SOL_SOCKET, SO_RCVTIMEO};
+    let raw = listener.as_raw_socket() as usize;
+    let opt = timeout_ms.to_ne_bytes();
+    unsafe {
+        let _ = setsockopt(SOCKET(raw), SOL_SOCKET, SO_RCVTIMEO, Some(&opt));
+    }
+}
+
 fn ensure_server_running(app: &AppHandle) -> Result<(Arc<Server>, u16), String> {
     let mut mgr_guard = SERVER_MANAGER.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(ref mgr) = *mgr_guard {
@@ -643,14 +784,18 @@ fn ensure_server_running(app: &AppHandle) -> Result<(Arc<Server>, u16), String> 
 
     for port in [8731, 8732, 8733, 0] {
         let addr = format!("0.0.0.0:{}", port);
-        if let Ok(srv) = Server::http(&addr) {
-            chosen_port = srv
-                .server_addr()
-                .to_ip()
-                .map(|ip| ip.port())
-                .unwrap_or(port);
-            chosen_server = Some(Arc::new(srv));
-            break;
+        if let Ok(listener) = TcpListener::bind(&addr) {
+            #[cfg(windows)]
+            apply_listener_read_timeout(&listener, SOCKET_READ_TIMEOUT_MS);
+            if let Ok(srv) = Server::from_listener(listener, None) {
+                chosen_port = srv
+                    .server_addr()
+                    .to_ip()
+                    .map(|ip| ip.port())
+                    .unwrap_or(port);
+                chosen_server = Some(Arc::new(srv));
+                break;
+            }
         }
     }
 
@@ -789,9 +934,25 @@ fn handle_http_request(
     let raw_url = request.url().to_string();
     let path = raw_url.split('?').next().unwrap_or("").to_string();
     let method = request.method().clone();
+    let peer_ip = request.remote_addr().map(|addr| addr.ip());
 
     if path == "/favicon.ico" {
         let _ = request.respond(Response::empty(StatusCode(204)));
+        return;
+    }
+
+    if is_ip_rate_limited(peer_ip) {
+        let response = with_header_safe(
+            with_header_safe(
+                Response::from_string("Terlalu banyak percobaan token tidak valid. Coba lagi nanti.")
+                    .with_status_code(StatusCode(429)),
+                b"Content-Type",
+                b"text/plain; charset=utf-8",
+            ),
+            b"Retry-After",
+            b"60",
+        );
+        let _ = request.respond(response);
         return;
     }
 
@@ -855,7 +1016,8 @@ fn handle_http_request(
     if path.starts_with("/d/") {
         let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
         // parts: ["d", "<token>", ...]
-        if parts.len() < 2 || parts[1] != active_token {
+        if parts.len() < 2 || !constant_time_eq(parts[1].as_bytes(), active_token.as_bytes()) {
+            record_failed_token_attempt(peer_ip);
             let _ = request.respond(
                 Response::from_string("Token download tidak valid.")
                     .with_status_code(StatusCode(403)),
@@ -1008,7 +1170,8 @@ fn handle_http_request(
     // Mode Upload (Terima dari HP): /u/<token>, /u/<token>/upload, /u/<token>/complete
     if path.starts_with("/u/") {
         let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
-        if parts.len() < 2 || parts[1] != active_token {
+        if parts.len() < 2 || !constant_time_eq(parts[1].as_bytes(), active_token.as_bytes()) {
+            record_failed_token_attempt(peer_ip);
             let _ = request.respond(
                 Response::from_string("Token upload tidak valid.")
                     .with_status_code(StatusCode(403)),
@@ -1159,7 +1322,26 @@ fn handle_http_request(
                     let start_time = Instant::now();
                     let mut last_emit = Instant::now();
                     loop {
-                        let bytes_read = reader.read(&mut buffer)?;
+                        let bytes_read = match reader.read(&mut buffer) {
+                            Ok(n) => n,
+                            Err(ref e)
+                                if e.kind() == ErrorKind::TimedOut
+                                    || e.kind() == ErrorKind::WouldBlock =>
+                            {
+                                if upload_timed_out.load(Ordering::Acquire)
+                                    || now_millis().saturating_sub(
+                                        last_activity_ms.load(Ordering::Acquire),
+                                    ) >= UPLOAD_INACTIVITY_TIMEOUT_MS
+                                {
+                                    return Err(std::io::Error::new(
+                                        std::io::ErrorKind::TimedOut,
+                                        "Upload timed out due to inactivity",
+                                    ));
+                                }
+                                continue;
+                            }
+                            Err(e) => return Err(e),
+                        };
                         last_activity_ms.store(now_millis(), Ordering::Release);
                         if upload_timed_out.load(Ordering::Acquire) {
                             return Err(std::io::Error::new(
@@ -2503,6 +2685,7 @@ pub fn start_shelf_send(app: AppHandle, paths: Vec<String>) -> Result<ShelfSessi
         ));
     }
 
+    clear_failed_token_attempts();
     let mgr_guard = SERVER_MANAGER.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(ref mgr) = *mgr_guard {
         let mut session_guard = mgr.active_session.lock().unwrap_or_else(|e| e.into_inner());
@@ -2535,6 +2718,7 @@ pub fn start_shelf_receive(app: AppHandle) -> Result<ShelfSessionInfo, String> {
     let computer_name = get_computer_name();
     let target_dir = get_shelf_received_dir();
 
+    clear_failed_token_attempts();
     let mgr_guard = SERVER_MANAGER.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(ref mgr) = *mgr_guard {
         let mut session_guard = mgr.active_session.lock().unwrap_or_else(|e| e.into_inner());
@@ -2562,8 +2746,9 @@ pub fn start_shelf_receive(app: AppHandle) -> Result<ShelfSessionInfo, String> {
 
 #[tauri::command]
 pub fn stop_shelf_transfer() -> Result<(), String> {
+    clear_failed_token_attempts();
     let taken_mgr = {
-        let mut mgr_guard = SERVER_MANAGER.lock().unwrap();
+        let mut mgr_guard = SERVER_MANAGER.lock().unwrap_or_else(|e| e.into_inner());
         mgr_guard.take()
     };
     if let Some(mgr) = taken_mgr {

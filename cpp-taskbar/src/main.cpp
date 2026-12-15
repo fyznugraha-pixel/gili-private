@@ -2,6 +2,7 @@
 #include "core/crash_guard.h"
 
 #include <Windows.h>
+#include <ole2.h>
 #include <timeapi.h>
 #include <winrt/base.h>
 
@@ -12,6 +13,7 @@ int WINAPI wWinMain(HINSTANCE hinst, HINSTANCE, PWSTR, int) {
     gili::install_cpp_crash_guards("gili-taskbar", true);
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     winrt::init_apartment(winrt::apartment_type::single_threaded);
+    HRESULT ole_hr = OleInitialize(nullptr);
     timeBeginPeriod(1);
 
     int rc = 1;
@@ -30,5 +32,8 @@ int WINAPI wWinMain(HINSTANCE hinst, HINSTANCE, PWSTR, int) {
     }
 
     timeEndPeriod(1);
+    if (SUCCEEDED(ole_hr)) {
+        OleUninitialize();
+    }
     return rc;
 }

@@ -434,7 +434,9 @@ export function usePomodoro(options: { isSecondary?: boolean } = {}) {
     if (!completeAlert) return;
     const finished = completeAlert.finishedMode;
     setCompleteAlert(null);
-    advanceToNextMode(finished, true);
+    if (!isRunningRef.current) {
+      advanceToNextMode(finished, true);
+    }
   }, [completeAlert, advanceToNextMode]);
 
   const skipCompleteAlert = useCallback(() => {
@@ -456,7 +458,7 @@ export function usePomodoro(options: { isSecondary?: boolean } = {}) {
       setIsRunning(false);
       sessionStartRef.current = null;
       deadlineRef.current = null;
-    } else {
+    } else if (!isRunningRef.current) {
       advanceToNextMode(finished, false);
     }
   }, [completeAlert, advanceToNextMode]);

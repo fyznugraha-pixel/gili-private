@@ -35,6 +35,22 @@ static HOTKEY_EPOCH: OnceLock<Instant> = OnceLock::new();
 static HOTKEY_DISPATCH_TX: OnceLock<SyncSender<HotkeyDispatchJob>> = OnceLock::new();
 static FLYOUT_WIN_GUARD_SIGNAL: OnceLock<(Mutex<bool>, Condvar)> = OnceLock::new();
 static FLYOUT_WIN_GUARD_STARTED: AtomicBool = AtomicBool::new(false);
+static FLYOUT_WIN_GUARD_SUPPRESS_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
+
+/// Temporarily suppresses the flyout Win-key polling guard while Gili itself injects
+/// a Win-key chord via `SendInput` (e.g. Win+B for Windows System Tray overflow or
+/// accessibility hotkeys), preventing the guard from mistaking injected `VK_LWIN` for a
+/// user solo-Win Start Menu press.
+pub fn suppress_flyout_win_guard_for_ms(ms: u64) {
+    let until = hotkey_now_ms().saturating_add(ms);
+    FLYOUT_WIN_GUARD_SUPPRESS_UNTIL_MS.fetch_max(until, Ordering::SeqCst);
+}
+
+#[inline]
+fn is_flyout_win_guard_suppressed() -> bool {
+    let until = FLYOUT_WIN_GUARD_SUPPRESS_UNTIL_MS.load(Ordering::SeqCst);
+    until != 0 && hotkey_now_ms() < until
+}
 
 #[derive(Clone, Copy, Debug)]
 enum HotkeyDispatchJob {
@@ -64,11 +80,17 @@ fn flyout_win_guard_signal() -> &'static (Mutex<bool>, Condvar) {
 /// polling `GetAsyncKeyState` only while the flyout is open masks native Start within 4ms
 /// and toggles Gili Start cleanly on release, with zero idle CPU when closed.
 pub fn notify_flyout_visibility(open: bool) {
+    // Native C++ flyout windows are pure Win32 HWNDs (no WebView2 WH_KEYBOARD_LL bypass)
+    // and handle SC_TASKLIST / WM_KEYUP fallback themselves; running the polling guard in
+    // parallel causes double Win-key toggles.
+    let effective_open = open
+        && !(crate::taskbar_sidecar::is_cpp_sidecar_mode()
+            && crate::taskbar_sidecar::is_sidecar_connected());
     let (lock, cvar) = flyout_win_guard_signal();
     let mut active = lock.lock().unwrap_or_else(|e| e.into_inner());
-    if *active != open {
-        *active = open;
-        if open {
+    if *active != effective_open {
+        *active = effective_open;
+        if effective_open {
             cvar.notify_all();
         }
     }
@@ -176,6 +198,13 @@ fn ensure_flyout_win_guard() {
 
                 while crate::taskbar_flyout::is_flyout_open() {
                     let win_phys = unsafe { is_win_physically_down() };
+                    if is_flyout_win_guard_suppressed() {
+                        guard_state.prev_win_down = win_phys;
+                        guard_state.tracking_solo_win = false;
+                        guard_state.interrupted = false;
+                        std::thread::sleep(Duration::from_millis(4));
+                        continue;
+                    }
                     let hook_tracking = WIN_KEY_MASK.load(Ordering::SeqCst) != 0
                         || WIN_DEFERRED_MASK.load(Ordering::SeqCst) != 0;
                     let other_down = if win_phys || guard_state.tracking_solo_win {
@@ -226,6 +255,13 @@ fn ensure_hotkey_dispatcher() -> &'static SyncSender<HotkeyDispatchJob> {
                             if delay_ms > 0 {
                                 std::thread::sleep(std::time::Duration::from_millis(delay_ms));
                             }
+                            if !USE_GILI_START.load(Ordering::SeqCst) {
+                                continue;
+                            }
+                            if crate::shell_surface_toggle::dismiss_native_start_if_open() {
+                                log_taskbar_event("mulai", "hotkey_dismiss_native_start", "ok", None);
+                                continue;
+                            }
                             crate::taskbar_flyout::open_taskbar_flyout_by_target("start");
                             log_taskbar_event("mulai", "hotkey_trigger", "ok", None);
                         }
@@ -251,10 +287,13 @@ fn ensure_hotkey_dispatcher() -> &'static SyncSender<HotkeyDispatchJob> {
                             if delay_ms > 0 {
                                 std::thread::sleep(std::time::Duration::from_millis(delay_ms));
                             }
+                            let dock_pos = crate::native_settings_sync::get_setting("opt_navbar_config")
+                                .and_then(|v| v.get("position").and_then(|p| p.as_str()).map(|s| s.to_string()))
+                                .unwrap_or_else(|| "bottom".to_string());
                             crate::windows_tray_overflow::toggle_native_system_tray_overflow(
                                 None,
                                 1.0,
-                                Some("bottom".to_string()),
+                                Some(dock_pos),
                             );
                             log_taskbar_event("tray_tersembunyi", "hotkey_trigger", "ok", None);
                         }

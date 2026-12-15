@@ -320,12 +320,17 @@ void draw_notch_surface_backdrop(
 ) {
     if (!dc || !fill_geo) return;
 
-    float alpha = std::clamp(cfg.opacity, 0.18f, 1.0f);
+    float alpha = std::clamp(cfg.opacity, 0.15f, 1.0f);
     if (cfg.surface_mode == NotchSurfaceMode::Solid) {
         alpha = 1.0f;
     } else if (optical_shader_active) {
-        // Let the underlying live refracted desktop glass shine through while preserving contrast
-        alpha = std::clamp(alpha * 0.62f, 0.22f, 0.72f);
+        // Map Transparency Level slider (85% Clear -> 0% Solid, opacity 0.15 -> 1.00)
+        // smoothly across the full crystal-clear -> smoked-glass -> deep-dark range.
+        float t = std::clamp((cfg.opacity - 0.15f) / 0.85f, 0.0f, 1.0f);
+        float curve = std::pow(t, 1.80f);
+        float idle_tint = 0.01f + curve * (is_light ? 0.80f : 0.84f);
+        float exp_tint = std::clamp(idle_tint + (is_light ? 0.03f : 0.05f) * (1.0f - curve), 0.01f, 0.88f);
+        alpha = idle_tint + (exp_tint - idle_tint) * std::clamp(expand_t, 0.0f, 1.0f);
     }
 
     D2D1_COLOR_F base_col = is_light
@@ -339,20 +344,97 @@ void draw_notch_surface_backdrop(
         base_col.b = base_col.b + (custom.b - base_col.b) * idle_weight;
     }
 
-    winrt::com_ptr<ID2D1SolidColorBrush> fill_br;
-    if (SUCCEEDED(dc->CreateSolidColorBrush(base_col, fill_br.put()))) {
-        dc->FillGeometry(fill_geo, fill_br.get());
+    if (alpha > 0.005f) {
+        winrt::com_ptr<ID2D1SolidColorBrush> fill_br;
+        if (SUCCEEDED(dc->CreateSolidColorBrush(base_col, fill_br.put()))) {
+            dc->FillGeometry(fill_geo, fill_br.get());
+        }
     }
 
-    // Subtle specular glass rim on top of the surface
-    D2D1_COLOR_F stroke_col = is_light
-        ? D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.14f)
-        : D2D1::ColorF(1.0f, 1.0f, 1.0f, cfg.surface_mode == NotchSurfaceMode::Solid ? 0.10f : 0.16f);
-    winrt::com_ptr<ID2D1SolidColorBrush> stroke_br;
-    if (outline_geo && SUCCEEDED(dc->CreateSolidColorBrush(stroke_col, stroke_br.put()))) {
-        dc->DrawGeometry(outline_geo, stroke_br.get(), 1.0f);
+    // 1px optical specular bevel border matching Taskbar Liquid Glass (surface_glass.cpp:233-297)
+    if (outline_geo) {
+        if (optical_shader_active) {
+            const float bw = std::max(1.0f, body_rect.right - body_rect.left);
+            const bool anchored_ears = (cfg.shape == NotchShape::Notch && cfg.ears_enabled
+                && !is_side_center_notch_position(cfg.position));
+            winrt::com_ptr<ID2D1GradientStopCollection> col;
+            winrt::com_ptr<ID2D1LinearGradientBrush> bevel;
+            if (anchored_ears && bw > 24.0f) {
+                // Split iOS corner catchlight hairline: bright near left/right shoulders, whisper-thin in center, 0 on concave ear tips
+                float ear_l = std::clamp(4.0f / bw, 0.02f, 0.20f);
+                float corner_l = std::clamp(22.0f / bw, ear_l + 0.01f, 0.32f);
+                float mid_l = std::clamp(0.30f, corner_l + 0.01f, 0.46f);
+                float mid_r = std::clamp(0.70f, 0.54f, 0.88f);
+                float corner_r = std::clamp((bw - 22.0f) / bw, mid_r + 0.01f, 0.96f);
+                float ear_r = std::clamp((bw - 4.0f) / bw, corner_r + 0.01f, 0.98f);
+                D2D1_COLOR_F hl0 = is_light ? D2D1::ColorF(0.06f, 0.09f, 0.16f, 0.0f) : D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.0f);
+                D2D1_COLOR_F hl_l = is_light ? D2D1::ColorF(0.06f, 0.09f, 0.16f, 0.18f) : D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.34f);
+                D2D1_COLOR_F hl_m = is_light ? D2D1::ColorF(0.06f, 0.09f, 0.16f, 0.04f) : D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.05f);
+                D2D1_COLOR_F hl_r = is_light ? D2D1::ColorF(0.06f, 0.09f, 0.16f, 0.14f) : D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.24f);
+                D2D1_GRADIENT_STOP s[8] = {
+                    { 0.0f, hl0 },
+                    { ear_l, hl0 },
+                    { corner_l, hl_l },
+                    { mid_l, hl_m },
+                    { mid_r, hl_m },
+                    { corner_r, hl_r },
+                    { ear_r, hl0 },
+                    { 1.0f, hl0 },
+                };
+                if (SUCCEEDED(dc->CreateGradientStopCollection(s, 8, col.put())) && col) {
+                    dc->CreateLinearGradientBrush(
+                        D2D1::LinearGradientBrushProperties(
+                            D2D1::Point2F(body_rect.left, body_rect.top),
+                            D2D1::Point2F(body_rect.right, body_rect.top)
+                        ),
+                        col.get(),
+                        bevel.put()
+                    );
+                }
+            } else {
+                // 135deg liquid bevel gradient for Dynamic Island / non-ear Notch
+                if (is_light) {
+                    D2D1_GRADIENT_STOP s[4] = {
+                        { 0.0f, D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.85f) },
+                        { 0.35f, D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.25f) },
+                        { 0.70f, D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.40f) },
+                        { 1.0f, D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.80f) },
+                    };
+                    dc->CreateGradientStopCollection(s, 4, col.put());
+                } else {
+                    D2D1_GRADIENT_STOP s[5] = {
+                        { 0.0f, D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.38f) },
+                        { 0.25f, D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.16f) },
+                        { 0.70f, D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.08f) },
+                        { 0.90f, D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.18f) },
+                        { 1.0f, D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.38f) },
+                    };
+                    dc->CreateGradientStopCollection(s, 5, col.put());
+                }
+                if (col) {
+                    dc->CreateLinearGradientBrush(
+                        D2D1::LinearGradientBrushProperties(
+                            D2D1::Point2F(body_rect.left, body_rect.top),
+                            D2D1::Point2F(body_rect.right, body_rect.bottom)
+                        ),
+                        col.get(),
+                        bevel.put()
+                    );
+                }
+            }
+            if (bevel) {
+                dc->DrawGeometry(outline_geo, bevel.get(), 1.0f);
+            }
+        } else {
+            D2D1_COLOR_F stroke_col = is_light
+                ? D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.14f)
+                : D2D1::ColorF(1.0f, 1.0f, 1.0f, cfg.surface_mode == NotchSurfaceMode::Solid ? 0.10f : 0.16f);
+            winrt::com_ptr<ID2D1SolidColorBrush> stroke_br;
+            if (SUCCEEDED(dc->CreateSolidColorBrush(stroke_col, stroke_br.put()))) {
+                dc->DrawGeometry(outline_geo, stroke_br.get(), 1.0f);
+            }
+        }
     }
-    (void)body_rect;
 }
 
 namespace {
@@ -596,12 +678,13 @@ void compute_notch_idle_dimensions_measured(
     }
 
     if (state.pomodoro_active) content_w += 22.0f;
+    if (state.ai_thinking) content_w += (drawn > 0 ? 20.0f : 14.0f);
 
     float total_w = sp.side_pad * 2.0f + content_w;
     out_w = std::round(std::max(sp.min_width, total_w));
     out_h = std::round(sp.height);
 
-    float scale = (cfg.idle_size_preset == NotchSizePreset::Compact) ? 0.94f
+    float scale = (cfg.idle_size_preset == NotchSizePreset::Compact) ? 0.88f
         : (cfg.idle_size_preset == NotchSizePreset::Large ? 1.08f : 1.0f);
     if (cfg.shape == NotchShape::Island) {
         out_rb = out_h * 0.5f;
@@ -682,7 +765,8 @@ void draw_notch_idle_content(
         slot_gap = std::clamp((safe_avail - sum_slot_w) / static_cast<float>(active_count - 1), 4.0f, sp.slot_gap);
     }
 
-    float total_content_w = sum_slot_w + (active_count > 1 ? slot_gap * static_cast<float>(active_count - 1) : 0.0f);
+    float ai_extra_w = state.ai_thinking ? (active_count > 0 ? 20.0f : 14.0f) : 0.0f;
+    float total_content_w = sum_slot_w + (active_count > 1 ? slot_gap * static_cast<float>(active_count - 1) : 0.0f) + ai_extra_w;
     float cur_x = std::round(body_rect.left + (body_w - total_content_w) * 0.5f);
 
     auto draw_wing_capsule = [&](float sx, float sw) {
@@ -774,6 +858,11 @@ void draw_notch_idle_content(
 
         cur_x += slot_widths[i];
         ++drawn;
+    }
+
+    if (state.ai_thinking) {
+        float spin_cx = (drawn > 0) ? (cur_x + 13.0f) : (body_rect.left + body_w * 0.5f);
+        draw_idle_ai_thinking_spinner(dc, spin_cx, cy, state.ai_thinking_phase, is_light, alpha);
     }
 }
 

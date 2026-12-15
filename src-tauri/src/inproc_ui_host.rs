@@ -138,11 +138,13 @@ pub fn try_start_inproc_ui(enable_notch: bool) -> Option<Result<(), String>> {
         }
         INPROC_ACTIVE.store(false, Ordering::SeqCst);
     }
+    // Mark active before starting the UI thread so an immediate C++ "hello" callback never drops initial sync.
+    INPROC_ACTIVE.store(true, Ordering::SeqCst);
     let ok = unsafe { (api.start)(if enable_notch { 1 } else { 0 }, on_inproc_outgoing_line) };
     if ok != 0 {
-        INPROC_ACTIVE.store(true, Ordering::SeqCst);
         Some(Ok(()))
     } else {
+        INPROC_ACTIVE.store(false, Ordering::SeqCst);
         Some(Err("gili_ui_start failed".to_string()))
     }
 }

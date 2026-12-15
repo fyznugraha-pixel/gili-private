@@ -1077,10 +1077,21 @@ void WindowPreviewPopup::show(
     const int px_h = std::max(1, static_cast<int>(std::round(win_h_css_ * dpr_)));
     SetWindowPos(hwnd_, HWND_TOPMOST, win_x_, win_y_, px_w, px_h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     visible_ = true;
+    mouse_was_down_ = ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0)
+        || ((GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0);
+    outside_since_ms_ = 0;
+    SetTimer(hwnd_, kDismissPollTimer, 90, nullptr);
 
-    sync_native_dwm_thumbnails();
+    const bool all_native_ok = sync_native_dwm_thumbnails();
 
-    if (on_slots_sync_) {
+    // Only fall back to Rust GiliDwmPreview overlay if native C++ DWM thumbnails could not register,
+    // avoiding duplicate topmost overlays over thumb_hosts_.
+    if (all_native_ok) {
+        if (used_rust_fallback_) {
+            used_rust_fallback_ = false;
+            if (on_slots_sync_) on_slots_sync_({});
+        }
+    } else if (on_slots_sync_) {
         std::vector<PreviewSlotSpec> slots;
         slots.reserve(cards_.size());
         for (const auto& c : cards_) {
@@ -1092,17 +1103,24 @@ void WindowPreviewPopup::show(
             s.height = std::max(1, static_cast<int32_t>(std::round(c.thumb_rect_css.height * dpr_)));
             slots.push_back(s);
         }
+        used_rust_fallback_ = true;
         on_slots_sync_(slots);
     }
 }
 
 void WindowPreviewPopup::hide() {
     clear_native_dwm_thumbnails();
+    used_rust_fallback_ = false;
+    if (hwnd_) {
+        KillTimer(hwnd_, kDismissPollTimer);
+    }
     if (!hwnd_ || !visible_) return;
     ShowWindow(hwnd_, SW_HIDE);
     visible_ = false;
     hovered_ = false;
     tracking_mouse_ = false;
+    mouse_was_down_ = false;
+    outside_since_ms_ = 0;
     hovered_card_ = -1;
     hovered_close_ = -1;
     app_ = {};
@@ -1120,11 +1138,13 @@ void WindowPreviewPopup::clear_native_dwm_thumbnails() {
     }
 }
 
-void WindowPreviewPopup::sync_native_dwm_thumbnails() {
+bool WindowPreviewPopup::sync_native_dwm_thumbnails() {
     clear_native_dwm_thumbnails();
-    if (!hinst_ || !visible_) return;
+    if (!hinst_ || !visible_) return false;
 
     const size_t count = std::min<size_t>(cards_.size(), 4);
+    if (count == 0) return true;
+    size_t registered_count = 0;
     for (size_t i = 0; i < count; ++i) {
         HWND src_hwnd = reinterpret_cast<HWND>(cards_[i].hwnd);
         if (!src_hwnd || !IsWindow(src_hwnd)) continue;
@@ -1212,11 +1232,17 @@ void WindowPreviewPopup::sync_native_dwm_thumbnails() {
 
         if (SUCCEEDED(DwmUpdateThumbnailProperties(hthumb, &props))) {
             SetWindowPos(thumb_hosts_[i], HWND_TOPMOST, host_x, host_y, host_w, host_h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            ++registered_count;
         } else {
             DwmUnregisterThumbnail(hthumb);
             thumb_handles_[i] = nullptr;
         }
     }
+    if (registered_count != count) {
+        clear_native_dwm_thumbnails();
+        return false;
+    }
+    return true;
 }
 
 void WindowPreviewPopup::render() {
@@ -1371,12 +1397,62 @@ LRESULT WindowPreviewPopup::handle_message(HWND hwnd, UINT msg, WPARAM wp, LPARA
             if (on_hover_change_) on_hover_change_(false);
             return 0;
 
+        case WM_TIMER:
+            if (wp == kDismissPollTimer && visible_) {
+                if ((GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0) {
+                    hide();
+                    if (on_hover_change_) on_hover_change_(false);
+                    return 0;
+                }
+                POINT pt{};
+                GetCursorPos(&pt);
+                RECT pop_rc{};
+                GetWindowRect(hwnd_, &pop_rc);
+                RECT pop_pad = pop_rc;
+                InflateRect(&pop_pad, 14, 14);
+                bool in_popup = (PtInRect(&pop_pad, pt) != FALSE);
+                bool in_dock = false;
+                if (dock_hwnd_ && IsWindow(dock_hwnd_)) {
+                    RECT dock_rc{};
+                    if (GetWindowRect(dock_hwnd_, &dock_rc)) {
+                        InflateRect(&dock_rc, 8, 12);
+                        in_dock = (PtInRect(&dock_rc, pt) != FALSE);
+                    }
+                }
+
+                const bool down = ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0)
+                    || ((GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0);
+                if (down && !mouse_was_down_ && !in_popup && !in_dock) {
+                    hide();
+                    if (on_hover_change_) on_hover_change_(false);
+                    return 0;
+                }
+                mouse_was_down_ = down;
+
+                if (!in_popup && !in_dock) {
+                    hovered_ = false;
+                    ULONGLONG now = GetTickCount64();
+                    if (outside_since_ms_ == 0) {
+                        outside_since_ms_ = now;
+                    } else if (now - outside_since_ms_ >= 280) {
+                        hide();
+                        if (on_hover_change_) on_hover_change_(false);
+                        return 0;
+                    }
+                } else {
+                    outside_since_ms_ = 0;
+                }
+                return 0;
+            }
+            break;
+
         case WM_LBUTTONUP: {
             float x = static_cast<float>(static_cast<short>(LOWORD(lp))) / dpr_;
             float y = static_cast<float>(static_cast<short>(HIWORD(lp))) / dpr_;
             for (size_t i = 0; i < cards_.size(); ++i) {
                 if (hit_rect(cards_[i].close_rect_css, x, y)) {
                     int64_t target = cards_[i].hwnd;
+                    hide();
                     if (on_close_) on_close_(target);
                     return 0;
                 }
@@ -1387,6 +1463,8 @@ LRESULT WindowPreviewPopup::handle_message(HWND hwnd, UINT msg, WPARAM wp, LPARA
                     return 0;
                 }
             }
+            hide();
+            if (on_hover_change_) on_hover_change_(false);
             return 0;
         }
 

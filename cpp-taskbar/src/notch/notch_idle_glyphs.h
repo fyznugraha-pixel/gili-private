@@ -82,4 +82,14 @@ float draw_idle_clock_text(
     float alpha
 );
 
+// Subtle cyan-blue rotating arc spinner shown in Idle Notch while AI Chat streams in the background.
+void draw_idle_ai_thinking_spinner(
+    ID2D1DeviceContext* dc,
+    float cx,
+    float cy,
+    float phase_rad,
+    bool is_light,
+    float alpha
+);
+
 } // namespace gili

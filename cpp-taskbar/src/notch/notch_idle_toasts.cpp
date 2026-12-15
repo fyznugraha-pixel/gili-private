@@ -431,7 +431,9 @@ void draw_notch_greeting_notif(
                 clean_sal.push_back((c >= 'a' && c <= 'z') ? static_cast<char>(c - 'a' + 'A') : c);
             }
             std::string uname = notif.title.empty() ? tr("Selamat datang", "Welcome back") : notif.title;
-            if (uname.size() >= 4 && (uname.rfind("Hi, ", 0) == 0 || uname.rfind("hi, ", 0) == 0)) {
+            if (uname.size() >= 5 && (uname.rfind("Hai, ", 0) == 0 || uname.rfind("hai, ", 0) == 0)) {
+                uname = uname.substr(5);
+            } else if (uname.size() >= 4 && (uname.rfind("Hi, ", 0) == 0 || uname.rfind("hi, ", 0) == 0)) {
                 uname = uname.substr(4);
             }
 
@@ -466,7 +468,7 @@ void draw_notch_idle_notif_banner(
         cy + icon_half
     );
     if (!notif.app_name.empty()) {
-        draw_notch_app_logo_box(dc, ico_rc, 10.0f, notif.app_name, "message", false, alpha, true);
+        draw_notch_app_logo_box(dc, ico_rc, 10.0f, notif.app_name, "message", false, alpha, true, notif.aumid);
     } else {
         D2D1_COLOR_F accent = D2D1::ColorF(0.22f, 0.51f, 0.96f, alpha);
         LucideIcon ic = LucideIcon::Bell;
@@ -482,6 +484,11 @@ void draw_notch_idle_notif_banner(
         } else if (notif.kind == NotchIdleNotifKind::Message) {
             accent = D2D1::ColorF(0.15f, 0.83f, 0.40f, alpha);
             ic = LucideIcon::MessageSquareQuote;
+        } else if (notif.kind == NotchIdleNotifKind::AiReady) {
+            accent = is_light
+                ? D2D1::ColorF(0.04f, 0.52f, 1.0f, alpha)
+                : D2D1::ColorF(0.22f, 0.74f, 0.97f, alpha);
+            ic = LucideIcon::MessageCircle;
         }
         D2D1_COLOR_F box_bg = accent;
         box_bg.a = 0.16f * alpha;
@@ -1122,7 +1129,8 @@ NotchIdleOverlayHitResult hit_test_notch_idle_overlay(
     const NotchPrayerToastState& prayer_toast,
     float x_dip,
     float y_dip,
-    const NotchIdleNotifState* notif
+    const NotchIdleNotifState* notif,
+    bool ai_thinking
 ) {
     NotchIdleOverlayHitResult res{};
     if (!pt_in_toast_rc(body_rect, x_dip, y_dip)) return res;
@@ -1162,9 +1170,16 @@ NotchIdleOverlayHitResult hit_test_notch_idle_overlay(
     }
 
     if (mode == NotchIdleMode::MediaIdle || mode == NotchIdleMode::LyricsIdle) {
-        D2D1_RECT_F viz_rc = D2D1::RectF(body_rect.right - 38.0f, body_rect.top, body_rect.right, body_rect.bottom);
+        D2D1_RECT_F viz_rc = D2D1::RectF(body_rect.right - 34.0f, body_rect.top, body_rect.right, body_rect.bottom);
         if (pt_in_toast_rc(viz_rc, x_dip, y_dip)) {
             res.zone = NotchIdleOverlayHitZone::MediaVisualizerToggle;
+            return res;
+        }
+        if (ai_thinking) {
+            D2D1_RECT_F ai_rc = D2D1::RectF(body_rect.right - 56.0f, body_rect.top, body_rect.right - 34.0f, body_rect.bottom);
+            if (pt_in_toast_rc(ai_rc, x_dip, y_dip)) {
+                res.zone = NotchIdleOverlayHitZone::AiThinkingBadge;
+            }
         }
         return res;
     }

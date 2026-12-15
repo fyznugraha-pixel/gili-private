@@ -48,6 +48,23 @@ export const ModulesTab: React.FC<ModulesTabProps> = ({
   });
 
   useEffect(() => {
+    // Hydrate Pomodoro idle toggle from authoritative native gili_unified_stores.json
+    invoke<{ pomodoro?: { showIdleTimer?: boolean; show_idle_timer?: boolean } }>("get_native_unified_stores")
+      .then((stores) => {
+        const p = stores?.pomodoro;
+        const val =
+          typeof p?.showIdleTimer === "boolean"
+            ? p.showIdleTimer
+            : typeof p?.show_idle_timer === "boolean"
+            ? p.show_idle_timer
+            : null;
+        if (val !== null) {
+          setPomodoroIdle(val);
+          savePomodoroSettings({ ...loadPomodoroSettings(), showIdleTimer: val });
+        }
+      })
+      .catch(() => {});
+
     const unsubLocal = listenCrossWindowEvent("gili_pomodoro_settings_updated", () => {
       setPomodoroIdle(loadPomodoroSettings().showIdleTimer);
     });

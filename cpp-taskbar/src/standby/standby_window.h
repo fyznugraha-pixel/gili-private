@@ -121,6 +121,8 @@ private:
     std::atomic<bool> vsync_posted_{ false };
     bool has_wake_anchor_ = false;
     POINT wake_anchor_{};
+    bool has_last_mouse_pt_ = false;
+    POINT last_mouse_pt_{};
     float hover_x_ = -1.0f;
     float hover_y_ = -1.0f;
     int last_hover_kind_ = -1;

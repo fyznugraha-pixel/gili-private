@@ -144,6 +144,8 @@ std::vector<SearchResultEntry> build_search_results(const SearchFlyoutState& sta
         size_t count = std::min(matches.size(), limit);
         for (size_t i = 0; i < count; ++i) {
             const auto& app = *matches[i].app;
+            const bool is_shell_uwp = (app.lnk_path.size() >= 17)
+                && (_strnicmp(app.lnk_path.c_str(), "shell:AppsFolder\\", 17) == 0);
             results.push_back({
                 "app",
                 app.id,
@@ -152,7 +154,7 @@ std::vector<SearchResultEntry> build_search_results(const SearchFlyoutState& sta
                 !app.lnk_path.empty() ? app.lnk_path : app.target_path,
                 "",
                 app.icon_data_url,
-                !app.target_path.empty() ? app.target_path : app.lnk_path,
+                (is_shell_uwp || app.target_path.empty()) ? app.lnk_path : app.target_path,
             });
         }
     }
@@ -356,7 +358,9 @@ float draw_search_flyout(
             const float isz = 36.0f;
             const float ix = tx0 + (tile_w - isz) * 0.5f;
             const float iy = ty0 + 18.0f;
-            const std::string icon_path = !app.target_path.empty() ? app.target_path : app.lnk_path;
+            const bool is_shell_uwp = (app.lnk_path.size() >= 17)
+                && (_strnicmp(app.lnk_path.c_str(), "shell:AppsFolder\\", 17) == 0);
+            const std::string icon_path = (is_shell_uwp || app.target_path.empty()) ? app.lnk_path : app.target_path;
             const std::string icon_key = !icon_path.empty() ? icon_path : app.id;
             flyout_draw_real_app_icon(ctx, D2D1::RectF(ix, iy, ix + isz, iy + isz), icon_key, app.icon_data_url, icon_path, 0, app.name, 9.5f);
             flyout_draw_text(

@@ -89,8 +89,12 @@ struct NotchShelfInteraction {
     NotchShelfHitZone hovered = NotchShelfHitZone::None;
     int hovered_file_id = -1;
     bool dragging_row = false;
+    bool dragging_file_pending = false;
+    bool drag_selected_group = false;
+    int drag_file_id = -1;
     bool has_dragged = false;
     float drag_start_x = 0.0f;
+    float drag_start_y = 0.0f;
     float scroll_start_x = 0.0f;
 };
 

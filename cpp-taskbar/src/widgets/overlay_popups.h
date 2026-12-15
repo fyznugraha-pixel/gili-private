@@ -191,9 +191,12 @@ public:
     void hide();
     bool is_visible() const { return visible_; }
     bool is_hovered() const { return hovered_; }
+    void set_dock_hwnd(HWND dock_hwnd) { dock_hwnd_ = dock_hwnd; }
     const std::string& current_app_id() const { return app_.id; }
 
 private:
+    static constexpr UINT_PTR kDismissPollTimer = 51;
+
     struct CardHit {
         int64_t hwnd = 0;
         RectF card_rect_css{};
@@ -203,6 +206,7 @@ private:
 
     HINSTANCE hinst_ = nullptr;
     HWND hwnd_ = nullptr;
+    HWND dock_hwnd_ = nullptr;
     HWND thumb_hosts_[4]{ nullptr, nullptr, nullptr, nullptr };
     HTHUMBNAIL thumb_handles_[4]{ nullptr, nullptr, nullptr, nullptr };
     DCompSharedDevice* dcomp_ = nullptr;
@@ -217,6 +221,9 @@ private:
     bool visible_ = false;
     bool hovered_ = false;
     bool tracking_mouse_ = false;
+    bool mouse_was_down_ = false;
+    bool used_rust_fallback_ = false;
+    ULONGLONG outside_since_ms_ = 0;
     DockAppItem app_{};
     std::vector<CardHit> cards_;
     int hovered_card_ = -1;
@@ -230,7 +237,7 @@ private:
     NavbarConfig cfg_{};
 
     void render();
-    void sync_native_dwm_thumbnails();
+    bool sync_native_dwm_thumbnails();
     void clear_native_dwm_thumbnails();
     static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
     LRESULT handle_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);

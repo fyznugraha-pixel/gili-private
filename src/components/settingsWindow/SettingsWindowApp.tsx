@@ -10,6 +10,7 @@ import { Minus, X, Clock, Volume2, Send, PanelLeftClose, PanelLeftOpen, Maximize
 import { Tooltip } from "../ui/Tooltip";
 
 import { Language, getLanguage, setLanguage, t } from "../../services/i18n";
+import { searchCities } from "../../services/weatherService";
 import {
   DEFAULT_SHORTCUTS,
   SHORTCUT_ACTIONS,
@@ -170,7 +171,7 @@ export const SettingsWindowApp: React.FC = () => {
   }, []);
 
   const [store, setStore] = useState<Store | null>(null);
-  const [currentAppVersion, setCurrentAppVersion] = useState("5.4.0");
+  const [currentAppVersion, setCurrentAppVersion] = useState("5.4.2");
 
   // Preferences State
   const [tabsPrefs, setTabsPrefs] = useState<NotchTabsPreferences>(() => loadTabsPreferences());
@@ -394,9 +395,11 @@ export const SettingsWindowApp: React.FC = () => {
     return () => mq.removeEventListener("change", listener);
   }, []);
 
+  const senderIdRef = useRef(`settings_${Math.random().toString(36).slice(2, 10)}`);
+
   const broadcastSetting = useCallback((key: string, value: unknown) => {
     invoke("broadcast_settings_sync", {
-      payload: { type: "setting_key", key, value },
+      payload: { type: "setting_key", key, value, senderId: senderIdRef.current },
     }).catch(() => {});
   }, []);
 
@@ -445,7 +448,25 @@ export const SettingsWindowApp: React.FC = () => {
 
         const savedTabs = await s.get("opt_tabs_preferences");
         if (savedTabs) {
-          setTabsPrefs(normalizeTabsPreferences(savedTabs));
+          const norm = normalizeTabsPreferences(savedTabs);
+          setTabsPrefs(norm);
+          try {
+            localStorage.setItem("island_tabs_preferences_v1", JSON.stringify(norm));
+          } catch {}
+        } else {
+          // Backfill localStorage tabs order into settings.json if present so native Notch stays in sync across updates.
+          try {
+            const localRaw = localStorage.getItem("island_tabs_preferences_v1");
+            if (localRaw) {
+              const norm = normalizeTabsPreferences(JSON.parse(localRaw));
+              setTabsPrefs(norm);
+              await s.set("opt_tabs_preferences", norm);
+              await s.save();
+              invoke("broadcast_settings_sync", {
+                payload: { type: "tabs_preferences", data: norm },
+              }).catch(() => {});
+            }
+          } catch {}
         }
 
         const greet = await s.get("show_greeting");
@@ -479,12 +500,16 @@ export const SettingsWindowApp: React.FC = () => {
         if (typeof mon === "string" && mon) setOptTargetMonitor(mon);
 
         const o = await s.get("opt_opacity");
-        if (o !== null && o !== undefined) setOptOpacity(Number(o));
+        if (o !== null && o !== undefined) {
+          const rawO = Number(o);
+          setOptOpacity(rawO > 1.05 ? rawO / 100 : rawO);
+        }
         const bl = await s.get("opt_blur");
         if (bl !== null && bl !== undefined) {
           setOptBlur(Number(bl));
         } else if (o !== null && o !== undefined) {
-          const numO = Number(o);
+          const rawO = Number(o);
+          const numO = rawO > 1.05 ? rawO / 100 : rawO;
           setOptBlur(numO >= 0.95 ? 0 : numO >= 0.68 ? 68 : 45);
         }
 
@@ -635,6 +660,10 @@ export const SettingsWindowApp: React.FC = () => {
           ? "opt_target_monitor"
           : null;
 
+      if (payload.senderId && payload.senderId === senderIdRef.current) {
+        return;
+      }
+
       if (syncKey) {
         const value = payload.value;
         switch (syncKey) {
@@ -656,15 +685,21 @@ export const SettingsWindowApp: React.FC = () => {
             break;
           case "opt_theme":
             setOptTheme(value);
+            try { localStorage.setItem("island_theme", String(value)); } catch {}
             break;
           case "notch_shape":
             setNotchShape(value);
+            try { localStorage.setItem("island_notch_shape", String(value)); } catch {}
             break;
           case "island_top_offset":
             setIslandTopOffset(Number(value));
+            try { localStorage.setItem("island_top_offset", String(Number(value))); } catch {}
             break;
           case "opt_position":
-            if (isValidNotchPosition(value)) setOptPosition(value);
+            if (isValidNotchPosition(value)) {
+              setOptPosition(value);
+              try { localStorage.setItem("island_position", value); } catch {}
+            }
             break;
           case "opt_target_monitor":
             if (typeof value === "string") setOptTargetMonitor(value);
@@ -672,23 +707,38 @@ export const SettingsWindowApp: React.FC = () => {
           case "opt_ears":
             setOptEars(Boolean(value));
             break;
-          case "opt_opacity":
-            setOptOpacity(Number(value));
+          case "opt_opacity": {
+            const rawO = Number(value);
+            const normO = rawO > 1.05 ? rawO / 100 : rawO;
+            setOptOpacity(normO);
+            try { localStorage.setItem("island_opacity", String(normO)); } catch {}
             break;
+          }
           case "opt_blur":
             setOptBlur(Number(value));
+            try { localStorage.setItem("island_blur", String(Number(value))); } catch {}
             break;
           case "opt_idle_color_enabled":
             setOptIdleColorEnabled(Boolean(value));
+            try { localStorage.setItem("island_idle_color_enabled", String(Boolean(value))); } catch {}
             break;
           case "opt_idle_color":
-            if (typeof value === "string" && isValidHex(value)) setOptIdleColor(normalizeHex(value));
+            if (typeof value === "string" && isValidHex(value)) {
+              const nh = normalizeHex(value);
+              setOptIdleColor(nh);
+              try { localStorage.setItem("island_idle_color", nh); } catch {}
+            }
             break;
           case "opt_idle_text_color_enabled":
             setOptIdleTextColorEnabled(Boolean(value));
+            try { localStorage.setItem("island_idle_text_color_enabled", String(Boolean(value))); } catch {}
             break;
           case "opt_idle_text_color":
-            if (typeof value === "string" && isValidHex(value)) setOptIdleTextColor(normalizeHex(value));
+            if (typeof value === "string" && isValidHex(value)) {
+              const nh = normalizeHex(value);
+              setOptIdleTextColor(nh);
+              try { localStorage.setItem("island_idle_text_color", nh); } catch {}
+            }
             break;
           case "opt_anim_speed":
             setOptAnimSpeed(value);
@@ -777,9 +827,27 @@ export const SettingsWindowApp: React.FC = () => {
                       }
                     } catch {}
                   }
-                  // Preserve existing valid WeatherLocation JSON when the city name already matches
+                  // Preserve existing valid WeatherLocation JSON when the city name already matches,
+                  // otherwise geocode the new custom city selected in C++ Notch so Settings displays it instead of "Auto"
                   if (existingName.toLowerCase() !== trimmed.toLowerCase()) {
-                    localStorage.removeItem("island_weather_custom_city");
+                    searchCities(trimmed, getLanguage()).then((matches) => {
+                      const best = matches[0];
+                      if (best) {
+                        try {
+                          localStorage.setItem(
+                            "island_weather_custom_city",
+                            JSON.stringify({
+                              name: best.name,
+                              country: best.country,
+                              latitude: best.latitude,
+                              longitude: best.longitude,
+                              source: "custom",
+                            })
+                          );
+                          window.dispatchEvent(new CustomEvent("island_weather_location_changed"));
+                        } catch {}
+                      }
+                    }).catch(() => {});
                   }
                 }
               } catch {}
@@ -911,7 +979,10 @@ export const SettingsWindowApp: React.FC = () => {
 
   const handleChangeNotifTime = async (sec: number) => {
     setOptNotifTime(sec);
-    if (store) await store.set("opt_notif_time", sec);
+    if (store) {
+      await store.set("opt_notif_time", sec);
+      await store.save();
+    }
     broadcastSetting("opt_notif_time", sec);
   };
 
@@ -930,7 +1001,10 @@ export const SettingsWindowApp: React.FC = () => {
     try {
       localStorage.setItem("island_theme", theme);
     } catch {}
-    if (store) await store.set("opt_theme", theme);
+    if (store) {
+      await store.set("opt_theme", theme);
+      await store.save();
+    }
     broadcastSetting("opt_theme", theme);
   };
 
@@ -1087,35 +1161,50 @@ export const SettingsWindowApp: React.FC = () => {
     const parsed = parseIdleContentStyle(nextStyle);
     setOptIdleStyle(parsed);
     saveIdleContentStyleLocal(parsed);
-    if (store) await store.set("opt_idle_style", parsed);
+    if (store) {
+      await store.set("opt_idle_style", parsed);
+      await store.save();
+    }
     broadcastSetting("opt_idle_style", parsed);
   };
 
   const handleToggleVolume = async () => {
     const next = !optVolume;
     setOptVolume(next);
-    if (store) await store.set("opt_volume", next);
+    if (store) {
+      await store.set("opt_volume", next);
+      await store.save();
+    }
     broadcastSetting("opt_volume", next);
   };
 
   const handleToggleClipboard = async () => {
     const next = !optClipboard;
     setOptClipboard(next);
-    if (store) await store.set("opt_clipboard", next);
+    if (store) {
+      await store.set("opt_clipboard", next);
+      await store.save();
+    }
     broadcastSetting("opt_clipboard", next);
   };
 
   const handleToggleOcr = async () => {
     const next = !optOcr;
     setOptOcr(next);
-    if (store) await store.set("opt_ocr", next);
+    if (store) {
+      await store.set("opt_ocr", next);
+      await store.save();
+    }
     broadcastSetting("opt_ocr", next);
   };
 
   const handleToggleMedia = async () => {
     const next = !optMedia;
     setOptMedia(next);
-    if (store) await store.set("opt_media", next);
+    if (store) {
+      await store.set("opt_media", next);
+      await store.save();
+    }
     broadcastSetting("opt_media", next);
   };
 
@@ -1123,7 +1212,10 @@ export const SettingsWindowApp: React.FC = () => {
     const next = !optSoundFx;
     setOptSoundFx(next);
     setSoundEffectsEnabled(next);
-    if (store) await store.set("opt_sound_fx", next);
+    if (store) {
+      await store.set("opt_sound_fx", next);
+      await store.save();
+    }
     broadcastSetting("opt_sound_fx", next);
   };
 

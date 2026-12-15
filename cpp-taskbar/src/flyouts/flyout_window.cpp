@@ -1,6 +1,7 @@
 #include "flyouts/flyout_window.h"
 #include "core/crash_guard.h"
 #include "flyouts/flyout_os_scanner.h"
+#include "notch/notch_app_logos.h"
 #include "win32/standalone_apps.h"
 
 #include <dwmapi.h>
@@ -134,10 +135,13 @@ uint64_t query_qpc() {
 
 std::string wide_to_utf8(const wchar_t* ws) {
     if (!ws || !*ws) return {};
-    int needed = WideCharToMultiByte(CP_UTF8, 0, ws, -1, nullptr, 0, nullptr, nullptr);
-    if (needed <= 1) return {};
-    std::string out(static_cast<size_t>(needed - 1), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, ws, -1, out.data(), needed - 1, nullptr, nullptr);
+    int wlen = static_cast<int>(std::wcslen(ws));
+    int needed = WideCharToMultiByte(CP_UTF8, 0, ws, wlen, nullptr, 0, nullptr, nullptr);
+    if (needed <= 0) return {};
+    std::string out(static_cast<size_t>(needed), '\0');
+    int written = WideCharToMultiByte(CP_UTF8, 0, ws, wlen, out.data(), needed, nullptr, nullptr);
+    if (written <= 0) return {};
+    out.resize(static_cast<size_t>(written));
     return out;
 }
 
@@ -330,6 +334,9 @@ bool NativeFlyoutWindow::create(
 bool NativeFlyoutWindow::reattach_dcomp_visuals() {
     if (!hwnd_ || !dcomp_ || !dcomp_->is_ready()) return false;
     icon_cache_.shutdown();
+    if (seen_device_gen_ != 0 && seen_device_gen_ != dcomp_->device_generation()) {
+        notch_clear_app_logo_cache();
+    }
     round_stroke_ = nullptr;
     blur_pair_[0] = nullptr;
     blur_pair_[1] = nullptr;
@@ -500,6 +507,27 @@ void NativeFlyoutWindow::sync_module_snapshots(const std::vector<ModuleSnapshot>
         }
     }
     if (visible_ && active_target_ == FlyoutTarget::CatalogModule) {
+        sync_dynamic_flyout_size();
+        render_content();
+    }
+}
+
+void NativeFlyoutWindow::refresh_countdown_if_day_changed() {
+    SYSTEMTIME st_now{};
+    GetLocalTime(&st_now);
+    const int day_key = st_now.wYear * 10000 + st_now.wMonth * 100 + st_now.wDay;
+    if (last_countdown_day_key_ == 0) {
+        last_countdown_day_key_ = day_key;
+        return;
+    }
+    if (day_key == last_countdown_day_key_) return;
+    last_countdown_day_key_ = day_key;
+    popover_ensure_countdown_defaults(popover_state_);
+    ModuleSnapshot cs = popover_build_countdown_snapshot(popover_state_);
+    popover_state_.live_snapshots["hitung_mundur"] = cs;
+    if (on_snapshot_) on_snapshot_(cs);
+    if (visible_ && active_target_ == FlyoutTarget::CatalogModule
+        && canonicalize_catalog_module_id(active_module_id_) == "hitung_mundur") {
         render_content();
     }
 }
@@ -548,6 +576,7 @@ void NativeFlyoutWindow::apply_app_audio_delta(
 void NativeFlyoutWindow::set_tray_state(TrayFlyoutState state) {
     tray_state_ = std::move(state);
     if (visible_ && active_target_ == FlyoutTarget::Tray) {
+        sync_dynamic_flyout_size();
         render_content();
     }
 }
@@ -569,6 +598,7 @@ void NativeFlyoutWindow::set_volume_state(VolumeFlyoutState state) {
     }
 
     if (visible_ && (active_target_ == FlyoutTarget::Volume || active_target_ == FlyoutTarget::CatalogModule)) {
+        sync_dynamic_flyout_size();
         render_content();
     }
 }
@@ -576,6 +606,7 @@ void NativeFlyoutWindow::set_volume_state(VolumeFlyoutState state) {
 void NativeFlyoutWindow::set_quick_settings_state(QuickSettingsFlyoutState state) {
     qs_state_ = std::move(state);
     if (visible_ && active_target_ == FlyoutTarget::QuickSettings) {
+        sync_dynamic_flyout_size();
         render_content();
     }
 }
@@ -665,7 +696,7 @@ void NativeFlyoutWindow::switch_target_in_place(FlyoutTarget next_target) {
 
     float dw = 400.0f;
     float dh = 420.0f;
-    get_flyout_default_size(next_target, "", qs_state_.has_media, dw, dh);
+    compute_current_target_size(next_target, "", dw, dh);
     const float dpr = std::max(1.0f, active_mon_.dpi_scale);
     RectF work_css{
         static_cast<float>(active_mon_.work_area.left) / dpr,
@@ -835,6 +866,13 @@ void NativeFlyoutWindow::open(
 ) {
     if (!hwnd_ || !dcomp_ || !dcomp_->is_ready()) return;
 
+    if (target == FlyoutTarget::Start && last_win_key_toggle_qpc_ > 0) {
+        double since_win_ms = static_cast<double>(query_qpc() - last_win_key_toggle_qpc_) / qpc_freq_ms_;
+        if (since_win_ms >= 0.0 && since_win_ms < 220.0) {
+            return;
+        }
+    }
+
     // 2nd click on the same trigger ALWAYS toggles closed (never re-opens from mousedown-dismiss race)
     if (visible_ && active_target_ == target && active_module_id_ == module_id) {
         if (!closing_) {
@@ -865,6 +903,13 @@ void NativeFlyoutWindow::open(
         popover_state_.mini_cal_selected_day = 0;
         popover_state_.mini_cal_page = 0;
     }
+    if (target == FlyoutTarget::CatalogModule && canonicalize_catalog_module_id(module_id) == "hitung_mundur") {
+        popover_ensure_countdown_defaults(popover_state_);
+        popover_state_.countdown_view_year = popover_state_.countdown_year;
+        popover_state_.countdown_view_month = popover_state_.countdown_month;
+        popover_state_.countdown_editing_title = false;
+        popover_state_.countdown_caret_visible = true;
+    }
     start_state_.ctx_menu.visible = false;
     search_state_.ctx_menu.visible = false;
     active_mon_ = mon;
@@ -879,11 +924,7 @@ void NativeFlyoutWindow::open(
 
     float dw = 360.0f;
     float dh = 420.0f;
-    if (target == FlyoutTarget::CatalogModule) {
-        get_catalog_popover_size_for_state(canonicalize_catalog_module_id(module_id), popover_state_, dw, dh);
-    } else {
-        get_flyout_default_size(target, module_id, qs_state_.has_media, dw, dh);
-    }
+    compute_current_target_size(target, module_id, dw, dh);
 
     const float dpr = std::max(1.0f, mon.dpi_scale);
     RectF work_css{
@@ -916,6 +957,15 @@ void NativeFlyoutWindow::open(
 
     visible_ = true;
     closing_ = false;
+    {
+        float post_w = placement_.log_w;
+        float post_h = placement_.log_h;
+        compute_current_target_size(target, module_id, post_w, post_h);
+        if (std::abs(post_w - placement_.log_w) > 0.5f || std::abs(post_h - placement_.log_h) > 0.5f) {
+            sync_dynamic_flyout_size();
+            render_content();
+        }
+    }
     win_key_down_in_wnd_ = false;
     win_key_interrupted_in_wnd_ = false;
     mouse_was_down_ = ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0);
@@ -926,8 +976,10 @@ void NativeFlyoutWindow::open(
     notify_visibility(true, flyout_target_name(target, module_id));
     SetTimer(hwnd_, kDismissPollTimerId, 32, nullptr);
     SetTimer(hwnd_, kFocusTickTimerId, 1000, nullptr);
-    if (target == FlyoutTarget::Search) {
+    if (target == FlyoutTarget::Search
+        || (target == FlyoutTarget::CatalogModule && canonicalize_catalog_module_id(module_id) == "hitung_mundur")) {
         search_state_.caret_visible = true;
+        popover_state_.countdown_caret_visible = true;
         SetTimer(hwnd_, kCaretBlinkTimerId, 530, nullptr);
     } else {
         KillTimer(hwnd_, kCaretBlinkTimerId);
@@ -1133,11 +1185,28 @@ void NativeFlyoutWindow::ensure_surface_and_backdrop() {
     }
 }
 
-void NativeFlyoutWindow::sync_dynamic_popover_size() {
-    if (!hwnd_ || !visible_ || closing_ || active_target_ != FlyoutTarget::CatalogModule) return;
+void NativeFlyoutWindow::compute_current_target_size(
+    FlyoutTarget target,
+    const std::string& module_id,
+    float& out_w,
+    float& out_h
+) const {
+    if (target == FlyoutTarget::CatalogModule) {
+        get_catalog_popover_size_for_state(canonicalize_catalog_module_id(module_id), popover_state_, out_w, out_h);
+    } else if (target == FlyoutTarget::Tray) {
+        compute_tray_flyout_size(tray_state_, out_w, out_h);
+    } else if (target == FlyoutTarget::Volume) {
+        compute_volume_flyout_size(volume_state_, out_w, out_h);
+    } else {
+        get_flyout_default_size(target, module_id, qs_state_.has_media, out_w, out_h);
+    }
+}
+
+void NativeFlyoutWindow::sync_dynamic_flyout_size() {
+    if (!hwnd_ || !visible_ || closing_ || active_target_ == FlyoutTarget::None) return;
     float dw = placement_.log_w;
     float dh = placement_.log_h;
-    get_catalog_popover_size_for_state(canonicalize_catalog_module_id(active_module_id_), popover_state_, dw, dh);
+    compute_current_target_size(active_target_, active_module_id_, dw, dh);
     if (std::abs(dw - placement_.log_w) <= 0.5f && std::abs(dh - placement_.log_h) <= 0.5f) return;
 
     const float dpr = std::max(1.0f, active_mon_.dpi_scale);
@@ -1383,10 +1452,19 @@ LRESULT NativeFlyoutWindow::handle_message(HWND hwnd, UINT msg, WPARAM wp, LPARA
                 }
                 return 0;
             }
-            if (wp == kCaretBlinkTimerId && visible_ && active_target_ == FlyoutTarget::Search) {
-                search_state_.caret_visible = !search_state_.caret_visible;
-                render_content();
-                return 0;
+            if (wp == kCaretBlinkTimerId && visible_) {
+                if (active_target_ == FlyoutTarget::Search) {
+                    search_state_.caret_visible = !search_state_.caret_visible;
+                    render_content();
+                    return 0;
+                }
+                if (active_target_ == FlyoutTarget::CatalogModule
+                    && canonicalize_catalog_module_id(active_module_id_) == "hitung_mundur"
+                    && popover_state_.countdown_editing_title) {
+                    popover_state_.countdown_caret_visible = !popover_state_.countdown_caret_visible;
+                    render_content();
+                    return 0;
+                }
             }
             if (wp == kFocusTickTimerId) {
                 bool need_redraw = false;
@@ -1411,7 +1489,7 @@ LRESULT NativeFlyoutWindow::handle_message(HWND hwnd, UINT msg, WPARAM wp, LPARA
                 }
                 if (visible_ && active_target_ == FlyoutTarget::CatalogModule) {
                     std::string cid = canonicalize_catalog_module_id(active_module_id_);
-                    if (cid == "jam_dunia" || cid == "progres_hari" || cid == "waktu_sholat") {
+                    if (cid == "jam_dunia" || cid == "progres_hari" || cid == "waktu_sholat" || cid == "hitung_mundur") {
                         need_redraw = true;
                     }
                 }
@@ -1490,6 +1568,30 @@ LRESULT NativeFlyoutWindow::handle_message(HWND hwnd, UINT msg, WPARAM wp, LPARA
                     render_content();
                     return 0;
                 }
+            } else if (active_target_ == FlyoutTarget::CatalogModule
+                && canonicalize_catalog_module_id(active_module_id_) == "hitung_mundur") {
+                bool title_changed = false;
+                if (ch == '\r') {
+                    popover_state_.countdown_editing_title = false;
+                    render_content();
+                    return 0;
+                } else if (ch == 0x08) {
+                    popover_state_.countdown_editing_title = true;
+                    pop_utf8_codepoint(popover_state_.countdown_title);
+                    title_changed = true;
+                } else if (ch >= 0x20 && ch != 0x7F && popover_state_.countdown_title.size() < 36) {
+                    popover_state_.countdown_editing_title = true;
+                    popover_state_.countdown_title += utf16_char_to_utf8(ch);
+                    title_changed = true;
+                }
+                if (title_changed) {
+                    popover_state_.countdown_caret_visible = true;
+                    ModuleSnapshot cs = popover_build_countdown_snapshot(popover_state_);
+                    popover_state_.live_snapshots["hitung_mundur"] = cs;
+                    if (on_snapshot_) on_snapshot_(cs);
+                    render_content();
+                    return 0;
+                }
             }
             break;
         }
@@ -1498,6 +1600,7 @@ LRESULT NativeFlyoutWindow::handle_message(HWND hwnd, UINT msg, WPARAM wp, LPARA
             if (((wp & 0xFFF0) == SC_TASKLIST) && cfg_.use_gili_start && visible_ && !closing_) {
                 win_key_down_in_wnd_ = false;
                 win_key_interrupted_in_wnd_ = false;
+                last_win_key_toggle_qpc_ = query_qpc();
                 if (active_target_ == FlyoutTarget::Start) {
                     close(true);
                 } else {
@@ -1541,6 +1644,13 @@ LRESULT NativeFlyoutWindow::handle_message(HWND hwnd, UINT msg, WPARAM wp, LPARA
                 }
                 if (active_target_ == FlyoutTarget::Search && search_state_.ctx_menu.visible) {
                     search_state_.ctx_menu.visible = false;
+                    render_content();
+                    return 0;
+                }
+                if (active_target_ == FlyoutTarget::CatalogModule
+                    && canonicalize_catalog_module_id(active_module_id_) == "hitung_mundur"
+                    && popover_state_.countdown_editing_title) {
+                    popover_state_.countdown_editing_title = false;
                     render_content();
                     return 0;
                 }
@@ -1656,6 +1766,7 @@ LRESULT NativeFlyoutWindow::handle_message(HWND hwnd, UINT msg, WPARAM wp, LPARA
                     win_key_down_in_wnd_ = false;
                     win_key_interrupted_in_wnd_ = false;
                     if (solo && cfg_.use_gili_start && visible_ && !closing_) {
+                        last_win_key_toggle_qpc_ = query_qpc();
                         if (active_target_ == FlyoutTarget::Start) {
                             close(true);
                         } else {
@@ -1743,7 +1854,7 @@ LRESULT NativeFlyoutWindow::handle_message(HWND hwnd, UINT msg, WPARAM wp, LPARA
                 if (cb) cb();
             }
             if (visible_ && !closing_) {
-                sync_dynamic_popover_size();
+                sync_dynamic_flyout_size();
                 render_content();
             }
             return 0;
@@ -1773,6 +1884,28 @@ LRESULT NativeFlyoutWindow::handle_message(HWND hwnd, UINT msg, WPARAM wp, LPARA
                         render_content();
                     }
                 }
+                return 0;
+            }
+            if (active_target_ == FlyoutTarget::CatalogModule
+                && canonicalize_catalog_module_id(active_module_id_) == "hitung_mundur"
+                && delta != 0) {
+                if (delta < 0) {
+                    if (popover_state_.countdown_view_year < 2199 || popover_state_.countdown_view_month < 12) {
+                        if (++popover_state_.countdown_view_month > 12) {
+                            popover_state_.countdown_view_month = 1;
+                            ++popover_state_.countdown_view_year;
+                        }
+                    }
+                } else {
+                    if (popover_state_.countdown_view_year > 1970 || popover_state_.countdown_view_month > 1) {
+                        if (--popover_state_.countdown_view_month < 1) {
+                            popover_state_.countdown_view_month = 12;
+                            --popover_state_.countdown_view_year;
+                        }
+                    }
+                }
+                sync_dynamic_flyout_size();
+                render_content();
                 return 0;
             }
             if (max_scroll_y_ > 0.5f) {

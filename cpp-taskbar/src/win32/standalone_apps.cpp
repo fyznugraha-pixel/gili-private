@@ -5,6 +5,8 @@
 #include <endpointvolume.h>
 #include <mmdeviceapi.h>
 #include <objbase.h>
+#include <propkey.h>
+#include <propsys.h>
 #include <psapi.h>
 #include <shellapi.h>
 #include <shlobj.h>
@@ -44,6 +46,64 @@ std::string to_lower_ascii(std::string s) {
         c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     }
     return s;
+}
+
+std::string query_window_aumid(HWND hwnd, std::string* out_display_name = nullptr) {
+    winrt::com_ptr<IPropertyStore> store;
+    if (FAILED(SHGetPropertyStoreForWindow(hwnd, IID_PPV_ARGS(store.put()))) || !store) {
+        return {};
+    }
+    auto read_prop = [&](const PROPERTYKEY& pk) -> std::string {
+        PROPVARIANT pv{};
+        PropVariantInit(&pv);
+        std::string res;
+        if (SUCCEEDED(store->GetValue(pk, &pv))) {
+            if (pv.vt == VT_LPWSTR && pv.pwszVal) {
+                res = wide_to_utf8(pv.pwszVal);
+            } else if (pv.vt == VT_BSTR && pv.bstrVal) {
+                res = wide_to_utf8(pv.bstrVal);
+            }
+            PropVariantClear(&pv);
+        }
+        return res;
+    };
+    if (out_display_name) {
+        std::string dn = read_prop(PKEY_AppUserModel_RelaunchDisplayNameResource);
+        if (!dn.empty() && dn[0] != '@') {
+            *out_display_name = std::move(dn);
+        }
+    }
+    return read_prop(PKEY_AppUserModel_ID);
+}
+
+std::string extract_standalone_pwa_key(const std::string& exe_low, const std::string& aumid, const std::string& args) {
+    std::string aumid_low = to_lower_ascii(aumid);
+    size_t crx_pos = aumid_low.find("_crx_");
+    if (crx_pos != std::string::npos) {
+        std::string tail = aumid_low.substr(crx_pos + 5);
+        size_t end = tail.find_first_of(". !\t\"");
+        std::string id = (end == std::string::npos) ? tail : tail.substr(0, end);
+        if (!id.empty()) return "crx:" + id;
+    }
+    std::string args_low = to_lower_ascii(args);
+    size_t app_id_pos = args_low.find("--app-id=");
+    if (app_id_pos != std::string::npos) {
+        std::string tail = args_low.substr(app_id_pos + 9);
+        if (!tail.empty() && tail[0] == '"') tail.erase(0, 1);
+        size_t end = tail.find_first_of(" \"\t");
+        std::string id = (end == std::string::npos) ? tail : tail.substr(0, end);
+        if (!id.empty()) return "crx:" + id;
+    }
+    const bool is_browser = (exe_low == "msedge.exe" || exe_low == "msedge_proxy.exe"
+        || exe_low == "chrome.exe" || exe_low == "chrome_proxy.exe"
+        || exe_low == "brave.exe" || exe_low == "vivaldi.exe" || exe_low == "opera.exe");
+    if (is_browser && !aumid_low.empty()
+        && aumid_low != "msedge" && aumid_low.rfind("msedge.userdata.", 0) != 0
+        && aumid_low != "chrome" && aumid_low.rfind("chrome.userdata.", 0) != 0
+        && aumid_low != "brave" && aumid_low.rfind("brave.userdata.", 0) != 0) {
+        return "aumid:" + aumid_low;
+    }
+    return {};
 }
 
 std::string extract_filename(const std::string& path) {
@@ -352,11 +412,16 @@ std::vector<DockAppItem> enumerate_standalone_dock_apps() {
             item.name = wide_to_utf8(lnk_file.stem().wstring());
             resolve_shortcut(lnk_file.wstring(), item.target_path, item.arguments);
             item.exe_name = extract_filename(item.target_path);
-            std::string key = to_lower_ascii(item.exe_name.empty() ? item.name : item.exe_name);
+            std::string exe_low = to_lower_ascii(item.exe_name);
+            std::string pwa_key = extract_standalone_pwa_key(exe_low, "", item.arguments);
+            bool is_proxy = (exe_low == "msedge_proxy.exe" || exe_low == "chrome_proxy.exe");
+            std::string key = !pwa_key.empty()
+                ? pwa_key
+                : (is_proxy ? ("pwa_name:" + to_lower_ascii(item.name)) : to_lower_ascii(item.exe_name.empty() ? item.name : item.exe_name));
             if (key == "file explorer" || key == "explorer") {
                 key = "explorer.exe";
             }
-            item.id = "pinned_" + key;
+            item.id = (!pwa_key.empty() || is_proxy) ? ("pwa_" + key) : ("pinned_" + key);
             item.is_pinned = true;
             if (!added_id_lower.insert(item.id).second) return;
 
@@ -460,6 +525,17 @@ std::vector<DockAppItem> enumerate_standalone_dock_apps() {
         GetWindowTextW(hwnd, title_buf, 256);
         std::string title = wide_to_utf8(title_buf);
 
+        std::string pwa_display_name;
+        bool is_pwa = false;
+        if (key == "msedge.exe" || key == "chrome.exe" || key == "brave.exe" || key == "vivaldi.exe" || key == "opera.exe") {
+            std::string aumid = query_window_aumid(hwnd, &pwa_display_name);
+            std::string pwa_key = extract_standalone_pwa_key(key, aumid, "");
+            if (!pwa_key.empty()) {
+                key = pwa_key;
+                is_pwa = true;
+            }
+        }
+
         if (key == "applicationframehost.exe") {
             std::string uwp_path;
             if (resolve_uwp_child_process(hwnd, pid, uwp_path)) {
@@ -493,11 +569,15 @@ std::vector<DockAppItem> enumerate_standalone_dock_apps() {
                 uit->second.windows.push_back(std::move(w));
             } else {
                 DockAppItem item{};
-                item.id = "running_" + key;
-                size_t dot = exe.find_last_of('.');
-                item.name = (dot == std::string::npos) ? exe : exe.substr(0, dot);
-                if (!item.name.empty()) {
-                    item.name[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(item.name[0])));
+                item.id = is_pwa ? ("run_pwa_" + key) : ("running_" + key);
+                if (is_pwa) {
+                    item.name = !pwa_display_name.empty() ? pwa_display_name : (!title.empty() ? title : exe);
+                } else {
+                    size_t dot = exe.find_last_of('.');
+                    item.name = (dot == std::string::npos) ? exe : exe.substr(0, dot);
+                    if (!item.name.empty()) {
+                        item.name[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(item.name[0])));
+                    }
                 }
                 item.exe_name = exe;
                 item.target_path = exe_path;

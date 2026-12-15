@@ -158,7 +158,7 @@ export const SecondaryNotchApp: React.FC = () => {
   });
   const [stashedFilesCount, setStashedFilesCount] = useState<number>(() => {
     try {
-      const shelf = JSON.parse(localStorage.getItem("island_shelf_files") || "[]");
+      const shelf = JSON.parse(localStorage.getItem("island_drop_shelf") || "[]");
       return shelf.length;
     } catch {
       return 0;
@@ -397,7 +397,7 @@ export const SecondaryNotchApp: React.FC = () => {
         setOptIdleStyle(getSavedIdleContentStyle());
         const todos = JSON.parse(localStorage.getItem("island_todo_list") || "[]");
         setPendingTodosCount(todos.filter((t: any) => !t.completed).length);
-        const shelf = JSON.parse(localStorage.getItem("island_shelf_files") || "[]");
+        const shelf = JSON.parse(localStorage.getItem("island_drop_shelf") || "[]");
         setStashedFilesCount(shelf.length);
         const cached = getCachedWeather();
         if (cached) {

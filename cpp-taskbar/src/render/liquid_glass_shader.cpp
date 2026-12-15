@@ -81,7 +81,7 @@ float sdDockImpl(float2 px, bool extendBezel) {
         }
         return sdRoundedBox(px - c, h, 0.0);
     }
-    if (shape == 0 || re < 0.5) {
+    if (shape == 0) {
         return sdRoundedBox(px - bodyCenter, halfBody, rb);
     }
 
@@ -97,6 +97,10 @@ float sdDockImpl(float2 px, bool extendBezel) {
     if (!extendBezel) {
         float dBounds = sdRoundedBox(px - uSurfaceSize * 0.5, uSurfaceSize * 0.5, 0.0);
         dBody = max(dBody, dBounds);
+    }
+
+    if (re < 0.5) {
+        return dBody;
     }
 
     // Seamless concave ear fillets: extend each ear box inward by +re into the body so
@@ -117,24 +121,26 @@ float sdDockImpl(float2 px, bool extendBezel) {
     } else if (pos == 1) {
         float bl = uBodyOrigin.x;
         float br = uBodyOrigin.x + uBodySize.x;
+        float bt = uBodyOrigin.y;
         float bExt = extendBezel ? 28.0 : 0.0;
         float earH = re + bExt;
-        float earCy = re - earH * 0.5;
+        float earCy = bt + re - earH * 0.5;
         float2 earBoxL = float2(bl, earCy);
         float2 earBoxR = float2(br, earCy);
-        float dL = max(sdRoundedBox(px - earBoxL, float2(re, earH * 0.5), 0.0), -(length(px - float2(bl - re, re)) - re));
-        float dR = max(sdRoundedBox(px - earBoxR, float2(re, earH * 0.5), 0.0), -(length(px - float2(br + re, re)) - re));
+        float dL = max(sdRoundedBox(px - earBoxL, float2(re, earH * 0.5), 0.0), -(length(px - float2(bl - re, bt + re)) - re));
+        float dR = max(sdRoundedBox(px - earBoxR, float2(re, earH * 0.5), 0.0), -(length(px - float2(br + re, bt + re)) - re));
         dEar = min(dL, dR);
     } else if (pos == 2) {
         float bt = uBodyOrigin.y;
         float bb = uBodyOrigin.y + uBodySize.y;
+        float bl = uBodyOrigin.x;
         float bExt = extendBezel ? 28.0 : 0.0;
         float earW = re + bExt;
-        float earCx = re - earW * 0.5;
+        float earCx = bl + re - earW * 0.5;
         float2 earBoxT = float2(earCx, bt);
         float2 earBoxB = float2(earCx, bb);
-        float dT = max(sdRoundedBox(px - earBoxT, float2(earW * 0.5, re), 0.0), -(length(px - float2(re, bt - re)) - re));
-        float dB = max(sdRoundedBox(px - earBoxB, float2(earW * 0.5, re), 0.0), -(length(px - float2(re, bb + re)) - re));
+        float dT = max(sdRoundedBox(px - earBoxT, float2(earW * 0.5, re), 0.0), -(length(px - float2(bl + re, bt - re)) - re));
+        float dB = max(sdRoundedBox(px - earBoxB, float2(earW * 0.5, re), 0.0), -(length(px - float2(bl + re, bb + re)) - re));
         dEar = min(dT, dB);
     } else {
         float bt = uBodyOrigin.y;
@@ -371,6 +377,11 @@ bool LiquidGlassShaderPass::initialize(ID3D11Device* d3d_device) {
         shutdown();
         return false;
     }
+    rd.ScissorEnable = TRUE;
+    if (FAILED(d3d_device->CreateRasterizerState(&rd, scissor_rasterizer_.put()))) {
+        shutdown();
+        return false;
+    }
 
     owner_device_ = d3d_device;
     return true;
@@ -378,6 +389,12 @@ bool LiquidGlassShaderPass::initialize(ID3D11Device* d3d_device) {
 
 void LiquidGlassShaderPass::shutdown() {
     owner_device_ = nullptr;
+    out_d2d_bmp_ = nullptr;
+    out_rtv_ = nullptr;
+    out_tex_ = nullptr;
+    out_d2d_dc_ = nullptr;
+    out_w_ = 0;
+    out_h_ = 0;
     comp_brush_ = nullptr;
     comp_surface_ = nullptr;
     rtv_ = nullptr;
@@ -385,8 +402,10 @@ void LiquidGlassShaderPass::shutdown() {
     blur_h_srv_ = nullptr;
     blur_h_rtv_ = nullptr;
     blur_h_tex_ = nullptr;
+    blur_h_valid_ = false;
     src_srv_ = nullptr;
     src_tex_ = nullptr;
+    scissor_rasterizer_ = nullptr;
     rasterizer_ = nullptr;
     sampler_ = nullptr;
     cbuf_ = nullptr;
@@ -670,6 +689,246 @@ bool LiquidGlassShaderPass::upload_and_render(
     }
 
     return render_from_srv(d3d_device, src_srv_.get(), src_w, src_h, params);
+}
+
+bool LiquidGlassShaderPass::ensure_output_bitmap(
+    ID3D11Device* d3d_device,
+    ID2D1DeviceContext* d2d_dc,
+    int px_w,
+    int px_h
+) {
+    if (!d3d_device || !d2d_dc || px_w <= 0 || px_h <= 0) return false;
+    if (out_tex_ && out_rtv_ && out_d2d_bmp_ && out_d2d_dc_ == d2d_dc && out_w_ == px_w && out_h_ == px_h) {
+        return true;
+    }
+
+    out_d2d_bmp_ = nullptr;
+    out_rtv_ = nullptr;
+    out_tex_ = nullptr;
+    out_d2d_dc_ = nullptr;
+    out_w_ = 0;
+    out_h_ = 0;
+
+    D3D11_TEXTURE2D_DESC td{};
+    td.Width = static_cast<UINT>(px_w);
+    td.Height = static_cast<UINT>(px_h);
+    td.MipLevels = 1;
+    td.ArraySize = 1;
+    td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    td.SampleDesc.Count = 1;
+    td.Usage = D3D11_USAGE_DEFAULT;
+    td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+
+    if (FAILED(d3d_device->CreateTexture2D(&td, nullptr, out_tex_.put())) || !out_tex_) return false;
+    if (FAILED(d3d_device->CreateRenderTargetView(out_tex_.get(), nullptr, out_rtv_.put())) || !out_rtv_) {
+        out_tex_ = nullptr;
+        return false;
+    }
+
+    winrt::com_ptr<IDXGISurface> dxgi_surf;
+    if (FAILED(out_tex_->QueryInterface(IID_PPV_ARGS(dxgi_surf.put()))) || !dxgi_surf) {
+        out_rtv_ = nullptr;
+        out_tex_ = nullptr;
+        return false;
+    }
+
+    D2D1_BITMAP_PROPERTIES1 bp = D2D1::BitmapProperties1(
+        D2D1_BITMAP_OPTIONS_NONE,
+        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+        96.0f,
+        96.0f
+    );
+    if (FAILED(d2d_dc->CreateBitmapFromDxgiSurface(dxgi_surf.get(), &bp, out_d2d_bmp_.put())) || !out_d2d_bmp_) {
+        out_rtv_ = nullptr;
+        out_tex_ = nullptr;
+        return false;
+    }
+
+    out_d2d_dc_ = d2d_dc;
+    out_w_ = px_w;
+    out_h_ = px_h;
+    return true;
+}
+
+bool LiquidGlassShaderPass::prepare_blur_h_from_srv(
+    ID3D11Device* d3d_device,
+    ID3D11ShaderResourceView* src_srv,
+    int src_w,
+    int src_h,
+    float center_blur_px,
+    bool src_is_rgba
+) {
+    if (!d3d_device || !vs_ || !ps_blur_h_ || !src_srv || src_w <= 0 || src_h <= 0) return false;
+    if (!ensure_blur_h_target(d3d_device, src_w, src_h)) return false;
+
+    winrt::com_ptr<ID3D11DeviceContext> ctx;
+    d3d_device->GetImmediateContext(ctx.put());
+    if (!ctx) return false;
+
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    if (SUCCEEDED(ctx->Map(cbuf_.get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
+        LiquidGlassCB cb{};
+        cb.pad_and_blur[1] = center_blur_px;
+        cb.modes[3] = src_is_rgba ? 1.0f : 0.0f;
+        cb.src_size[0] = static_cast<float>(src_w);
+        cb.src_size[1] = static_cast<float>(src_h);
+        std::memcpy(mapped.pData, &cb, sizeof(cb));
+        ctx->Unmap(cbuf_.get(), 0);
+    }
+
+    ctx->IASetInputLayout(nullptr);
+    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ctx->VSSetShader(vs_.get(), nullptr, 0);
+    ctx->RSSetState(rasterizer_.get());
+    ctx->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFFu);
+
+    ID3D11Buffer* cbs[1] = { cbuf_.get() };
+    ctx->PSSetConstantBuffers(0, 1, cbs);
+    ID3D11SamplerState* samps[1] = { sampler_.get() };
+    ctx->PSSetSamplers(0, 1, samps);
+
+    ID3D11RenderTargetView* h_rtvs[1] = { blur_h_rtv_.get() };
+    ctx->OMSetRenderTargets(1, h_rtvs, nullptr);
+
+    D3D11_VIEWPORT vp_h{};
+    vp_h.Width = static_cast<float>(src_w);
+    vp_h.Height = static_cast<float>(src_h);
+    vp_h.MinDepth = 0.0f;
+    vp_h.MaxDepth = 1.0f;
+    ctx->RSSetViewports(1, &vp_h);
+
+    ctx->PSSetShader(ps_blur_h_.get(), nullptr, 0);
+    ID3D11ShaderResourceView* srvs[1] = { src_srv };
+    ctx->PSSetShaderResources(0, 1, srvs);
+    ctx->Draw(3, 0);
+
+    ID3D11ShaderResourceView* null_srv[1] = { nullptr };
+    ID3D11RenderTargetView* null_rtv[1] = { nullptr };
+    ctx->PSSetShaderResources(0, 1, null_srv);
+    ctx->OMSetRenderTargets(1, null_rtv, nullptr);
+    blur_h_valid_ = true;
+    return true;
+}
+
+bool LiquidGlassShaderPass::prepare_blur_h_from_pixels(
+    ID3D11Device* d3d_device,
+    const uint8_t* src_pixels,
+    int src_w,
+    int src_h,
+    float center_blur_px,
+    bool src_is_rgba
+) {
+    if (!d3d_device || !src_pixels || src_w <= 0 || src_h <= 0) return false;
+    if (!ensure_source_texture(d3d_device, src_w, src_h)) return false;
+
+    winrt::com_ptr<ID3D11DeviceContext> ctx;
+    d3d_device->GetImmediateContext(ctx.put());
+    if (!ctx) return false;
+
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    if (SUCCEEDED(ctx->Map(src_tex_.get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
+        const size_t src_stride = static_cast<size_t>(src_w) * 4;
+        auto* dst = static_cast<uint8_t*>(mapped.pData);
+        for (int y = 0; y < src_h; ++y) {
+            std::memcpy(dst + static_cast<size_t>(y) * mapped.RowPitch, src_pixels + static_cast<size_t>(y) * src_stride, src_stride);
+        }
+        ctx->Unmap(src_tex_.get(), 0);
+    } else {
+        return false;
+    }
+
+    return prepare_blur_h_from_srv(d3d_device, src_srv_.get(), src_w, src_h, center_blur_px, src_is_rgba);
+}
+
+ID2D1Bitmap1* LiquidGlassShaderPass::render_to_d2d_bitmap(
+    ID3D11Device* d3d_device,
+    ID2D1DeviceContext* d2d_dc,
+    int px_w,
+    int px_h,
+    const RECT& scissor_px,
+    const LiquidGlassShaderParams& params
+) {
+    if (!d3d_device || !d2d_dc || !vs_ || !ps_ || !blur_h_valid_ || !blur_h_srv_ || blur_h_w_ <= 0 || blur_h_h_ <= 0) {
+        return nullptr;
+    }
+    if (!ensure_output_bitmap(d3d_device, d2d_dc, px_w, px_h)) {
+        return nullptr;
+    }
+
+    D3D11_RECT sc{};
+    sc.left = std::clamp(static_cast<LONG>(scissor_px.left), 0L, static_cast<LONG>(px_w));
+    sc.top = std::clamp(static_cast<LONG>(scissor_px.top), 0L, static_cast<LONG>(px_h));
+    sc.right = std::clamp(static_cast<LONG>(scissor_px.right), sc.left, static_cast<LONG>(px_w));
+    sc.bottom = std::clamp(static_cast<LONG>(scissor_px.bottom), sc.top, static_cast<LONG>(px_h));
+    if (sc.right <= sc.left || sc.bottom <= sc.top) {
+        return out_d2d_bmp_.get();
+    }
+
+    winrt::com_ptr<ID3D11DeviceContext> ctx;
+    d3d_device->GetImmediateContext(ctx.put());
+    if (!ctx) return nullptr;
+
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    if (SUCCEEDED(ctx->Map(cbuf_.get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
+        LiquidGlassCB cb{};
+        cb.surface_size[0] = params.surface_w_px;
+        cb.surface_size[1] = params.surface_h_px;
+        cb.body_origin[0] = params.body_left_px;
+        cb.body_origin[1] = params.body_top_px;
+        cb.body_size[0] = params.body_w_px;
+        cb.body_size[1] = params.body_h_px;
+        cb.radii[0] = params.corner_radius_px;
+        cb.radii[1] = params.ear_radius_px;
+        cb.pad_and_blur[0] = params.pad_left_px;
+        cb.pad_and_blur[1] = params.center_blur_px;
+        cb.pad_and_blur[2] = params.edge_refract_px;
+        cb.pad_and_blur[3] = params.rim_width_px;
+        cb.modes[0] = static_cast<float>(params.shape_mode);
+        cb.modes[1] = static_cast<float>(params.position_mode);
+        cb.modes[2] = params.is_light ? 1.0f : 0.0f;
+        cb.modes[3] = 0.0f; // blur_h_tex_ is already BGRA hardware order
+        cb.src_size[0] = static_cast<float>(blur_h_w_);
+        cb.src_size[1] = static_cast<float>(blur_h_h_);
+        cb.pad_extra[0] = params.pad_top_px;
+        cb.pad_extra[1] = 0.0f;
+        std::memcpy(mapped.pData, &cb, sizeof(cb));
+        ctx->Unmap(cbuf_.get(), 0);
+    }
+
+    ctx->IASetInputLayout(nullptr);
+    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ctx->VSSetShader(vs_.get(), nullptr, 0);
+    ctx->RSSetState(scissor_rasterizer_.get());
+    ctx->RSSetScissorRects(1, &sc);
+    ctx->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFFu);
+
+    ID3D11Buffer* cbs[1] = { cbuf_.get() };
+    ctx->PSSetConstantBuffers(0, 1, cbs);
+    ID3D11SamplerState* samps[1] = { sampler_.get() };
+    ctx->PSSetSamplers(0, 1, samps);
+
+    ID3D11RenderTargetView* rtvs[1] = { out_rtv_.get() };
+    ctx->OMSetRenderTargets(1, rtvs, nullptr);
+
+    D3D11_VIEWPORT vp{};
+    vp.Width = static_cast<float>(px_w);
+    vp.Height = static_cast<float>(px_h);
+    vp.MinDepth = 0.0f;
+    vp.MaxDepth = 1.0f;
+    ctx->RSSetViewports(1, &vp);
+
+    ctx->PSSetShader(ps_.get(), nullptr, 0);
+    ID3D11ShaderResourceView* srvs[1] = { blur_h_srv_.get() };
+    ctx->PSSetShaderResources(0, 1, srvs);
+    ctx->Draw(3, 0);
+
+    // Unbind RTV + SRV before D2D draws out_d2d_bmp_ on the same immediate context
+    ID3D11ShaderResourceView* null_srv[1] = { nullptr };
+    ID3D11RenderTargetView* null_rtv[1] = { nullptr };
+    ctx->PSSetShaderResources(0, 1, null_srv);
+    ctx->OMSetRenderTargets(1, null_rtv, nullptr);
+    ctx->RSSetState(rasterizer_.get());
+    return out_d2d_bmp_.get();
 }
 
 } // namespace gili

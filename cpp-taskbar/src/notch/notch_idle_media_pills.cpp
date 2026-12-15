@@ -141,7 +141,7 @@ void compute_idle_mode_dimensions(
     const NotchQuickCaptureState* quick_capture
 ) {
     bool is_island = (cfg.shape == NotchShape::Island);
-    float scale = (cfg.idle_size_preset == NotchSizePreset::Compact) ? 0.92f
+    float scale = (cfg.idle_size_preset == NotchSizePreset::Compact) ? 0.88f
         : (cfg.idle_size_preset == NotchSizePreset::Large ? 1.10f : 1.0f);
 
     switch (mode) {
@@ -189,7 +189,9 @@ void compute_idle_mode_dimensions(
                 float tw = 220.0f;
                 if (dwrite) {
                     std::string uname = notif.title;
-                    if (uname.size() >= 4 && (uname.rfind("Hi, ", 0) == 0 || uname.rfind("hi, ", 0) == 0)) {
+                    if (uname.size() >= 5 && (uname.rfind("Hai, ", 0) == 0 || uname.rfind("hai, ", 0) == 0)) {
+                        uname = uname.substr(5);
+                    } else if (uname.size() >= 4 && (uname.rfind("Hi, ", 0) == 0 || uname.rfind("hi, ", 0) == 0)) {
                         uname = uname.substr(4);
                     }
                     std::string sal = notif.body;
@@ -232,10 +234,10 @@ void compute_idle_mode_dimensions(
         }
         case NotchIdleMode::Compact: {
             bool is_side = is_side_center_notch_position(cfg.position);
-            out_w = is_side ? std::round(7.0f * scale) : std::round(52.0f * scale);
-            out_h = is_side ? std::round(52.0f * scale) : std::round(7.0f * scale);
-            out_rb = is_island ? (std::min(out_w, out_h) * 0.5f) : 4.0f;
-            out_re = (is_island || !cfg.ears_enabled) ? 0.0f : 3.5f;
+            out_w = is_side ? std::round(5.0f * scale) : std::round(54.0f * scale);
+            out_h = is_side ? std::round(54.0f * scale) : std::round(5.0f * scale);
+            out_rb = is_island ? (std::min(out_w, out_h) * 0.5f) : 3.0f;
+            out_re = (is_island || !cfg.ears_enabled) ? 0.0f : 3.0f;
             return;
         }
         case NotchIdleMode::PomoIdle: {
@@ -289,8 +291,8 @@ void compute_idle_mode_dimensions(
                 max_txt = std::max(cw, nw);
             }
 
-            out_w = std::clamp(std::ceil(max_txt + base_pad), 172.0f, kIdleLyricMaxPillW);
-            out_h = std::round((compact ? 42.0f : 46.0f) * (cfg.idle_size_preset == NotchSizePreset::Large ? 1.06f : 1.0f));
+            out_w = std::clamp(std::ceil(max_txt + base_pad + (idle.ai_thinking ? 20.0f : 0.0f)), 172.0f, kIdleLyricMaxPillW);
+            out_h = std::round((compact ? 40.0f : 46.0f) * (cfg.idle_size_preset == NotchSizePreset::Large ? 1.06f : 1.0f));
             out_rb = is_island ? (out_h * 0.5f) : 16.0f;
             out_re = (is_island || !cfg.ears_enabled) ? 0.0f : 14.0f;
             return;
@@ -302,7 +304,7 @@ void compute_idle_mode_dimensions(
                 float w2 = measure_dwrite_text_width(dwrite, utf8_to_wide_idle(media.artist), L"Segoe UI", 10.5f, DWRITE_FONT_WEIGHT_MEDIUM);
                 tw = std::clamp(std::ceil(std::max(w1, w2) + 88.0f), 170.0f, 296.0f);
             }
-            out_w = std::round(tw * (cfg.idle_size_preset == NotchSizePreset::Compact ? 0.96f : (cfg.idle_size_preset == NotchSizePreset::Large ? 1.08f : 1.0f)));
+            out_w = std::round(tw * (cfg.idle_size_preset == NotchSizePreset::Compact ? 0.90f : (cfg.idle_size_preset == NotchSizePreset::Large ? 1.08f : 1.0f))) + (idle.ai_thinking ? 20.0f : 0.0f);
             out_h = std::round(46.0f * scale);
             out_rb = is_island ? (out_h * 0.5f) : 16.0f;
             out_re = (is_island || !cfg.ears_enabled) ? 0.0f : 14.0f;
@@ -324,7 +326,9 @@ void draw_notch_media_idle_pill(
     const NotchMediaInteraction&,
     ID2D1Bitmap1* cover_bitmap,
     bool is_light,
-    float alpha
+    float alpha,
+    bool ai_thinking,
+    float ai_thinking_phase
 ) {
     if (!dc || !dwrite || alpha <= 0.02f) return;
     float cy = std::round((body_rect.top + body_rect.bottom) * 0.5f);
@@ -340,8 +344,9 @@ void draw_notch_media_idle_pill(
     );
     draw_rounded_cover_art(dc, art_rc, compact ? 7.0f : 9.0f, cover_bitmap, alpha);
 
+    float ai_reserve = ai_thinking ? 20.0f : 0.0f;
     float txt_l = art_rc.right + 9.0f;
-    float txt_r = body_rect.right - pad_x - 21.0f;
+    float txt_r = body_rect.right - pad_x - 21.0f - ai_reserve;
     if (txt_r > txt_l + 20.0f) {
         D2D1_COLOR_F fg = is_light ? D2D1::ColorF(0.11f, 0.11f, 0.12f, alpha) : D2D1::ColorF(1, 1, 1, 0.96f * alpha);
         D2D1_COLOR_F sub = is_light ? D2D1::ColorF(0.32f, 0.34f, 0.40f, alpha) : D2D1::ColorF(1, 1, 1, 0.56f * alpha);
@@ -351,6 +356,9 @@ void draw_notch_media_idle_pill(
             D2D1::RectF(txt_l, cy + 1.0f, txt_r, cy + 15.0f), sub, DWRITE_TEXT_ALIGNMENT_LEADING);
     }
 
+    if (ai_thinking) {
+        draw_idle_ai_thinking_spinner(dc, body_rect.right - pad_x - 29.0f, cy, ai_thinking_phase, is_light, alpha);
+    }
     draw_idle_visualizer_bars(dc, body_rect.right - pad_x, cy, media, is_light, alpha);
 }
 
@@ -364,7 +372,9 @@ void draw_notch_lyrics_idle_pill(
     const NotchIdleOverlayInteraction& ov_inter,
     ID2D1Bitmap1* cover_bitmap,
     bool is_light,
-    float alpha
+    float alpha,
+    bool ai_thinking,
+    float ai_thinking_phase
 ) {
     if (!dc || !dwrite || alpha <= 0.02f) return;
     float cy = std::round((body_rect.top + body_rect.bottom) * 0.5f);
@@ -381,12 +391,15 @@ void draw_notch_lyrics_idle_pill(
     );
     draw_rounded_cover_art(dc, art_rc, compact ? 7.0f : 8.0f, cover_bitmap, alpha);
 
-    // 2) Right Live Audio Visualizer
+    // 2) Right Live Audio Visualizer + optional background AI spinner
+    if (ai_thinking) {
+        draw_idle_ai_thinking_spinner(dc, body_rect.right - pad_x - 29.0f, cy, ai_thinking_phase, is_light, alpha);
+    }
     draw_idle_visualizer_bars(dc, body_rect.right - pad_x, cy, media, is_light, alpha);
 
     // 3) Center 2-line Synced Lyrics (1:1 IdleLyrics.tsx + WordFillLyricsLine.tsx)
     float txt_l = art_rc.right + 8.0f;
-    float txt_r = body_rect.right - pad_x - 21.0f;
+    float txt_r = body_rect.right - pad_x - 21.0f - (ai_thinking ? 20.0f : 0.0f);
     if (txt_r <= txt_l + 20.0f) return;
 
     // 1:1 IdleLyrics.tsx:233-253 loading pulse state
