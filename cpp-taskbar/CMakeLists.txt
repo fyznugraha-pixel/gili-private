@@ -123,6 +123,7 @@ add_library(gili_ui_runtime STATIC
     src/notch/notch_settings_color_picker.cpp
     src/notch/notch_settings_panel.cpp
     src/notch/notch_liquid_glass.cpp
+    src/notch/notch_backdrop_luma.cpp
     src/notch/notch_window.cpp
     src/widgets/core_widgets.cpp
     src/widgets/module_visuals.cpp

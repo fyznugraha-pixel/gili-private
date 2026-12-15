@@ -3423,8 +3423,33 @@ void NotchWindow::refresh_os_light_theme() {
 
 bool NotchWindow::resolve_is_light() const {
     if (cfg_.theme_mode == NotchThemeMode::Light) return true;
+    if (backdrop_luma_.is_bright()) return true;
     if (cfg_.theme_mode == NotchThemeMode::Dark) return false;
     return cached_os_light_theme_;
+}
+
+void NotchWindow::refresh_backdrop_luma() {
+    const bool translucent = cfg_.surface_mode != NotchSurfaceMode::Solid || cfg_.opacity < 0.96f;
+    const bool adapt = !demo_mode_ && translucent && cfg_.theme_mode != NotchThemeMode::Light
+        && hwnd_ && IsWindowVisible(hwnd_);
+    bool flipped = false;
+    if (!adapt) {
+        flipped = backdrop_luma_.clear();
+    } else {
+        const RECT body{
+            win_screen_x_ + static_cast<LONG>(std::floor(last_body_rect_.left * dpr_)),
+            win_screen_y_ + static_cast<LONG>(std::floor(last_body_rect_.top * dpr_)),
+            win_screen_x_ + static_cast<LONG>(std::ceil(last_body_rect_.right * dpr_)),
+            win_screen_y_ + static_cast<LONG>(std::ceil(last_body_rect_.bottom * dpr_))
+        };
+        const RECT bounds{ mon_.bounds.left, mon_.bounds.top, mon_.bounds.right, mon_.bounds.bottom };
+        if (body.right - body.left < 4 || bounds.right <= bounds.left) return;
+        flipped = backdrop_luma_.update(body, bounds);
+    }
+    if (flipped) {
+        has_cached_clip_ = false;
+        render_frame();
+    }
 }
 
 void NotchWindow::ensure_render_surfaces(int px_w, int px_h) {
@@ -3822,7 +3847,15 @@ void NotchWindow::render_frame() {
     pos_cfg.island_top_offset = std::max(0.0f, anim_inset_.position);
     if (pos_cfg.island_top_offset > 0.02f) pos_cfg.shape = NotchShape::Island;
     compute_notch_body_origin_in_canvas(pos_cfg, canvas_w_dip_, canvas_h_dip_, bw, bh, bx, by);
-    if (!anim_timer_active_) {
+    // Snap to physical pixels whenever the body geometry itself is settled. Keying this on the animation timer
+    // made every tab switch (content slide only) flip between snapped and fractional edges, which read as a shake.
+    const auto at_rest = [](const SpringValue& s) {
+        return std::abs(s.position - s.target) < 0.01f && std::abs(s.velocity) < 0.01f;
+    };
+    const bool body_geometry_settled = at_rest(anim_w_) && at_rest(anim_h_) && at_rest(anim_rb_)
+        && at_rest(anim_re_) && at_rest(anim_inset_) && at_rest(anim_expand_)
+        && at_rest(anim_compact_) && at_rest(anim_bottom_nav_) && at_rest(anim_drag_overlay_);
+    if (!anim_timer_active_ || body_geometry_settled) {
         bw = snap_notch_physical_pixel(bw, dpr_);
         bh = snap_notch_physical_pixel(bh, dpr_);
         bx = snap_notch_physical_pixel(bx, dpr_);
@@ -4524,6 +4557,10 @@ LRESULT NotchWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
                     && cfg_.surface_mode != NotchSurfaceMode::Solid
                     && cfg_.blur > 1.0f;
                 liquid_glass_.handle_capture_detect_tick(hwnd_, want);
+                if (++backdrop_luma_tick_ >= 3) {
+                    backdrop_luma_tick_ = 0;
+                    refresh_backdrop_luma();
+                }
                 return 0;
             }
             if (wp == kNotchClockTimerId) {

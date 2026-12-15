@@ -18,6 +18,28 @@ interface ChangelogEntry {
 
 const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "5.4.3",
+    date: "16 Dec 2026",
+    highlights: [
+      {
+        icon: <Eye size={14} />,
+        titleId: "Notch Otomatis Berteks Gelap di Atas Aplikasi Terang",
+        titleEn: "Notch Automatically Switches to Dark Text Over Bright Apps",
+        descId: "Saat Notch transparan (mode Glass atau Clear) berada di atas aplikasi berlatar putih atau terang, tampilannya kini otomatis beralih ke palet terang dengan teks gelap sehingga notifikasi, pill idle, dan semua tab tetap terbaca jelas. Notch kembali ke tampilan gelap saat latar menggelap. Mode Solid dan tema Light manual tidak berubah.",
+        descEn: "When a translucent Notch (Glass or Clear) sits over a white or bright app, it now switches to a light palette with dark text so notifications, idle pills, and every tab stay readable. It returns to the dark look once the backdrop darkens. Solid mode and a manually selected Light theme are unchanged.",
+        badge: "new",
+      },
+      {
+        icon: <Zap size={14} />,
+        titleId: "Perbaikan Notch Bergetar Tipis Saat Pindah Tab",
+        titleEn: "Fix Subtle Notch Shake When Switching Tabs",
+        descId: "Memperbaiki getaran halus pada tepi Notch ketika berpindah antar tab. Posisi dan ukuran Notch kini tetap rata ke piksel fisik selama transisi konten, sehingga tidak ada lagi pergeseran setengah piksel di awal dan akhir animasi.",
+        descEn: "Fixes a faint edge shake on the Notch while switching tabs. The Notch body now stays aligned to physical pixels throughout the content transition, removing the half-pixel shift at the start and end of the animation.",
+        badge: "fix",
+      },
+    ],
+  },
+  {
     version: "5.4.2",
     date: "15 Dec 2026",
     highlights: [

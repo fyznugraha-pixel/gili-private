@@ -3,6 +3,7 @@
 #include "anim/easing.h"
 #include "ipc/protocol.h"
 #include "notch/notch_ai_chat_panel.h"
+#include "notch/notch_backdrop_luma.h"
 #include "notch/notch_clipboard_panel.h"
 #include "notch/notch_control_panel.h"
 #include "notch/notch_drop_target.h"
@@ -210,6 +211,9 @@ private:
     bool has_received_initial_config_ = false;
     bool pending_initial_reveal_ = false;
     bool cached_os_light_theme_ = false;
+    NotchBackdropLuma backdrop_luma_;
+    int backdrop_luma_tick_ = 0;
+    void refresh_backdrop_luma();
     int dock_edge_inset_px_ = 0;
 
     HINSTANCE hinst_ = nullptr;
