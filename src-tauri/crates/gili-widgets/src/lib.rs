@@ -204,7 +204,13 @@ impl DesktopWidgetEngine {
         d2d_host::wake_host_thread();
         if let Ok(mut slot) = self.host_thread.lock() {
             if let Some(handle) = slot.take() {
-                let _ = handle.join();
+                let deadline = std::time::Instant::now() + std::time::Duration::from_millis(800);
+                while !handle.is_finished() && std::time::Instant::now() < deadline {
+                    std::thread::sleep(std::time::Duration::from_millis(15));
+                }
+                if handle.is_finished() {
+                    let _ = handle.join();
+                }
             }
         }
     }

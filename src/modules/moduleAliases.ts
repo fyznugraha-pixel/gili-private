@@ -32,6 +32,8 @@ export const MODULE_ID_ALIASES: Record<string, string> = {
 
 // Built-in core taskbar slots are handled separately from catalog add-ons
 export const BUILTIN_MODULE_ID_SET = new Set([
+  "start",
+  "search",
   "startSearch",
   "pinnedApps",
   "runningApps",

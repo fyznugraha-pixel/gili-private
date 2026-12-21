@@ -8,9 +8,12 @@
 #include <winrt/base.h>
 
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace gili {
+
+struct SharedDxgiOutput;
 
 // Zero-copy GPU desktop backdrop capture using DXGI 1.2 Output Duplication.
 // Copies only the small dock region inside VRAM into a D3D11 ShaderResourceView.
@@ -21,6 +24,11 @@ public:
 
     bool initialize(ID3D11Device* d3d_device, const RectI& monitor_bounds);
     void shutdown();
+
+    // Invalidate all pooled DXGI output duplications (e.g. on WM_DISPLAYCHANGE or D3D device loss)
+    // and optionally pause DXGI re-initialization for cooldown_ms while Windows settles display mode.
+    static void invalidate_all_shared_dxgi(UINT cooldown_ms = 0);
+    static bool is_dxgi_in_cooldown();
 
     // Captures [screen_x..screen_x+w, screen_y..screen_y+h] on GPU.
     // Returns true if srv() holds a valid frame; out_changed is true only when desktop pixels updated.
@@ -33,9 +41,10 @@ public:
         bool& out_changed
     );
 
-    bool is_ready() const { return duplication_ != nullptr || gdi_fallback_ready_; }
+    // True only while a live DXGI duplication (or the GDI fallback) can actually serve frames.
+    bool is_ready() const;
     bool has_valid_frame() const { return (has_frame_ && crop_srv_ != nullptr) || (has_gdi_frame_ && !gdi_pixels_.empty()); }
-    bool is_using_gdi_fallback() const { return duplication_ == nullptr && gdi_fallback_ready_; }
+    bool is_using_gdi_fallback() const;
     ID3D11ShaderResourceView* srv() const { return crop_srv_.get(); }
     const std::vector<uint8_t>& gdi_pixels() const { return gdi_pixels_; }
     int frame_width() const { return crop_w_; }
@@ -48,7 +57,8 @@ public:
     float sample_average_luma(ID3D11Device* d3d_device);
 
 private:
-    winrt::com_ptr<IDXGIOutputDuplication> duplication_;
+    std::shared_ptr<SharedDxgiOutput> shared_dupl_;
+    uint64_t last_seen_seq_ = 0;
     winrt::com_ptr<ID3D11Texture2D> crop_tex_;
     winrt::com_ptr<ID3D11ShaderResourceView> crop_srv_;
     winrt::com_ptr<ID3D11Texture2D> luma_staging_tex_[2];
@@ -68,6 +78,10 @@ private:
     std::vector<uint8_t> gdi_pixels_;
 
     RectI output_bounds_{};
+    RectI requested_bounds_{};
+    bool dxgi_retry_pending_ = false;
+    int dxgi_retry_attempts_ = 0;
+    ULONGLONG next_dxgi_retry_ms_ = 0;
     int crop_screen_x_ = 0;
     int crop_screen_y_ = 0;
     int crop_w_ = 0;
@@ -76,6 +90,7 @@ private:
     bool has_frame_ = false;
     int32_t last_hr_ = 0;
 
+    bool try_init_dxgi(ID3D11Device* d3d_device, const RectI& monitor_bounds, bool& out_can_fallback, bool& out_transient);
     bool ensure_crop_texture(ID3D11Device* d3d_device, int w, int h, DXGI_FORMAT fmt);
     bool ensure_gdi_dib(int w, int h);
     void free_gdi_dib();

@@ -193,7 +193,8 @@ void DockWindow::apply_config(const NavbarConfig& cfg) {
     cfg_ = cfg;
     if (cfg_.modules.empty()) {
         cfg_.modules = {
-            { "startSearch", 1, true, "compact", "" },
+            { "start", 1, true, "compact", "" },
+            { "search", 1, true, "compact", "" },
             { "pinnedApps", 2, true, "compact", "" },
             { "runningApps", 2, true, "compact", "" },
             { "hiddenTray", 3, true, "compact", "" },
@@ -211,6 +212,11 @@ void DockWindow::apply_config(const NavbarConfig& cfg) {
     interaction_.app_mag_anim.clear();
     update_visibility_targets();
     poll_auto_hide_state();
+    if (hwnd_) {
+        const bool need_fast_clock = clock_style_uses_seconds(cfg_.clock_style)
+            && (!cfg_.is_vertical() || cfg_.clock_style == ClockDisplayStyle::AnalogOnly);
+        SetTimer(hwnd_, kClockTimerId, need_fast_clock ? 250u : 1000u, nullptr);
+    }
     recompute_geometry_and_render();
     update_window_hit_region(true);
 }
@@ -246,12 +252,14 @@ void DockWindow::apply_apps(std::vector<DockAppItem> apps) {
             hide_preview_and_notify();
         }
     }
-    float prev_w = body_w_css_;
-    float prev_h = body_h_css_;
+    const DockLayoutResult prev_target = target_layout_;
+    const DockLayoutResult prev_rendered = layout_;
     recompute_layout();
-    if (std::abs(layout_.body_w_css - prev_w) > 0.5f || std::abs(layout_.body_h_css - prev_h) > 0.5f) {
+    if (!DockLayoutMorph::layouts_equal(prev_target, target_layout_)) {
+        target_layout_ = prev_target;
+        layout_ = prev_rendered;
         recompute_geometry_and_render();
-    } else {
+    } else if (!layout_morph_.active) {
         redraw_content();
     }
 }
@@ -283,12 +291,14 @@ void DockWindow::apply_modules(const std::vector<ModuleSnapshot>& modules) {
         module_snapshots_[canonicalize_catalog_module_id(s.id)] = s;
     }
     interaction_.module_snapshots = &module_snapshots_;
-    float prev_w = body_w_css_;
-    float prev_h = body_h_css_;
+    const DockLayoutResult prev_target = target_layout_;
+    const DockLayoutResult prev_rendered = layout_;
     recompute_layout();
-    if (std::abs(layout_.body_w_css - prev_w) > 0.5f || std::abs(layout_.body_h_css - prev_h) > 0.5f) {
+    if (!DockLayoutMorph::layouts_equal(prev_target, target_layout_)) {
+        target_layout_ = prev_target;
+        layout_ = prev_rendered;
         recompute_geometry_and_render();
-    } else {
+    } else if (!layout_morph_.active) {
         redraw_content();
     }
 }
@@ -537,9 +547,13 @@ bool DockWindow::probe_monitor_fullscreen() const {
         }
         wchar_t cls[64]{};
         GetClassNameW(w, cls, 64);
-        if (wcscmp(cls, L"Progman") == 0
-            || wcscmp(cls, L"WorkerW") == 0
-            || wcscmp(cls, L"Shell_TrayWnd") == 0
+        if (wcscmp(cls, L"Progman") == 0 || wcscmp(cls, L"WorkerW") == 0) {
+            if (FindWindowExW(w, nullptr, L"SHELLDLL_DefView", nullptr) != nullptr) {
+                return FALSE;
+            }
+            return TRUE;
+        }
+        if (wcscmp(cls, L"Shell_TrayWnd") == 0
             || wcscmp(cls, L"Shell_SecondaryTrayWnd") == 0
             || wcscmp(cls, L"Windows.UI.Core.CoreWindow") == 0
             || wcscmp(cls, L"EdgeUiInputTopWndClass") == 0
@@ -622,8 +636,8 @@ void DockWindow::poll_auto_hide_state() {
     const LONG ear_pad_px = (cfg_.shape == DockShape::Anchored && last_metrics_.re > 0.5f)
         ? static_cast<LONG>(std::ceil(last_metrics_.re * dpr))
         : 0;
-    const LONG bar_l = win_screen_x_ + surface_base_ox_px_ + static_cast<LONG>(std::floor(last_metrics_.body_left * dpr));
-    const LONG bar_t = win_screen_y_ + surface_base_oy_px_ + static_cast<LONG>(std::floor(last_metrics_.body_top * dpr));
+    const LONG bar_l = win_screen_x_ + surface_base_ox_px_ + static_cast<LONG>(std::floor((last_metrics_.body_left + morph_inset_x_css_) * dpr));
+    const LONG bar_t = win_screen_y_ + surface_base_oy_px_ + static_cast<LONG>(std::floor((last_metrics_.body_top + morph_inset_y_css_) * dpr));
     const LONG bar_r = bar_l + static_cast<LONG>(std::ceil(body_w_css_ * dpr));
     const LONG bar_b = bar_t + static_cast<LONG>(std::ceil(body_h_css_ * dpr));
 
@@ -656,13 +670,17 @@ void DockWindow::poll_auto_hide_state() {
 
     bool overlapping = false;
     if (cfg_.auto_hide_mode == AutoHideMode::Normal) {
+        POINT mon_pt{ (mb.left + mb.right) / 2, (mb.top + mb.bottom) / 2 };
+        HMONITOR self_mon = MonitorFromPoint(mon_pt, MONITOR_DEFAULTTONEAREST);
         struct OverlapProbe {
             DWORD self_pid;
+            HMONITOR self_mon;
             RECT mon_rect;
             RECT bar_rect;
             bool overlapping;
         } oprobe{
             GetCurrentProcessId(),
+            self_mon,
             RECT{ mb.left, mb.top, mb.right, mb.bottom },
             RECT{ bar_l, bar_t, bar_r, bar_b },
             false
@@ -674,7 +692,9 @@ void DockWindow::poll_auto_hide_state() {
             GetWindowThreadProcessId(w, &pid);
             if (pid == p->self_pid) return TRUE;
             LONG_PTR ex = GetWindowLongPtrW(w, GWL_EXSTYLE);
-            if (ex & WS_EX_TOOLWINDOW) return TRUE;
+            if ((ex & WS_EX_TOOLWINDOW) != 0) return TRUE;
+            if ((ex & WS_EX_NOACTIVATE) != 0) return TRUE;
+            if (((ex & WS_EX_TRANSPARENT) != 0) && ((ex & WS_EX_LAYERED) != 0)) return TRUE;
 
             DWORD cloaked = 0;
             if (SUCCEEDED(DwmGetWindowAttribute(w, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked != 0) {
@@ -683,12 +703,19 @@ void DockWindow::poll_auto_hide_state() {
 
             wchar_t cls[64]{};
             GetClassNameW(w, cls, 64);
-            if (wcscmp(cls, L"Progman") == 0
-                || wcscmp(cls, L"WorkerW") == 0
-                || wcscmp(cls, L"Shell_TrayWnd") == 0
+            if (wcscmp(cls, L"Progman") == 0 || wcscmp(cls, L"WorkerW") == 0) {
+                // Stop scanning once we reach the desktop host in Z-order (e.g. raised during Win+D Show Desktop)
+                if (FindWindowExW(w, nullptr, L"SHELLDLL_DefView", nullptr) != nullptr) {
+                    return FALSE;
+                }
+                return TRUE;
+            }
+            if (wcscmp(cls, L"Shell_TrayWnd") == 0
                 || wcscmp(cls, L"Shell_SecondaryTrayWnd") == 0
                 || wcscmp(cls, L"Windows.UI.Core.CoreWindow") == 0
-                || wcscmp(cls, L"EdgeUiInputTopWndClass") == 0) {
+                || wcscmp(cls, L"EdgeUiInputTopWndClass") == 0
+                || wcscmp(cls, L"ControlCenterWindow") == 0
+                || wcscmp(cls, L"XamlExplorerHostIslandWindow") == 0) {
                 return TRUE;
             }
 
@@ -700,9 +727,11 @@ void DockWindow::poll_auto_hide_state() {
 
             RECT mon_inter{};
             if (!IntersectRect(&mon_inter, &wr, &p->mon_rect)) return TRUE;
+            if ((mon_inter.right - mon_inter.left) < 120 || (mon_inter.bottom - mon_inter.top) < 80) return TRUE;
 
             RECT bar_inter{};
-            if (IsZoomed(w) || IntersectRect(&bar_inter, &wr, &p->bar_rect)) {
+            const bool zoomed_on_this_mon = IsZoomed(w) && (MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST) == p->self_mon);
+            if (zoomed_on_this_mon || IntersectRect(&bar_inter, &wr, &p->bar_rect)) {
                 p->overlapping = true;
                 return FALSE;
             }
@@ -761,7 +790,7 @@ void DockWindow::update_visibility_targets() {
         set_capture_timer_interval(capture_.is_using_gdi_fallback() ? 16u : 8u);
     }
 
-    if (slide_anim_.active || fullscreen_opacity_anim_.active || pill_spring_active_ || mag_anim_active_) {
+    if (slide_anim_.active || fullscreen_opacity_anim_.active || pill_spring_active_ || mag_anim_active_ || layout_morph_.active) {
         start_anim_timer();
     } else {
         apply_current_transform();
@@ -806,6 +835,82 @@ void DockWindow::step_animations() {
     }
 
     bool need_redraw = l_was_active;
+    if (layout_morph_.active) {
+        const float dpr = std::max(1.0f, monitor_.dpi_scale);
+        const float prev_canvas_w = stable_canvas_w_css_;
+        const float prev_canvas_h = stable_canvas_h_css_;
+        bool still_morphing = layout_morph_.step(
+            dt_ms,
+            target_layout_,
+            cfg_.position,
+            dpr,
+            layout_,
+            is_dragging_app_ ? interaction_.dragging_app_index : -1,
+            is_dragging_mod_ ? interaction_.dragging_module_slot : -1
+        );
+        body_w_css_ = layout_.body_w_css;
+        body_h_css_ = layout_.body_h_css;
+
+        if (!still_morphing) {
+            // Check if the completed morph needs to shrink stable_canvas (e.g. thickness decrease or >340px shrink).
+            // If so, run a full geometry + HWND + DComp re-sync; otherwise keep the SAME stable canvas (zero jump!).
+            update_stable_canvas_and_inset(body_w_css_, body_h_css_, body_w_css_, body_h_css_, false);
+            const bool canvas_resized = (std::abs(stable_canvas_w_css_ - prev_canvas_w) > 0.5f)
+                || (std::abs(stable_canvas_h_css_ - prev_canvas_h) > 0.5f);
+            if (canvas_resized) {
+                recompute_geometry_and_render(true);
+            } else {
+                float ox = 0.0f, oy = 0.0f;
+                current_slide_offset_px(ox, oy);
+                const float slide_t = slide_anim_.current_val;
+                float slide_opacity = (slide_t >= 0.995f) ? 0.0f : std::clamp(1.0f - slide_t * slide_t * slide_t * 0.85f, 0.0f, 1.0f);
+                float opacity = slide_opacity * fullscreen_opacity_anim_.current_val;
+                if (surface_.is_optical_shader_active()) {
+                    redraw_content();
+                    if (capture_safe_active_) tick_capture_safe_compositor(true);
+                    else tick_optical_capture(true);
+                } else {
+                    surface_.render(
+                        shared_, cfg_, body_w_css_, body_h_css_, dpr, ox, oy, opacity,
+                        layout_, apps_, telemetry_, interaction_, false,
+                        effective_light_blend(false)
+                    );
+                }
+                update_window_hit_region(true);
+            }
+            need_redraw = false;
+            if (callbacks_.on_bounds_changed) {
+                callbacks_.on_bounds_changed(body_w_css_, body_h_css_);
+            }
+        } else {
+            update_stable_canvas_and_inset(body_w_css_, body_h_css_, body_w_css_, body_h_css_, false);
+
+            float ox = 0.0f, oy = 0.0f;
+            current_slide_offset_px(ox, oy);
+            const float slide_t = slide_anim_.current_val;
+            float slide_opacity = (slide_t >= 0.995f) ? 0.0f : std::clamp(1.0f - slide_t * slide_t * slide_t * 0.85f, 0.0f, 1.0f);
+            float opacity = slide_opacity * fullscreen_opacity_anim_.current_val;
+
+            if (surface_.is_optical_shader_active()) {
+                // Submit D2D content immediately before HLSL SwapChain present so both stay lockstep with zero 1-frame phase jitter
+                redraw_content();
+                if (capture_safe_active_) {
+                    tick_capture_safe_compositor(true);
+                } else {
+                    tick_optical_capture(true);
+                }
+                need_redraw = false;
+            } else {
+                surface_.render(
+                    shared_, cfg_, body_w_css_, body_h_css_, dpr, ox, oy, opacity,
+                    layout_, apps_, telemetry_, interaction_, false,
+                    effective_light_blend(false)
+                );
+                need_redraw = false;
+            }
+        }
+    }
+
     if (pill_spring_active_) {
         bool px = pill_x_.step(dt_sec, kHoverPillSpring);
         bool py = pill_y_.step(dt_sec, kHoverPillSpring);
@@ -859,7 +964,7 @@ void DockWindow::step_animations() {
         redraw_content();
     }
 
-    if (!s_active && !f_active && !l_active && !pill_spring_active_ && !mag_anim_active_) {
+    if (!s_active && !f_active && !l_active && !pill_spring_active_ && !mag_anim_active_ && !layout_morph_.active) {
         stop_anim_timer();
     }
 }
@@ -917,7 +1022,90 @@ void DockWindow::recompute_layout() {
     const float mon_w_css = static_cast<float>(monitor_.bounds.width()) / dpr;
     const float mon_h_css = static_cast<float>(monitor_.bounds.height()) / dpr;
     interaction_.module_snapshots = &module_snapshots_;
-    layout_ = compute_dock_layout(cfg_, apps_, telemetry_, mon_w_css, mon_h_css, &module_snapshots_);
+    target_layout_ = compute_dock_layout(cfg_, apps_, telemetry_, mon_w_css, mon_h_css, &module_snapshots_);
+    if (!layout_morph_.active) {
+        layout_ = target_layout_;
+    }
+}
+
+void DockWindow::update_stable_canvas_and_inset(
+    float cur_w,
+    float cur_h,
+    float req_w,
+    float req_h,
+    bool force_reset
+) {
+    const float dpr = std::max(1.0f, monitor_.dpi_scale);
+    const float mon_w_css = static_cast<float>(monitor_.bounds.width()) / dpr;
+    const float mon_h_css = static_cast<float>(monitor_.bounds.height()) / dpr;
+    const float ear_r = compute_ear_radius(cfg_);
+    const float max_body_w = std::max(180.0f, mon_w_css - ear_r * 2.0f);
+    const float max_body_h = std::max(180.0f, mon_h_css - ear_r * 2.0f);
+
+    if (cfg_.shape == DockShape::FullWidth) {
+        stable_canvas_w_css_ = cur_w;
+        stable_canvas_h_css_ = cur_h;
+        morph_inset_x_css_ = 0.0f;
+        morph_inset_y_css_ = 0.0f;
+        surface_.clear_morph_canvas();
+        return;
+    }
+
+    const bool is_vert = cfg_.is_vertical();
+    if (!is_vert) {
+        const float need_w = std::min(max_body_w, std::max(cur_w, req_w));
+        const bool need_grow = (stable_canvas_w_css_ < need_w - 0.5f);
+        const bool exceeds_monitor = (stable_canvas_w_css_ > max_body_w + 0.5f);
+        const bool too_huge = (!layout_morph_.active && stable_canvas_w_css_ > need_w + 340.0f);
+        if (force_reset || stable_canvas_w_css_ <= 0.0f || need_grow || exceeds_monitor || too_huge) {
+            // Allocate generous 160px headroom bucketed to 64px so Pill <-> Icon morphs NEVER reallocate surface/SwapChain
+            float bucketed = std::ceil((need_w + 160.0f) / 64.0f) * 64.0f;
+            stable_canvas_w_css_ = std::min(max_body_w, std::max(need_w, bucketed));
+        }
+        const float need_h = std::max(cur_h, req_h);
+        if (force_reset || stable_canvas_h_css_ < need_h - 0.5f || (!layout_morph_.active && stable_canvas_h_css_ > need_h + 0.5f)) {
+            stable_canvas_h_css_ = need_h;
+        }
+    } else {
+        const float need_h = std::min(max_body_h, std::max(cur_h, req_h));
+        const bool need_grow = (stable_canvas_h_css_ < need_h - 0.5f);
+        const bool exceeds_monitor = (stable_canvas_h_css_ > max_body_h + 0.5f);
+        const bool too_huge = (!layout_morph_.active && stable_canvas_h_css_ > need_h + 340.0f);
+        if (force_reset || stable_canvas_h_css_ <= 0.0f || need_grow || exceeds_monitor || too_huge) {
+            float bucketed = std::ceil((need_h + 160.0f) / 64.0f) * 64.0f;
+            stable_canvas_h_css_ = std::min(max_body_h, std::max(need_h, bucketed));
+        }
+        const float need_w = std::max(cur_w, req_w);
+        if (force_reset || stable_canvas_w_css_ < need_w - 0.5f || (!layout_morph_.active && stable_canvas_w_css_ > need_w + 0.5f)) {
+            stable_canvas_w_css_ = need_w;
+        }
+    }
+
+    const float dw = std::max(0.0f, stable_canvas_w_css_ - cur_w);
+    const float dh = std::max(0.0f, stable_canvas_h_css_ - cur_h);
+    float raw_ix = 0.0f;
+    float raw_iy = 0.0f;
+    switch (cfg_.position) {
+        case DockPosition::Bottom:
+            raw_ix = dw * 0.5f;
+            raw_iy = dh;
+            break;
+        case DockPosition::Top:
+            raw_ix = dw * 0.5f;
+            raw_iy = 0.0f;
+            break;
+        case DockPosition::Left:
+            raw_ix = 0.0f;
+            raw_iy = dh * 0.5f;
+            break;
+        case DockPosition::Right:
+            raw_ix = dw;
+            raw_iy = dh * 0.5f;
+            break;
+    }
+    morph_inset_x_css_ = std::round(raw_ix * dpr) / dpr;
+    morph_inset_y_css_ = std::round(raw_iy * dpr) / dpr;
+    surface_.set_morph_canvas(stable_canvas_w_css_, stable_canvas_h_css_, morph_inset_x_css_, morph_inset_y_css_);
 }
 
 float DockWindow::effective_light_blend(bool optical_active) const {
@@ -1024,15 +1212,17 @@ void DockWindow::tick_capture_safe_compositor(bool force_redraw) {
     float slide_ox = 0.0f;
     float slide_oy = 0.0f;
     current_slide_offset_px(slide_ox, slide_oy);
-    const int min_x = std::min(win_screen_x_, static_cast<int>(std::floor(static_cast<float>(win_screen_x_) + slide_ox)));
-    const int min_y = std::min(win_screen_y_, static_cast<int>(std::floor(static_cast<float>(win_screen_y_) + slide_oy)));
-    const int max_x = std::max(win_screen_x_, static_cast<int>(std::ceil(static_cast<float>(win_screen_x_) + slide_ox)));
-    const int max_y = std::max(win_screen_y_, static_cast<int>(std::ceil(static_cast<float>(win_screen_y_) + slide_oy)));
+    const float vis_x = static_cast<float>(win_screen_x_) + slide_ox;
+    const float vis_y = static_cast<float>(win_screen_y_) + slide_oy;
+    const int vis_l = static_cast<int>(std::floor(vis_x));
+    const int vis_t = static_cast<int>(std::floor(vis_y));
+    const int vis_r = static_cast<int>(std::ceil(vis_x)) + px_w;
+    const int vis_b = static_cast<int>(std::ceil(vis_y)) + px_h;
 
-    const int cap_left = std::clamp(min_x - pad_px, v_left, v_right - 1);
-    const int cap_top = std::clamp(min_y - pad_px, v_top, v_bottom - 1);
-    const int cap_right = std::clamp(max_x + px_w + pad_px, cap_left + 1, v_right);
-    const int cap_bottom = std::clamp(max_y + px_h + pad_px, cap_top + 1, v_bottom);
+    const int cap_left = std::clamp(vis_l - pad_px, v_left, v_right - 1);
+    const int cap_top = std::clamp(vis_t - pad_px, v_top, v_bottom - 1);
+    const int cap_right = std::clamp(vis_r + pad_px, cap_left + 1, v_right);
+    const int cap_bottom = std::clamp(vis_b + pad_px, cap_top + 1, v_bottom);
     const int cap_w = cap_right - cap_left;
     const int cap_h = cap_bottom - cap_top;
 
@@ -1104,34 +1294,42 @@ void DockWindow::update_window_hit_region(bool force) {
         return;
     }
 
-    const bool want_expanded = hovered_ || mag_anim_active_ || is_dragging_app_ || is_dragging_mod_;
+    const bool want_expanded = hovered_ || mag_anim_active_ || is_dragging_app_ || is_dragging_mod_ || layout_morph_.active;
     if (!force && !sliding_region_unclipped_ && want_expanded == headroom_region_expanded_) return;
     sliding_region_unclipped_ = false;
     headroom_region_expanded_ = want_expanded;
 
     const float dpr = std::max(1.0f, monitor_.dpi_scale);
     if (want_expanded) {
-        // Cover the full surface (including hover/magnify headroom) while keeping the floating edge gap click-through
+        // Expand cross-axis headroom for magnification pop while keeping the main axis tight to the dock body
+        // (or full surface while morphing) so empty morph_inset padding beside the dock stays 100% click-through.
         const int surf_w_px = std::max(1, static_cast<int>(std::round(surface_w_css_ * dpr)));
         const int surf_h_px = std::max(1, static_cast<int>(std::round(surface_h_css_ * dpr)));
-        HRGN rgn = CreateRectRgn(
-            surface_base_ox_px_,
-            surface_base_oy_px_,
-            surface_base_ox_px_ + surf_w_px,
-            surface_base_oy_px_ + surf_h_px
-        );
+        int r_l = surface_base_ox_px_;
+        int r_t = surface_base_oy_px_;
+        int r_r = surface_base_ox_px_ + surf_w_px;
+        int r_b = surface_base_oy_px_ + surf_h_px;
+        if (!layout_morph_.active && !is_dragging_app_ && !is_dragging_mod_) {
+            const float ear_pad = (cfg_.shape == DockShape::Anchored) ? last_metrics_.re : 0.0f;
+            if (!cfg_.is_vertical()) {
+                r_l = surface_base_ox_px_ + static_cast<int>(std::floor((last_metrics_.body_left + morph_inset_x_css_ - ear_pad - 2.0f) * dpr));
+                r_r = surface_base_ox_px_ + static_cast<int>(std::ceil((last_metrics_.body_left + morph_inset_x_css_ + body_w_css_ + ear_pad + 2.0f) * dpr));
+            } else {
+                r_t = surface_base_oy_px_ + static_cast<int>(std::floor((last_metrics_.body_top + morph_inset_y_css_ - ear_pad - 2.0f) * dpr));
+                r_b = surface_base_oy_px_ + static_cast<int>(std::ceil((last_metrics_.body_top + morph_inset_y_css_ + body_h_css_ + ear_pad + 2.0f) * dpr));
+            }
+        }
+        HRGN rgn = CreateRectRgn(r_l, r_t, std::max(r_l + 1, r_r), std::max(r_t + 1, r_b));
         if (rgn && !SetWindowRgn(hwnd_, rgn, FALSE)) {
             DeleteObject(rgn);
         }
         return;
     }
 
-    const int surf_w_px = std::max(1, static_cast<int>(std::round(surface_w_css_ * dpr)));
-    const int surf_h_px = std::max(1, static_cast<int>(std::round(surface_h_css_ * dpr)));
-    const int r_l = surface_base_ox_px_ + static_cast<int>(std::floor(last_metrics_.body_left * dpr));
-    const int r_t = surface_base_oy_px_ + static_cast<int>(std::floor(last_metrics_.body_top * dpr));
-    const int r_r = surface_base_ox_px_ + static_cast<int>(std::ceil((last_metrics_.body_left + body_w_css_) * dpr));
-    const int r_b = surface_base_oy_px_ + static_cast<int>(std::ceil((last_metrics_.body_top + body_h_css_) * dpr));
+    const int r_l = surface_base_ox_px_ + static_cast<int>(std::floor((last_metrics_.body_left + morph_inset_x_css_) * dpr));
+    const int r_t = surface_base_oy_px_ + static_cast<int>(std::floor((last_metrics_.body_top + morph_inset_y_css_) * dpr));
+    const int r_r = surface_base_ox_px_ + static_cast<int>(std::ceil((last_metrics_.body_left + morph_inset_x_css_ + body_w_css_) * dpr));
+    const int r_b = surface_base_oy_px_ + static_cast<int>(std::ceil((last_metrics_.body_top + morph_inset_y_css_ + body_h_css_) * dpr));
     HRGN rgn = CreateRectRgn(r_l, r_t, std::max(r_l + 1, r_r), std::max(r_t + 1, r_b));
     // Preserve Anchored concave ears in the non-hovered window region while subtracting the transparent outer quarter-circles
     // so DComp never clips the concave tips yet transparent desktop space outside the curves stays click-through.
@@ -1149,9 +1347,9 @@ void DockWindow::update_window_hit_region(bool force) {
         switch (cfg_.position) {
             case DockPosition::Bottom:
                 ear_rgn = CreateRectRgn(
-                    surface_base_ox_px_,
+                    r_l - re_px,
                     std::max(r_t, r_b - re_px - 1),
-                    surface_base_ox_px_ + surf_w_px,
+                    r_r + re_px,
                     r_b
                 );
                 if (ear_rgn) {
@@ -1161,9 +1359,9 @@ void DockWindow::update_window_hit_region(bool force) {
                 break;
             case DockPosition::Top:
                 ear_rgn = CreateRectRgn(
-                    surface_base_ox_px_,
+                    r_l - re_px,
                     r_t,
-                    surface_base_ox_px_ + surf_w_px,
+                    r_r + re_px,
                     std::min(r_b, r_t + re_px + 1)
                 );
                 if (ear_rgn) {
@@ -1174,9 +1372,9 @@ void DockWindow::update_window_hit_region(bool force) {
             case DockPosition::Left:
                 ear_rgn = CreateRectRgn(
                     r_l,
-                    surface_base_oy_px_,
+                    r_t - re_px,
                     std::min(r_r, r_l + re_px + 1),
-                    surface_base_oy_px_ + surf_h_px
+                    r_b + re_px
                 );
                 if (ear_rgn) {
                     diff_circle(ear_rgn, r_l + re_px, r_t - re_px, cut_r);
@@ -1186,9 +1384,9 @@ void DockWindow::update_window_hit_region(bool force) {
             case DockPosition::Right:
                 ear_rgn = CreateRectRgn(
                     std::max(r_l, r_r - re_px - 1),
-                    surface_base_oy_px_,
+                    r_t - re_px,
                     r_r,
-                    surface_base_oy_px_ + surf_h_px
+                    r_b + re_px
                 );
                 if (ear_rgn) {
                     diff_circle(ear_rgn, r_r - re_px, r_t - re_px, cut_r);
@@ -1337,21 +1535,66 @@ void DockWindow::update_appbar_reservation() {
     appbar_rect_ = abd.rc;
 }
 
-void DockWindow::recompute_geometry_and_render() {
+void DockWindow::recompute_geometry_and_render(bool defer_appbar_sync) {
     if (!hwnd_) return;
-    update_appbar_reservation();
 
-    recompute_layout();
+    const DockLayoutResult prev_target = target_layout_;
+    const DockLayoutResult prev_rendered = layout_;
     const float prev_w = body_w_css_;
     const float prev_h = body_h_css_;
-    body_w_css_ = layout_.body_w_css;
-    body_h_css_ = layout_.body_h_css;
+    recompute_layout();
+
+    const bool pos_or_shape_changed = (cfg_.position != last_morph_pos_) || (cfg_.shape != last_morph_shape_);
+    const bool fullwidth_dims_changed = (cfg_.shape == DockShape::FullWidth)
+        && (std::abs(target_layout_.body_w_css - prev_w) > 0.5f || std::abs(target_layout_.body_h_css - prev_h) > 0.5f);
+    const bool can_morph = has_initial_layout_
+        && !pos_or_shape_changed
+        && !fullwidth_dims_changed
+        && !runtime_state_.is_fullscreen
+        && !is_dragging_app_
+        && !is_dragging_mod_;
+    const float morph_dur = cfg_.genie_animation ? 240.0f : 130.0f;
+
+    const bool keep_active_morph = can_morph && layout_morph_.active
+        && DockLayoutMorph::layouts_equal(prev_target, target_layout_);
+
+    if (defer_appbar_sync) {
+        PostMessageW(hwnd_, kWmAppBarReapply, 0, 0);
+    } else {
+        update_appbar_reservation();
+    }
 
     const float dpr = std::max(1.0f, monitor_.dpi_scale);
+    if (keep_active_morph) {
+        // Preserve in-flight morph timeline without restarting it, while still allowing style/blur/edge-gap updates below
+        body_w_css_ = layout_.body_w_css;
+        body_h_css_ = layout_.body_h_css;
+        update_stable_canvas_and_inset(body_w_css_, body_h_css_, layout_morph_.env_body_w, layout_morph_.env_body_h, false);
+    } else if (can_morph && layout_morph_.start_or_retarget(prev_rendered, target_layout_, morph_dur)) {
+        interaction_.hover_pill_visible = false;
+        pill_spring_active_ = false;
+        layout_morph_.step(0.0f, target_layout_, cfg_.position, dpr, layout_);
+        body_w_css_ = layout_.body_w_css;
+        body_h_css_ = layout_.body_h_css;
+        update_stable_canvas_and_inset(body_w_css_, body_h_css_, layout_morph_.env_body_w, layout_morph_.env_body_h, false);
+        start_anim_timer();
+    } else {
+        layout_morph_.cancel();
+        layout_ = target_layout_;
+        body_w_css_ = layout_.body_w_css;
+        body_h_css_ = layout_.body_h_css;
+        update_stable_canvas_and_inset(body_w_css_, body_h_css_, body_w_css_, body_h_css_, pos_or_shape_changed || !has_initial_layout_);
+    }
+    has_initial_layout_ = true;
+    last_morph_pos_ = cfg_.position;
+    last_morph_shape_ = cfg_.shape;
+
+    const float geom_body_w = (stable_canvas_w_css_ > 0.0f) ? stable_canvas_w_css_ : body_w_css_;
+    const float geom_body_h = (stable_canvas_h_css_ > 0.0f) ? stable_canvas_h_css_ : body_h_css_;
     const float ear_r = compute_ear_radius(cfg_);
     const float pop_headroom = compute_dock_pop_headroom(cfg_);
     const auto metrics = compute_dock_surface_metrics(
-        body_w_css_, body_h_css_, ear_r, cfg_.corner_radius, cfg_.shape, cfg_.position, dpr, pop_headroom
+        geom_body_w, geom_body_h, ear_r, cfg_.corner_radius, cfg_.shape, cfg_.position, dpr, pop_headroom
     );
     last_metrics_ = metrics;
     surface_w_css_ = metrics.total_w;
@@ -1362,8 +1605,9 @@ void DockWindow::recompute_geometry_and_render() {
     const int surf_h_px = std::max(1, static_cast<int>(std::round(surface_h_css_ * dpr)));
     const int edge_gap_px = static_cast<int>(std::round(edge_gap_css * dpr));
 
-    // Anchor HWND all the way to the monitor edge (including the floating gap) so DComp auto-hide
-    // slides the dock smoothly into the physical screen edge without mid-air clipping.
+    // Span the HWND along the monitor main axis (zero GDI cost with WS_EX_NOREDIRECTIONBITMAP,
+    // click-through outside dock via SetWindowRgn) so width/height morphs move the visual atomically
+    // inside DirectComposition with zero Win32 SetWindowPos tearing or shake.
     int win_x = monitor_.bounds.left;
     int win_y = monitor_.bounds.top;
     int win_w_px = surf_w_px;
@@ -1372,35 +1616,43 @@ void DockWindow::recompute_geometry_and_render() {
     int base_oy_px = 0;
     switch (cfg_.position) {
         case DockPosition::Bottom:
+            win_w_px = std::max(surf_w_px, static_cast<int>(monitor_.bounds.width()));
             win_h_px = surf_h_px + edge_gap_px;
-            win_x = monitor_.bounds.left + (monitor_.bounds.width() - win_w_px) / 2;
+            win_x = monitor_.bounds.left;
             win_y = monitor_.bounds.bottom - win_h_px;
+            base_ox_px = (win_w_px - surf_w_px) / 2;
             break;
         case DockPosition::Top:
+            win_w_px = std::max(surf_w_px, static_cast<int>(monitor_.bounds.width()));
             win_h_px = surf_h_px + edge_gap_px;
-            win_x = monitor_.bounds.left + (monitor_.bounds.width() - win_w_px) / 2;
+            win_x = monitor_.bounds.left;
             win_y = monitor_.bounds.top;
+            base_ox_px = (win_w_px - surf_w_px) / 2;
             base_oy_px = edge_gap_px;
             break;
         case DockPosition::Left:
             win_w_px = surf_w_px + edge_gap_px;
+            win_h_px = std::max(surf_h_px, static_cast<int>(monitor_.bounds.height()));
             win_x = monitor_.bounds.left;
-            win_y = monitor_.bounds.top + (monitor_.bounds.height() - win_h_px) / 2;
+            win_y = monitor_.bounds.top;
             base_ox_px = edge_gap_px;
+            base_oy_px = (win_h_px - surf_h_px) / 2;
             break;
         case DockPosition::Right:
             win_w_px = surf_w_px + edge_gap_px;
+            win_h_px = std::max(surf_h_px, static_cast<int>(monitor_.bounds.height()));
             win_x = monitor_.bounds.right - win_w_px;
-            win_y = monitor_.bounds.top + (monitor_.bounds.height() - win_h_px) / 2;
+            win_y = monitor_.bounds.top;
+            base_oy_px = (win_h_px - surf_h_px) / 2;
             break;
     }
 
-    const bool geom_changed = (win_x != win_screen_x_ || win_y != win_screen_y_
-        || win_w_px != win_w_px_ || win_h_px != win_h_px_
-        || base_ox_px != surface_base_ox_px_ || base_oy_px != surface_base_oy_px_);
+    const bool hwnd_changed = (win_x != win_screen_x_ || win_y != win_screen_y_
+        || win_w_px != win_w_px_ || win_h_px != win_h_px_);
+    const bool base_changed = (base_ox_px != surface_base_ox_px_ || base_oy_px != surface_base_oy_px_);
     surface_base_ox_px_ = base_ox_px;
     surface_base_oy_px_ = base_oy_px;
-    if (geom_changed) {
+    if (hwnd_changed) {
         SetWindowPos(
             hwnd_,
             HWND_TOPMOST,
@@ -1414,6 +1666,8 @@ void DockWindow::recompute_geometry_and_render() {
         win_screen_y_ = win_y;
         win_w_px_ = win_w_px;
         win_h_px_ = win_h_px;
+        update_window_hit_region(true);
+    } else if (base_changed || std::abs(body_w_css_ - prev_w) > 0.5f || std::abs(body_h_css_ - prev_h) > 0.5f) {
         update_window_hit_region(true);
     }
 
@@ -1500,9 +1754,14 @@ void DockWindow::recompute_geometry_and_render() {
         last_backdrop_change_ms_ = now_ms;
         set_capture_timer_interval(capture_.is_using_gdi_fallback() ? 16u : 8u);
     } else if (cfg_.optical_refraction && cfg_.style == DockStyle::Liquid && !runtime_state_.is_fullscreen) {
-        set_capture_timer_interval(now_ms < exclude_ready_at_ms_ ? 40 : 1000);
-        if (now_ms >= exclude_ready_at_ms_) {
-            surface_.invalidate_backdrop(shared_);
+        if (BackdropCapture::is_dxgi_in_cooldown()) {
+            // HDMI/display settling: retry shortly and keep the current glass frame instead of flashing
+            set_capture_timer_interval(150);
+        } else {
+            set_capture_timer_interval(now_ms < exclude_ready_at_ms_ ? 40 : 1000);
+            if (now_ms >= exclude_ready_at_ms_) {
+                surface_.invalidate_backdrop(shared_);
+            }
         }
     } else {
         set_capture_timer_interval(0);
@@ -1586,6 +1845,10 @@ void DockWindow::tick_optical_capture(bool force_redraw) {
     if (now_check < exclude_ready_at_ms_) return;
 
     if (!capture_.is_ready()) {
+        if (BackdropCapture::is_dxgi_in_cooldown()) {
+            set_capture_timer_interval(150);
+            return;
+        }
         capture_.initialize(shared_.d3d_device(), monitor_.bounds);
         if (!capture_.is_ready()) {
             set_capture_timer_interval(1000);
@@ -1641,8 +1904,8 @@ RectF DockWindow::item_screen_rect_css(const RectF& body_rel_rect) const {
     const float win_x_css = static_cast<float>(win_screen_x_ + surface_base_ox_px_) / dpr;
     const float win_y_css = static_cast<float>(win_screen_y_ + surface_base_oy_px_) / dpr;
     return RectF{
-        win_x_css + last_metrics_.body_left + body_rel_rect.x,
-        win_y_css + last_metrics_.body_top + body_rel_rect.y,
+        win_x_css + last_metrics_.body_left + morph_inset_x_css_ + body_rel_rect.x,
+        win_y_css + last_metrics_.body_top + morph_inset_y_css_ + body_rel_rect.y,
         body_rel_rect.width,
         body_rel_rect.height
     };
@@ -1932,8 +2195,12 @@ LRESULT DockWindow::handle_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (wp == kClockTimerId) {
                 SYSTEMTIME st{};
                 GetLocalTime(&st);
-                if (st.wMinute != last_clock_minute_) {
+                const bool show_sec = clock_style_uses_seconds(cfg_.clock_style)
+                    && (!cfg_.is_vertical() || cfg_.clock_style == ClockDisplayStyle::AnalogOnly);
+                const bool sec_changed = show_sec && (st.wSecond != last_clock_second_);
+                if (st.wMinute != last_clock_minute_ || sec_changed) {
                     last_clock_minute_ = st.wMinute;
+                    last_clock_second_ = st.wSecond;
                     redraw_content();
                 }
                 return 0;
@@ -1943,7 +2210,9 @@ LRESULT DockWindow::handle_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 return 0;
             }
             if (wp == kOpticalCaptureTimerId) {
-                tick_optical_capture(false);
+                if (!layout_morph_.active) {
+                    tick_optical_capture(false);
+                }
                 return 0;
             }
             if (wp == kCaptureDetectTimerId) {
@@ -2032,17 +2301,18 @@ LRESULT DockWindow::handle_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
             const float x_css = static_cast<float>(static_cast<short>(LOWORD(lp)) - surface_base_ox_px_) / dpr;
             const float y_css = static_cast<float>(static_cast<short>(HIWORD(lp)) - surface_base_oy_px_) / dpr;
-            const float bx = x_css - last_metrics_.body_left;
-            const float by = y_css - last_metrics_.body_top;
+            const float bx = x_css - last_metrics_.body_left - morph_inset_x_css_;
+            const float by = y_css - last_metrics_.body_top - morph_inset_y_css_;
 
             if (!is_dragging_app_ && !is_dragging_mod_) {
                 const bool has_mag_app = (interaction_.hovered_app_index >= 0);
                 const float pop_margin = has_mag_app ? 14.0f : 0.0f;
+                const float ear_margin = (cfg_.shape == DockShape::Anchored) ? (last_metrics_.re + 2.0f) : 2.0f;
                 const bool in_dead_headroom =
-                    (cfg_.position == DockPosition::Bottom && by < -pop_margin)
-                    || (cfg_.position == DockPosition::Top && by > body_h_css_ + pop_margin)
-                    || (cfg_.position == DockPosition::Left && bx > body_w_css_ + pop_margin)
-                    || (cfg_.position == DockPosition::Right && bx < -pop_margin);
+                    (cfg_.position == DockPosition::Bottom && (by < -pop_margin || bx < -ear_margin || bx > body_w_css_ + ear_margin))
+                    || (cfg_.position == DockPosition::Top && (by > body_h_css_ + pop_margin || bx < -ear_margin || bx > body_w_css_ + ear_margin))
+                    || (cfg_.position == DockPosition::Left && (bx > body_w_css_ + pop_margin || by < -ear_margin || by > body_h_css_ + ear_margin))
+                    || (cfg_.position == DockPosition::Right && (bx < -pop_margin || by < -ear_margin || by > body_h_css_ + ear_margin));
                 if (in_dead_headroom) {
                     hovered_ = false;
                     clear_hover_state();
@@ -2086,6 +2356,10 @@ LRESULT DockWindow::handle_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 float dx = bx - drag_start_x_;
                 float dy = by - drag_start_y_;
                 if (!is_dragging_app_ && std::hypot(dx, dy) > 7.0f) {
+                    if (layout_morph_.active) {
+                        layout_morph_.cancel();
+                        layout_ = target_layout_;
+                    }
                     is_dragging_app_ = true;
                     interaction_.dragging_app_index = drag_candidate_app_;
                     interaction_.hover_pill_visible = false;
@@ -2139,6 +2413,10 @@ LRESULT DockWindow::handle_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 float dx = bx - drag_start_x_;
                 float dy = by - drag_start_y_;
                 if (!is_dragging_mod_ && std::hypot(dx, dy) > 7.0f) {
+                    if (layout_morph_.active) {
+                        layout_morph_.cancel();
+                        layout_ = target_layout_;
+                    }
                     is_dragging_mod_ = true;
                     interaction_.dragging_module_slot = drag_candidate_mod_;
                     interaction_.hover_pill_visible = false;
@@ -2333,8 +2611,8 @@ LRESULT DockWindow::handle_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             context_menu_.hide();
             const float x_css = static_cast<float>(static_cast<short>(LOWORD(lp)) - surface_base_ox_px_) / dpr;
             const float y_css = static_cast<float>(static_cast<short>(HIWORD(lp)) - surface_base_oy_px_) / dpr;
-            const float bx = x_css - last_metrics_.body_left;
-            const float by = y_css - last_metrics_.body_top;
+            const float bx = x_css - last_metrics_.body_left - morph_inset_x_css_;
+            const float by = y_css - last_metrics_.body_top - morph_inset_y_css_;
             int hit = hit_test_current_items(bx, by);
             if (hit < 0 && preview_popup_.is_visible()) {
                 hide_preview_and_notify();
@@ -2401,8 +2679,8 @@ LRESULT DockWindow::handle_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             const float x_css = static_cast<float>(static_cast<short>(LOWORD(lp)) - surface_base_ox_px_) / dpr;
             const float y_css = static_cast<float>(static_cast<short>(HIWORD(lp)) - surface_base_oy_px_) / dpr;
-            const float bx = x_css - last_metrics_.body_left;
-            const float by = y_css - last_metrics_.body_top;
+            const float bx = x_css - last_metrics_.body_left - morph_inset_x_css_;
+            const float by = y_css - last_metrics_.body_top - morph_inset_y_css_;
 
             if (was_dragging_app) {
                 if (did_reorder_app && callbacks_.on_reorder_apps) {
@@ -2440,8 +2718,8 @@ LRESULT DockWindow::handle_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             const float x_css = static_cast<float>(static_cast<short>(LOWORD(lp)) - surface_base_ox_px_) / dpr;
             const float y_css = static_cast<float>(static_cast<short>(HIWORD(lp)) - surface_base_oy_px_) / dpr;
-            const float bx = x_css - last_metrics_.body_left;
-            const float by = y_css - last_metrics_.body_top;
+            const float bx = x_css - last_metrics_.body_left - morph_inset_x_css_;
+            const float by = y_css - last_metrics_.body_top - morph_inset_y_css_;
             int hit = hit_test_current_items(bx, by);
             if (hit >= 0 && hit < static_cast<int>(layout_.items.size())) {
                 const auto& it = layout_.items[static_cast<size_t>(hit)];
@@ -2461,8 +2739,8 @@ LRESULT DockWindow::handle_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             const float x_css = static_cast<float>(static_cast<short>(LOWORD(lp)) - surface_base_ox_px_) / dpr;
             const float y_css = static_cast<float>(static_cast<short>(HIWORD(lp)) - surface_base_oy_px_) / dpr;
-            const float bx = x_css - last_metrics_.body_left;
-            const float by = y_css - last_metrics_.body_top;
+            const float bx = x_css - last_metrics_.body_left - morph_inset_x_css_;
+            const float by = y_css - last_metrics_.body_top - morph_inset_y_css_;
             int hit = hit_test_current_items(bx, by);
             if (hit >= 0 && hit < static_cast<int>(layout_.items.size())) {
                 const auto& it = layout_.items[static_cast<size_t>(hit)];
@@ -2526,6 +2804,12 @@ LRESULT DockWindow::handle_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             update_appbar_reservation();
             return 0;
 
+        case WM_DISPLAYCHANGE:
+            capture_.shutdown();
+            exclude_ready_at_ms_ = GetTickCount64() + 450;
+            set_capture_timer_interval(250);
+            return 0;
+
         case WM_DPICHANGED: {
             UINT new_dpi = HIWORD(wp);
             monitor_.dpi_scale = std::max(1.0f, static_cast<float>(new_dpi) / 96.0f);
@@ -2535,7 +2819,9 @@ LRESULT DockWindow::handle_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 monitor_.bounds = RectI{ mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right, mi.rcMonitor.bottom };
                 monitor_.work_area = RectI{ mi.rcWork.left, mi.rcWork.top, mi.rcWork.right, mi.rcWork.bottom };
             }
-            recompute_geometry_and_render();
+            capture_.shutdown();
+            exclude_ready_at_ms_ = GetTickCount64() + 400;
+            recompute_geometry_and_render(true);
             return 0;
         }
 

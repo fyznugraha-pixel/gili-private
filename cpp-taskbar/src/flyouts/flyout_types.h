@@ -79,6 +79,7 @@ struct FlyoutHitControl {
     std::function<void()> on_click;
     std::function<void()> on_right_click;
     std::function<void(float norm_0_1)> on_drag;
+    bool is_vertical_slider = false;
 };
 
 struct TrayItemData {

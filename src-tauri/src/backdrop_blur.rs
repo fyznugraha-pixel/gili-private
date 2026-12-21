@@ -1606,10 +1606,10 @@ pub fn keep_acrylic_below_window(label: &str, parent_hwnd: isize) {
 }
 
 pub fn invalidate_all_backdrops() {
-    let tx = ensure_acrylic_worker()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    let _ = tx.send(AcrylicCommand::InvalidateBackdrop);
+    if let Some(lock) = ACRYLIC_SENDER.get() {
+        let tx = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = tx.send(AcrylicCommand::InvalidateBackdrop);
+    }
 }
 
 #[cfg(test)]

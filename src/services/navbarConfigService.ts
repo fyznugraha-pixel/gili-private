@@ -191,9 +191,8 @@ export function normalizeModules(rawModules: unknown): NavbarModuleConfig[] {
   for (const item of rawModules) {
     if (!item || typeof item !== "object" || typeof item.id !== "string") continue;
     const cleanId = item.id.trim();
-    if (!cleanId || seenIds.has(cleanId)) continue;
+    if (!cleanId) continue;
 
-    seenIds.add(cleanId);
     const group = item.group === 1 || item.group === 2 || item.group === 3 ? item.group : 2;
     const enabled = typeof item.enabled === "boolean" ? item.enabled : true;
     const view = item.view === "full" ? "full" : "compact";
@@ -201,6 +200,25 @@ export function normalizeModules(rawModules: unknown): NavbarModuleConfig[] {
       item.fwZone === "left" || item.fwZone === "center" || item.fwZone === "right"
         ? item.fwZone
         : undefined;
+
+    // Migrate legacy combined "startSearch" module into independent "start" and "search" entries
+    if (cleanId === "startSearch") {
+      for (const splitId of ["start", "search"] as const) {
+        if (seenIds.has(splitId)) continue;
+        seenIds.add(splitId);
+        validModules.push({
+          id: splitId,
+          group,
+          enabled,
+          view,
+          ...(fwZone ? { fwZone } : {}),
+        });
+      }
+      continue;
+    }
+
+    if (seenIds.has(cleanId)) continue;
+    seenIds.add(cleanId);
 
     validModules.push({
       id: cleanId,
@@ -214,7 +232,16 @@ export function normalizeModules(rawModules: unknown): NavbarModuleConfig[] {
   // Ensure all built-in modules are present in the list
   for (const defaultMod of DEFAULT_NAVBAR_MODULES) {
     if (!seenIds.has(defaultMod.id)) {
-      if (defaultMod.id === "hiddenTray") {
+      if (defaultMod.id === "start") {
+        validModules.unshift({ ...defaultMod });
+      } else if (defaultMod.id === "search") {
+        const startIdx = validModules.findIndex((m) => m.id === "start");
+        if (startIdx !== -1) {
+          validModules.splice(startIdx + 1, 0, { ...defaultMod });
+        } else {
+          validModules.unshift({ ...defaultMod });
+        }
+      } else if (defaultMod.id === "hiddenTray") {
         // Place upgraded Hidden Tray before the right-side system group items
         const group3Idx = validModules.findIndex((m) => m.group === 3);
         if (group3Idx !== -1) {
@@ -353,13 +380,91 @@ export function normalizeNavbarConfig(raw: unknown): NavbarConfig {
     magnify: typeof r.magnify === "boolean" ? r.magnify : DEFAULT_NAVBAR_CONFIG.magnify,
     appLabels: typeof r.appLabels === "boolean" ? r.appLabels : DEFAULT_NAVBAR_CONFIG.appLabels,
     clock24h: typeof r.clock24h === "boolean" ? r.clock24h : DEFAULT_NAVBAR_CONFIG.clock24h,
+    clockStyle:
+      r.clockStyle === "inline" ||
+      r.clockStyle === "clock_only" ||
+      r.clockStyle === "pill" ||
+      r.clockStyle === "analog_digital" ||
+      r.clockStyle === "with_seconds" ||
+      r.clockStyle === "split_badge" ||
+      r.clockStyle === "analog_only" ||
+      r.clockStyle === "flip_tiles" ||
+      r.clockStyle === "day_pill" ||
+      r.clockStyle === "editorial" ||
+      r.clockStyle === "mono_code"
+        ? r.clockStyle
+        : "stacked",
+    appIndicatorStyle:
+      r.appIndicatorStyle === "dot" ||
+      r.appIndicatorStyle === "glow_bar" ||
+      r.appIndicatorStyle === "frame"
+        ? r.appIndicatorStyle
+        : "pill",
+    groupSeparatorStyle:
+      r.groupSeparatorStyle === "hairline" ||
+      r.groupSeparatorStyle === "dot" ||
+      r.groupSeparatorStyle === "accent_pill"
+        ? r.groupSeparatorStyle
+        : "none",
     hideWindowsTaskbar:
       typeof r.hideWindowsTaskbar === "boolean"
         ? r.hideWindowsTaskbar
         : DEFAULT_NAVBAR_CONFIG.hideWindowsTaskbar,
     useGiliStart: typeof r.useGiliStart === "boolean" ? r.useGiliStart : false,
+    startMenuStyle:
+      r.startMenuStyle === "launchpad" ||
+      r.startMenuStyle === "dual_pane" ||
+      r.startMenuStyle === "compact"
+        ? r.startMenuStyle
+        : "classic",
+    startIconStyle:
+      r.startIconStyle === "monochrome" ||
+      r.startIconStyle === "classic" ||
+      r.startIconStyle === "win7_orb" ||
+      r.startIconStyle === "win_retro" ||
+      r.startIconStyle === "win_accent" ||
+      r.startIconStyle === "win_outline" ||
+      r.startIconStyle === "aurora_tile" ||
+      r.startIconStyle === "win_bloom" ||
+      r.startIconStyle === "win_pearl" ||
+      r.startIconStyle === "win_metro" ||
+      r.startIconStyle === "grid"
+        ? r.startIconStyle
+        : r.startIconStyle === "orb"
+          ? "win7_orb"
+          : r.startIconStyle === "gili"
+            ? "win_retro"
+            : r.startIconStyle === "compass"
+              ? "win_outline"
+              : r.startIconStyle === "ribbon"
+                ? "win_accent"
+                : r.startIconStyle === "prism"
+                  ? "win_bloom"
+                  : r.startIconStyle === "rings"
+                    ? "win_pearl"
+                    : r.startIconStyle === "hex_core"
+                      ? "win_metro"
+                      : "windows11",
+    searchButtonStyle:
+      r.searchButtonStyle === "pill" ||
+      r.searchButtonStyle === "spotlight" ||
+      r.searchButtonStyle === "circle"
+        ? r.searchButtonStyle
+        : "icon",
     useGiliSearch: typeof r.useGiliSearch === "boolean" ? r.useGiliSearch : false,
+    searchFlyoutStyle:
+      r.searchFlyoutStyle === "spotlight" ||
+      r.searchFlyoutStyle === "spotlight_split" ||
+      r.searchFlyoutStyle === "compact"
+        ? r.searchFlyoutStyle
+        : "panel",
     useGiliQuickSettings: typeof r.useGiliQuickSettings === "boolean" ? r.useGiliQuickSettings : false,
+    quickSettingsStyle:
+      r.quickSettingsStyle === "bento" ||
+      r.quickSettingsStyle === "compact" ||
+      r.quickSettingsStyle === "deck"
+        ? r.quickSettingsStyle
+        : "classic",
     useGiliVolumeOutput: typeof r.useGiliVolumeOutput === "boolean" ? r.useGiliVolumeOutput : false,
     useGiliNotificationsCalendar:
       typeof r.useGiliNotificationsCalendar === "boolean"
@@ -522,6 +627,16 @@ export async function loadNavbarConfig(): Promise<NavbarConfig> {
   syncTaskbarWindowSwitches(normalized);
 
   return normalized;
+}
+
+export async function fetchLatestNavbarConfig(fallback: NavbarConfig): Promise<NavbarConfig> {
+  try {
+    const raw = await invoke<unknown>("get_navbar_config_snapshot");
+    if (raw && typeof raw === "object") {
+      return normalizeNavbarConfig(raw);
+    }
+  } catch {}
+  return fallback;
 }
 
 export async function saveNavbarConfig(config: NavbarConfig): Promise<NavbarConfig> {

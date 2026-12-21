@@ -1,5 +1,5 @@
 use serde_json::{json, Value};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter};
 
@@ -124,6 +124,11 @@ pub fn on_sidecar_hello() {
             &last_data,
         ));
     }
+
+    let _ = crate::taskbar_sidecar::send_ndjson_to_sidecar(&build_notch_cmd_ndjson(&json!({
+        "cmd": "set_miniplayer_open",
+        "open": crate::miniplayer_window::is_miniplayer_open(),
+    })));
 
     if let Some(app) = crate::taskbar_sidecar::sidecar_app_handle() {
         spawn_push_notch_os_data(app, "all".to_string());
@@ -333,6 +338,47 @@ pub fn handle_notch_action(app: AppHandle, val: Value) {
     let pid = val.get("pid").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
     let payload = val.get("payload").cloned().unwrap_or(Value::Null);
 
+    // Persist store mutations synchronously on the in-proc IPC worker so stop_inproc_ui()'s
+    // Flush barrier guarantees final notch edits reach disk before process exit.
+    if action == "sync_store_section" {
+        if !id.is_empty() && !payload.is_null() {
+            let stored_payload = if id == "notch_config" {
+                crate::native_settings_sync::mirror_native_notch_config_to_settings(&payload);
+                let settings = crate::native_settings_sync::get_cached_settings_snapshot();
+                let merged = crate::native_settings_sync::build_notch_config_from_settings(
+                    &settings,
+                    Some(&payload),
+                );
+                let _persist_guard = NOTCH_CONFIG_PERSIST_LOCK
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                *LAST_NOTCH_CONFIG
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner()) = Some(merged.clone());
+                let _ = crate::native_stores::update_store_section(&id, merged.clone());
+                merged
+            } else {
+                let _ = crate::native_stores::update_store_section(&id, payload.clone());
+                payload.clone()
+            };
+            tauri::async_runtime::spawn(async move {
+                if id == "prayer" {
+                    crate::native_background_services::trigger_prayer_refresh_now();
+                }
+                crate::taskbar_native_feeder::push_stateful_module_snapshots_now();
+                let _ = app.emit(
+                    "notch-sidecar-action",
+                    json!({
+                        "action": "sync_store_section",
+                        "section": id,
+                        "payload": stored_payload,
+                    }),
+                );
+            });
+        }
+        return;
+    }
+
     tauri::async_runtime::spawn(async move {
         match action.as_str() {
             "request_notch_data" => {
@@ -534,7 +580,7 @@ pub fn handle_notch_action(app: AppHandle, val: Value) {
                 }
             }
             "stop_shelf_transfer" => {
-                let _ = crate::shelf_server::stop_shelf_transfer();
+                let _ = crate::shelf_server::stop_shelf_transfer_sync();
             }
             "open_shelf_folder" => {
                 let dir = crate::shelf_server::get_shelf_received_dir();
@@ -751,37 +797,7 @@ pub fn handle_notch_action(app: AppHandle, val: Value) {
                     }
                 });
             }
-            "sync_store_section" => {
-                if !id.is_empty() && !payload.is_null() {
-                    let stored_payload = if id == "notch_config" {
-                        crate::native_settings_sync::mirror_native_notch_config_to_settings(&payload);
-                        let settings = crate::native_settings_sync::get_cached_settings_snapshot();
-                        let merged = crate::native_settings_sync::build_notch_config_from_settings(
-                            &settings,
-                            Some(&payload),
-                        );
-                        *LAST_NOTCH_CONFIG
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner()) = Some(merged.clone());
-                        merged
-                    } else {
-                        payload.clone()
-                    };
-                    let _ = crate::native_stores::update_store_section(&id, stored_payload.clone());
-                    if id == "prayer" {
-                        crate::native_background_services::trigger_prayer_refresh_now();
-                    }
-                    crate::taskbar_native_feeder::push_stateful_module_snapshots_now();
-                    let _ = app.emit(
-                        "notch-sidecar-action",
-                        json!({
-                            "action": "sync_store_section",
-                            "section": id,
-                            "payload": stored_payload,
-                        }),
-                    );
-                }
-            }
+            "sync_store_section" => {}
             "ai_chat_send" => {
                 let clip_ctx = payload
                     .get("clipboardContext")
@@ -850,30 +866,36 @@ pub fn handle_notch_action(app: AppHandle, val: Value) {
 }
 
 #[tauri::command]
-pub fn set_notch_renderer_mode(app: AppHandle, mode: String) -> Result<String, String> {
+pub async fn set_notch_renderer_mode(app: AppHandle, mode: String) -> Result<String, String> {
     let normalized = mode.trim().to_ascii_lowercase();
     let enable_cpp = match normalized.as_str() {
         "cpp" | "native" => true,
         "webview" | "legacy" => false,
         _ => return Err(format!("Unsupported notch renderer mode: {}", mode)),
     };
-    NOTCH_RENDERER_CPP.store(enable_cpp, Ordering::SeqCst);
-    if enable_cpp {
-        if let Some(main_win) = tauri::Manager::get_webview_window(&app, "main") {
-            crate::navbar_window::set_overlay_click_through(&main_win, true);
+    let app_clone = app.clone();
+    tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
+        NOTCH_RENDERER_CPP.store(enable_cpp, Ordering::SeqCst);
+        if enable_cpp {
+            if let Some(main_win) = tauri::Manager::get_webview_window(&app_clone, "main") {
+                crate::navbar_window::set_overlay_click_through(&main_win, true);
+            }
+            crate::native_settings_sync::bootstrap_native_settings();
+            crate::taskbar_sidecar::start_taskbar_sidecar(&app_clone)?;
+            crate::taskbar_native_feeder::ensure_native_taskbar_feeder_started();
+            crate::native_background_services::ensure_native_background_services_started(&app_clone);
+            if crate::taskbar_sidecar::is_sidecar_connected() {
+                on_sidecar_hello();
+            }
+        } else {
+            // Must run off the Tauri main thread to avoid WebView2 CreateCoreWebView2Controller deadlock
+            crate::ensure_main_webview_window(&app_clone);
         }
-        crate::native_settings_sync::bootstrap_native_settings();
-        crate::taskbar_sidecar::start_taskbar_sidecar(&app)?;
-        crate::taskbar_native_feeder::ensure_native_taskbar_feeder_started();
-        crate::native_background_services::ensure_native_background_services_started(&app);
-        if crate::taskbar_sidecar::is_sidecar_connected() {
-            on_sidecar_hello();
-        }
-    } else {
-        crate::ensure_main_webview_window(&app);
-    }
-    let _ = app.emit("notch-renderer-mode-changed", get_notch_renderer_mode_str());
-    Ok(get_notch_renderer_mode_str().to_string())
+        let _ = app_clone.emit("notch-renderer-mode-changed", get_notch_renderer_mode_str());
+        Ok(get_notch_renderer_mode_str().to_string())
+    })
+    .await
+    .map_err(|e| format!("Failed to switch notch renderer mode: {e}"))?
 }
 
 #[tauri::command]
@@ -886,9 +908,6 @@ pub fn push_notch_sidecar_config(config: Value) {
         *guard = Some(config.clone());
         is_diff
     };
-    if changed && config.as_object().is_some_and(|m| !m.is_empty()) {
-        let _ = crate::native_stores::update_store_section("notch_config", config.clone());
-    }
     if is_cpp_notch_mode() && crate::taskbar_sidecar::is_sidecar_connected() {
         let payload = build_notch_config_sync_ndjson_with_flag(&config, &json!({}), false);
         let _ = crate::taskbar_sidecar::send_ndjson_to_sidecar(&payload);
@@ -896,6 +915,81 @@ pub fn push_notch_sidecar_config(config: Value) {
             maybe_send_startup_greeting();
         }
     }
+    if changed && config.as_object().is_some_and(|m| !m.is_empty()) {
+        schedule_notch_config_store_persist();
+    }
+}
+
+static NOTCH_CONFIG_PERSIST_LOCK: Mutex<()> = Mutex::new(());
+static NOTCH_CONFIG_RESET_GEN: AtomicU64 = AtomicU64::new(0);
+static NOTCH_CONFIG_PERSIST_DIRTY: AtomicBool = AtomicBool::new(false);
+static NOTCH_CONFIG_PERSIST_RUNNING: AtomicBool = AtomicBool::new(false);
+
+fn flush_notch_config_store_locked() {
+    let latest = LAST_NOTCH_CONFIG
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    if let Some(cfg) = latest.filter(|c| c.as_object().is_some_and(|m| !m.is_empty())) {
+        let _ = crate::native_stores::update_store_section("notch_config", cfg);
+    }
+}
+
+/// Coalesces slider-drag bursts into serialized writes that always read the newest snapshot
+/// under NOTCH_CONFIG_PERSIST_LOCK so an older tick or reset race can never overwrite newer state.
+fn schedule_notch_config_store_persist() {
+    NOTCH_CONFIG_PERSIST_DIRTY.store(true, Ordering::SeqCst);
+    if NOTCH_CONFIG_PERSIST_RUNNING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let spawned = std::thread::Builder::new()
+        .name("gili_notch_cfg_persist".into())
+        .spawn(|| {
+            loop {
+                let gen_before = NOTCH_CONFIG_RESET_GEN.load(Ordering::Acquire);
+                std::thread::sleep(std::time::Duration::from_millis(150));
+                {
+                    let _persist_guard = NOTCH_CONFIG_PERSIST_LOCK
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
+                    if NOTCH_CONFIG_RESET_GEN.load(Ordering::Acquire) == gen_before
+                        && NOTCH_CONFIG_PERSIST_DIRTY.swap(false, Ordering::SeqCst)
+                    {
+                        flush_notch_config_store_locked();
+                    }
+                }
+                if !NOTCH_CONFIG_PERSIST_DIRTY.load(Ordering::SeqCst) {
+                    NOTCH_CONFIG_PERSIST_RUNNING.store(false, Ordering::SeqCst);
+                    if !NOTCH_CONFIG_PERSIST_DIRTY.load(Ordering::SeqCst)
+                        || NOTCH_CONFIG_PERSIST_RUNNING.swap(true, Ordering::SeqCst)
+                    {
+                        break;
+                    }
+                }
+            }
+        });
+    if spawned.is_err() {
+        NOTCH_CONFIG_PERSIST_RUNNING.store(false, Ordering::SeqCst);
+    }
+}
+
+pub fn flush_notch_config_store_now() {
+    let _persist_guard = NOTCH_CONFIG_PERSIST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    NOTCH_CONFIG_PERSIST_DIRTY.store(false, Ordering::SeqCst);
+    flush_notch_config_store_locked();
+}
+
+/// Cancels any sleeping notch_config persist and clears cached/persisted notch_config on reset.
+pub fn reset_notch_config_persist_state() {
+    let _persist_guard = NOTCH_CONFIG_PERSIST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    NOTCH_CONFIG_RESET_GEN.fetch_add(1, Ordering::SeqCst);
+    NOTCH_CONFIG_PERSIST_DIRTY.store(false, Ordering::SeqCst);
+    *LAST_NOTCH_CONFIG.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    let _ = crate::native_stores::update_store_section("notch_config", json!({}));
 }
 
 pub fn push_notch_sidecar_stores_now() {

@@ -571,6 +571,9 @@ void NativeFlyoutWindow::apply_popover_store_json(const JsonValue& store_obj) {
                 c.get_string("room", ""),
             });
         }
+        ModuleSnapshot cs = popover_build_class_schedule_snapshot(popover_state_);
+        popover_state_.live_snapshots["jadwal_kelas"] = cs;
+        if (on_snapshot_) on_snapshot_(cs);
     }
     if (const auto* arr = store_obj.get("ambientTracks"); arr && arr->is_array()) {
         for (const auto& a : arr->as_array()) {

@@ -426,6 +426,7 @@ bool DCompSharedDevice::check_and_recover_device_lost(HRESULT hr) {
     }
     if (!lost) return false;
 
+    BackdropCapture::invalidate_all_shared_dxgi(300);
     graphics_device_ = nullptr;
     compositor_ = nullptr;
     dwrite_factory_ = nullptr;
@@ -435,7 +436,20 @@ bool DCompSharedDevice::check_and_recover_device_lost(HRESULT hr) {
     return initialize();
 }
 
+bool DCompSharedDevice::ensure_healthy() {
+    if (!is_ready() || !d3d_device_) {
+        BackdropCapture::invalidate_all_shared_dxgi(300);
+        return initialize();
+    }
+    HRESULT reason = d3d_device_->GetDeviceRemovedReason();
+    if (FAILED(reason)) {
+        return check_and_recover_device_lost(reason);
+    }
+    return true;
+}
+
 void DCompSharedDevice::shutdown() {
+    BackdropCapture::invalidate_all_shared_dxgi(0);
     graphics_device_ = nullptr;
     compositor_ = nullptr;
     dwrite_factory_ = nullptr;
@@ -664,7 +678,9 @@ void DCompWindowSurface::render(
     const float ear_r = compute_ear_radius(cfg);
     const float pop_headroom = compute_dock_pop_headroom(cfg);
     const auto pal = compute_dock_glass_palette(cfg);
-    const auto m = compute_dock_surface_metrics(body_w, body_h, ear_r, cfg.corner_radius, cfg.shape, cfg.position, dpr, pop_headroom);
+    const float alloc_w = (morph_canvas_w_css_ > 0.0f) ? morph_canvas_w_css_ : body_w;
+    const float alloc_h = (morph_canvas_h_css_ > 0.0f) ? morph_canvas_h_css_ : body_h;
+    const auto m = compute_dock_surface_metrics(alloc_w, alloc_h, ear_r, cfg.corner_radius, cfg.shape, cfg.position, dpr, pop_headroom);
 
     const int px_w = std::max(1, static_cast<int>(std::round(m.total_w * dpr)));
     const int px_h = std::max(1, static_cast<int>(std::round(m.total_h * dpr)));
@@ -679,10 +695,12 @@ void DCompWindowSurface::render(
 
     // Layer 0: Either HLSL Optical Refraction SwapChain (true clear-center + curved rim warp) OR DWM HostBackdrop fallback
     if (optical_shader_active_) {
+        backdrop_visual_.Offset(wfn::float3{ 0.0f, 0.0f, 0.0f });
         backdrop_visual_.Clip(nullptr);
         backdrop_visual_.Opacity(1.0f);
         edge_refract_visual_.IsVisible(false);
     } else if (pal.use_native_blur) {
+        backdrop_visual_.Offset(wfn::float3{ morph_inset_x_css_ * dpr, morph_inset_y_css_ * dpr, 0.0f });
         // Exact 1:1 parity with Rust backdrop_blur.rs: blur_sigma = clamp(blur * 0.35, 6.0, 36.0)
         ensure_blur_brushes(shared, pal.blur_sigma);
         bool has_brush = false;
@@ -773,6 +791,9 @@ void DCompWindowSurface::redraw_content_only(
         offscreen_dc_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
         offscreen_dc_->SetTransform(D2D1::Matrix3x2F::Identity());
         offscreen_dc_->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
+        if (morph_inset_x_css_ != 0.0f || morph_inset_y_css_ != 0.0f) {
+            offscreen_dc_->SetTransform(D2D1::Matrix3x2F::Translation(morph_inset_x_css_, morph_inset_y_css_));
+        }
         glass_renderer_.render_dock_surface(
             offscreen_dc_.get(),
             shared.d2d_factory(),
@@ -830,7 +851,7 @@ void DCompWindowSurface::redraw_content_only(
     if (SUCCEEDED(surf_interop->BeginDraw(nullptr, IID_PPV_ARGS(dc.put()), &offset_pt)) && dc) {
         dc->SetDpi(96.0f * dpr, 96.0f * dpr);
         dc->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-        dc->SetTransform(D2D1::Matrix3x2F::Translation(offset_pt.x / dpr, offset_pt.y / dpr));
+        dc->SetTransform(D2D1::Matrix3x2F::Translation(offset_pt.x / dpr + morph_inset_x_css_, offset_pt.y / dpr + morph_inset_y_css_));
         dc->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
         glass_renderer_.render_dock_surface(
             dc.get(),
@@ -891,7 +912,10 @@ bool DCompWindowSurface::update_optical_refraction(
 
     const float ear_r = compute_ear_radius(cfg);
     const float pop_headroom = compute_dock_pop_headroom(cfg);
-    const auto m = compute_dock_surface_metrics(body_w, body_h, ear_r, cfg.corner_radius, cfg.shape, cfg.position, dpr, pop_headroom);
+    const float alloc_w = (morph_canvas_w_css_ > 0.0f) ? morph_canvas_w_css_ : body_w;
+    const float alloc_h = (morph_canvas_h_css_ > 0.0f) ? morph_canvas_h_css_ : body_h;
+    const auto m = compute_dock_surface_metrics(alloc_w, alloc_h, ear_r, cfg.corner_radius, cfg.shape, cfg.position, dpr, pop_headroom);
+    const auto m_cur = compute_dock_surface_metrics(body_w, body_h, ear_r, cfg.corner_radius, cfg.shape, cfg.position, dpr, pop_headroom);
     const int px_w = std::max(1, static_cast<int>(std::round(m.total_w * dpr)));
     const int px_h = std::max(1, static_cast<int>(std::round(m.total_h * dpr)));
     const int pad_px = static_cast<int>(std::round(28.0f * dpr));
@@ -903,15 +927,15 @@ bool DCompWindowSurface::update_optical_refraction(
 
     const float visual_x = static_cast<float>(win_screen_x) + visual_offset_x_px;
     const float visual_y = static_cast<float>(win_screen_y) + visual_offset_y_px;
-    const int min_x = std::min(win_screen_x, static_cast<int>(std::floor(visual_x)));
-    const int min_y = std::min(win_screen_y, static_cast<int>(std::floor(visual_y)));
-    const int max_x = std::max(win_screen_x, static_cast<int>(std::ceil(visual_x)));
-    const int max_y = std::max(win_screen_y, static_cast<int>(std::ceil(visual_y)));
+    const int vis_l = static_cast<int>(std::floor(visual_x));
+    const int vis_t = static_cast<int>(std::floor(visual_y));
+    const int vis_r = static_cast<int>(std::ceil(visual_x)) + px_w;
+    const int vis_b = static_cast<int>(std::ceil(visual_y)) + px_h;
 
-    const int cap_left = std::clamp(min_x - pad_px, v_left, v_right - 1);
-    const int cap_top = std::clamp(min_y - pad_px, v_top, v_bottom - 1);
-    const int cap_right = std::clamp(max_x + px_w + pad_px, cap_left + 1, v_right);
-    const int cap_bottom = std::clamp(max_y + px_h + pad_px, cap_top + 1, v_bottom);
+    const int cap_left = std::clamp(vis_l - pad_px, v_left, v_right - 1);
+    const int cap_top = std::clamp(vis_t - pad_px, v_top, v_bottom - 1);
+    const int cap_right = std::clamp(vis_r + pad_px, cap_left + 1, v_right);
+    const int cap_bottom = std::clamp(vis_b + pad_px, cap_top + 1, v_bottom);
     const int cap_w = cap_right - cap_left;
     const int cap_h = cap_bottom - cap_top;
 
@@ -922,7 +946,11 @@ bool DCompWindowSurface::update_optical_refraction(
     }
 
     const bool offset_changed = std::abs(visual_offset_x_px - last_optical_ox_px_) > 0.05f
-        || std::abs(visual_offset_y_px - last_optical_oy_px_) > 0.05f;
+        || std::abs(visual_offset_y_px - last_optical_oy_px_) > 0.05f
+        || std::abs(body_w - last_optical_body_w_) > 0.05f
+        || std::abs(body_h - last_optical_body_h_) > 0.05f
+        || std::abs(morph_inset_x_css_ - last_optical_inset_x_) > 0.05f
+        || std::abs(morph_inset_y_css_ - last_optical_inset_y_) > 0.05f;
     out_pixels_changed = changed;
     if (!changed && !offset_changed && !force_redraw && optical_shader_active_) {
         return true;
@@ -937,12 +965,12 @@ bool DCompWindowSurface::update_optical_refraction(
     LiquidGlassShaderParams sp{};
     sp.surface_w_px = static_cast<float>(px_w);
     sp.surface_h_px = static_cast<float>(px_h);
-    sp.body_left_px = m.body_left * dpr;
-    sp.body_top_px = m.body_top * dpr;
+    sp.body_left_px = (m_cur.body_left + morph_inset_x_css_) * dpr;
+    sp.body_top_px = (m_cur.body_top + morph_inset_y_css_) * dpr;
     sp.body_w_px = body_w * dpr;
     sp.body_h_px = body_h * dpr;
-    sp.corner_radius_px = m.rb * dpr;
-    sp.ear_radius_px = m.re * dpr;
+    sp.corner_radius_px = m_cur.rb * dpr;
+    sp.ear_radius_px = m_cur.re * dpr;
     // Anchor HLSL sampling to the visual's true world-space screen position so auto-hide slide glides over live backdrop
     sp.pad_left_px = visual_x - static_cast<float>(capture.frame_screen_x());
     sp.pad_top_px = visual_y - static_cast<float>(capture.frame_screen_y());
@@ -981,7 +1009,12 @@ bool DCompWindowSurface::update_optical_refraction(
     optical_stage_ = 10;
     last_optical_ox_px_ = visual_offset_x_px;
     last_optical_oy_px_ = visual_offset_y_px;
+    last_optical_body_w_ = body_w;
+    last_optical_body_h_ = body_h;
+    last_optical_inset_x_ = morph_inset_x_css_;
+    last_optical_inset_y_ = morph_inset_y_css_;
 
+    backdrop_visual_.Offset(wfn::float3{ 0.0f, 0.0f, 0.0f });
     backdrop_visual_.Clip(nullptr);
     backdrop_visual_.Opacity(1.0f);
     backdrop_visual_.Brush(shader_brush);
@@ -1028,7 +1061,10 @@ bool DCompWindowSurface::update_optical_refraction_from_pixels(
 
     const float ear_r = compute_ear_radius(cfg);
     const float pop_headroom = compute_dock_pop_headroom(cfg);
-    const auto m = compute_dock_surface_metrics(body_w, body_h, ear_r, cfg.corner_radius, cfg.shape, cfg.position, dpr, pop_headroom);
+    const float alloc_w = (morph_canvas_w_css_ > 0.0f) ? morph_canvas_w_css_ : body_w;
+    const float alloc_h = (morph_canvas_h_css_ > 0.0f) ? morph_canvas_h_css_ : body_h;
+    const auto m = compute_dock_surface_metrics(alloc_w, alloc_h, ear_r, cfg.corner_radius, cfg.shape, cfg.position, dpr, pop_headroom);
+    const auto m_cur = compute_dock_surface_metrics(body_w, body_h, ear_r, cfg.corner_radius, cfg.shape, cfg.position, dpr, pop_headroom);
     const int px_w = std::max(1, static_cast<int>(std::round(m.total_w * dpr)));
     const int px_h = std::max(1, static_cast<int>(std::round(m.total_h * dpr)));
 
@@ -1041,12 +1077,12 @@ bool DCompWindowSurface::update_optical_refraction_from_pixels(
     LiquidGlassShaderParams sp{};
     sp.surface_w_px = static_cast<float>(px_w);
     sp.surface_h_px = static_cast<float>(px_h);
-    sp.body_left_px = m.body_left * dpr;
-    sp.body_top_px = m.body_top * dpr;
+    sp.body_left_px = (m_cur.body_left + morph_inset_x_css_) * dpr;
+    sp.body_top_px = (m_cur.body_top + morph_inset_y_css_) * dpr;
     sp.body_w_px = body_w * dpr;
     sp.body_h_px = body_h * dpr;
-    sp.corner_radius_px = m.rb * dpr;
-    sp.ear_radius_px = m.re * dpr;
+    sp.corner_radius_px = m_cur.rb * dpr;
+    sp.ear_radius_px = m_cur.re * dpr;
     sp.pad_left_px = static_cast<float>(win_screen_x) + visual_offset_x_px - static_cast<float>(cap_left);
     sp.pad_top_px = static_cast<float>(win_screen_y) + visual_offset_y_px - static_cast<float>(cap_top);
     sp.center_blur_px = std::clamp(pal.effective_blur * 0.036f, 1.6f, 4.2f) * dpr;
@@ -1065,7 +1101,12 @@ bool DCompWindowSurface::update_optical_refraction_from_pixels(
     optical_stage_ = 11;
     last_optical_ox_px_ = visual_offset_x_px;
     last_optical_oy_px_ = visual_offset_y_px;
+    last_optical_body_w_ = body_w;
+    last_optical_body_h_ = body_h;
+    last_optical_inset_x_ = morph_inset_x_css_;
+    last_optical_inset_y_ = morph_inset_y_css_;
 
+    backdrop_visual_.Offset(wfn::float3{ 0.0f, 0.0f, 0.0f });
     backdrop_visual_.Clip(nullptr);
     backdrop_visual_.Opacity(1.0f);
     backdrop_visual_.Brush(shader_brush);
@@ -1073,6 +1114,20 @@ bool DCompWindowSurface::update_optical_refraction_from_pixels(
     edge_refract_visual_.IsVisible(false);
     optical_shader_active_ = true;
     return true;
+}
+
+void DCompWindowSurface::set_morph_canvas(float canvas_w_css, float canvas_h_css, float inset_x_css, float inset_y_css) {
+    morph_canvas_w_css_ = canvas_w_css;
+    morph_canvas_h_css_ = canvas_h_css;
+    morph_inset_x_css_ = inset_x_css;
+    morph_inset_y_css_ = inset_y_css;
+}
+
+void DCompWindowSurface::clear_morph_canvas() {
+    morph_canvas_w_css_ = 0.0f;
+    morph_canvas_h_css_ = 0.0f;
+    morph_inset_x_css_ = 0.0f;
+    morph_inset_y_css_ = 0.0f;
 }
 
 void DCompWindowSurface::update_transform(float offset_x_px, float offset_y_px, float opacity) {

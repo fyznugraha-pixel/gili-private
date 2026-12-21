@@ -348,38 +348,45 @@ void StandbyWindow::apply_telemetry(const SystemTrayTelemetry& tel) {
 
 void StandbyWindow::ensure_vsync_thread() {
     if (vsync_thread_.joinable() || !hwnd_) return;
-    vsync_stop_.store(false, std::memory_order_release);
-    vsync_wake_event_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    if (!vsync_wake_event_) return;
-    HWND target_hwnd = hwnd_;
-    vsync_thread_ = std::thread([this, target_hwnd]() {
-        while (!vsync_stop_.load(std::memory_order_acquire)) {
-            WaitForSingleObject(vsync_wake_event_, INFINITE);
-            if (vsync_stop_.load(std::memory_order_acquire)) break;
+    auto st = std::make_shared<VsyncShared>();
+    st->wake_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    st->done_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    st->target_hwnd = hwnd_;
+    if (!st->wake_event || !st->done_event) return;
+    vsync_shared_ = st;
+    vsync_thread_ = std::thread([st]() {
+        while (!st->stop.load(std::memory_order_acquire)) {
+            WaitForSingleObject(st->wake_event, INFINITE);
+            if (st->stop.load(std::memory_order_acquire)) break;
             if (FAILED(DwmFlush())) {
                 Sleep(16);
             }
-            if (vsync_stop_.load(std::memory_order_acquire)) break;
-            if (vsync_active_.load(std::memory_order_acquire)) {
+            if (st->stop.load(std::memory_order_acquire)) break;
+            if (st->active.load(std::memory_order_acquire)) {
                 bool expected = false;
-                if (vsync_posted_.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
-                    PostMessageW(target_hwnd, kMsgStandbyVsyncTick, 0, 0);
+                if (st->posted.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
+                    PostMessageW(st->target_hwnd, kMsgStandbyVsyncTick, 0, 0);
                 }
             }
         }
+        SetEvent(st->done_event);
     });
 }
 
 void StandbyWindow::shutdown_vsync_thread() {
-    vsync_active_.store(false, std::memory_order_release);
-    vsync_stop_.store(true, std::memory_order_release);
-    if (vsync_wake_event_) SetEvent(vsync_wake_event_);
-    if (vsync_thread_.joinable()) vsync_thread_.join();
-    if (vsync_wake_event_) {
-        CloseHandle(vsync_wake_event_);
-        vsync_wake_event_ = nullptr;
+    auto st = std::move(vsync_shared_);
+    if (st) {
+        st->active.store(false, std::memory_order_release);
+        st->stop.store(true, std::memory_order_release);
+        if (st->wake_event) SetEvent(st->wake_event);
     }
-    vsync_posted_.store(false, std::memory_order_release);
+    if (vsync_thread_.joinable()) {
+        if (st && st->done_event && WaitForSingleObject(st->done_event, 120) == WAIT_OBJECT_0) {
+            vsync_thread_.join();
+        } else {
+            vsync_thread_.detach();
+        }
+    }
 }
 
 void StandbyWindow::sync_timer_cadence() {
@@ -398,10 +405,10 @@ void StandbyWindow::sync_timer_cadence() {
 
     bool use_vsync = (animating || live_media);
     if (use_vsync) {
-        if (!vsync_active_.exchange(true, std::memory_order_acq_rel)) {
+        if (vsync_shared_ && !vsync_shared_->active.exchange(true, std::memory_order_acq_rel)) {
             QueryPerformanceCounter(&last_tick_qpc_);
             has_last_tick_qpc_ = true;
-            if (vsync_wake_event_) SetEvent(vsync_wake_event_);
+            if (vsync_shared_->wake_event) SetEvent(vsync_shared_->wake_event);
         }
         if (current_timer_ms_ != 0) {
             KillTimer(hwnd_, kTickTimerId);
@@ -410,8 +417,8 @@ void StandbyWindow::sync_timer_cadence() {
         return;
     }
 
-    if (vsync_active_.exchange(false, std::memory_order_acq_rel) && vsync_wake_event_) {
-        ResetEvent(vsync_wake_event_);
+    if (vsync_shared_ && vsync_shared_->active.exchange(false, std::memory_order_acq_rel) && vsync_shared_->wake_event) {
+        ResetEvent(vsync_shared_->wake_event);
     }
     if (!has_last_tick_qpc_) {
         QueryPerformanceCounter(&last_tick_qpc_);
@@ -1091,9 +1098,11 @@ LRESULT CALLBACK StandbyWindow::wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM 
     return crash_guard_wndproc("StandbyWindow", hwnd, msg, wp, lp, [&]() -> LRESULT {
     switch (msg) {
         case kMsgStandbyVsyncTick:
-            self->vsync_posted_.store(false, std::memory_order_release);
-            if (self->vsync_active_.load(std::memory_order_acquire)) {
-                self->step_tick();
+            if (self->vsync_shared_) {
+                self->vsync_shared_->posted.store(false, std::memory_order_release);
+                if (self->vsync_shared_->active.load(std::memory_order_acquire)) {
+                    self->step_tick();
+                }
             }
             return 0;
         case WM_TIMER:

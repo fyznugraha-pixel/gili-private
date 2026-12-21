@@ -2847,7 +2847,18 @@ mod win_host {
         unsafe {
             apply_surface_window_region(hwnd, &Some(Vec::new()));
         }
-        let swap = MonitorSwapChain::create(res, hwnd, info.width_px, info.height_px, dpi)?;
+        let swap = match MonitorSwapChain::create(res, hwnd, info.width_px, info.height_px, dpi) {
+            Ok(s) => s,
+            Err(e) => {
+                // Do not leak the just-created host window when GPU surface creation fails mid hotplug
+                DESTROYING_REMOVED_MONITOR.store(true, Ordering::SeqCst);
+                unsafe {
+                    let _ = DestroyWindow(hwnd);
+                }
+                DESTROYING_REMOVED_MONITOR.store(false, Ordering::SeqCst);
+                return Err(e);
+            }
+        };
         Ok(MonitorSurface {
             info,
             hwnd,
@@ -2962,6 +2973,8 @@ mod win_host {
                 WallpaperRegionAnalysis,
             ),
         > = HashMap::new();
+        let mut env_refresh_due: Option<Instant> = None;
+        let mut env_recovery_retries: u32 = 0;
 
         loop {
             // Drain Win32 message queue without holding HOST_STATE
@@ -3125,6 +3138,14 @@ mod win_host {
             }
 
             if REFRESH_ENV_FLAG.swap(false, Ordering::Relaxed) {
+                env_recovery_retries = 0;
+                env_refresh_due = Some(Instant::now() + Duration::from_millis(250));
+            }
+
+            let mut env_device_lost = false;
+            let mut env_surface_failed = false;
+            if env_refresh_due.is_some_and(|due| Instant::now() >= due) {
+                env_refresh_due = None;
                 let pol = query_system_visual_policy();
                 let wp = resolve_wallpaper_file_path()
                     .and_then(|p| load_wallpaper_sample(&p))
@@ -3167,14 +3188,24 @@ mod win_host {
                             }
                             for m in &fresh_monitors {
                                 if !kept.iter().any(|s| s.info.id == m.id) {
-                                    if let Ok(new_surf) = create_monitor_surface(
+                                    match create_monitor_surface(
                                         &gpu_res,
                                         class_name,
                                         m.clone(),
                                         desktop_owner_now,
                                     ) {
-                                        active_mon_ids.push(new_surf.info.id.clone());
-                                        kept.push(new_surf);
+                                        Ok(new_surf) => {
+                                            active_mon_ids.push(new_surf.info.id.clone());
+                                            kept.push(new_surf);
+                                        }
+                                        Err(_) => {
+                                            // Only trigger full multi-monitor GPU teardown if the D3D device itself was lost
+                                            if unsafe { gpu_res.d3d_device.GetDeviceRemovedReason().is_err() } {
+                                                env_device_lost = true;
+                                            } else {
+                                                env_surface_failed = true;
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -3182,6 +3213,13 @@ mod win_host {
                         }
                     }
                 });
+                if !env_device_lost && !env_surface_failed {
+                    env_recovery_retries = 0;
+                } else if env_surface_failed && !env_device_lost && env_recovery_retries < 3 {
+                    let delay_ms = 500u64 << env_recovery_retries;
+                    env_recovery_retries += 1;
+                    env_refresh_due = Some(Instant::now() + Duration::from_millis(delay_ms));
+                }
                 for (h, x, y, w, hgt) in hwnds_to_reposition {
                     unsafe {
                         let _ = SetWindowPos(
@@ -3463,7 +3501,7 @@ mod win_host {
             last_tick = now;
 
             let mut target_fps = last_target_fps;
-            let mut device_lost = false;
+            let mut device_lost = env_device_lost;
             let force_redraw = FORCE_REDRAW_FLAG.swap(false, Ordering::Relaxed);
             let data_changed = shared_data_rev != local_data_rev;
             let audio_changed = shared_audio_rev != local_audio_rev;
@@ -4065,10 +4103,12 @@ mod win_host {
                 }
                 renderer.clear_caches();
 
+                let mut recovered = false;
                 if let Ok(new_res) = D2DDeviceResources::create() {
                     if let Ok(new_rend) = D2DWidgetRenderer::new(&new_res) {
                         gpu_res = new_res;
                         renderer = new_rend;
+                        recovered = true;
                         HOST_STATE.with(|cell| {
                             if let Ok(mut b) = cell.try_borrow_mut() {
                                 if let Some(st) = b.as_mut() {
@@ -4092,6 +4132,12 @@ mod win_host {
                         });
                     }
                 }
+                if env_device_lost && env_recovery_retries < 3 {
+                    // Retry hotplugged monitor surface creation on the fresh GPU device with bounded backoff
+                    let delay_ms = if recovered { 250 } else { 1000u64 << env_recovery_retries };
+                    env_recovery_retries += 1;
+                    env_refresh_due = Some(Instant::now() + Duration::from_millis(delay_ms));
+                }
             }
 
             let mut wait_ms: u32 =
@@ -4111,6 +4157,10 @@ mod win_host {
                 };
             if direct_edit_active && visible_now && !render_paused {
                 wait_ms = wait_ms.min(260);
+            }
+            if let Some(due) = env_refresh_due {
+                let rem = due.saturating_duration_since(Instant::now()).as_millis().clamp(1, 300) as u32;
+                wait_ms = wait_ms.min(rem);
             }
             // Kernel wait: 0% CPU while idle, wakes up in <0.1ms on any mouse hover/click/drag message
             unsafe {

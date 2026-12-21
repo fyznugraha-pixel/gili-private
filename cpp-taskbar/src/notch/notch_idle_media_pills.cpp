@@ -620,11 +620,14 @@ void draw_notch_lyrics_idle_pill(
                     total_w += word_widths[wi] + (wi + 1 < line.words.size() ? kSpaceW : 0.0f);
                 }
 
+                const float max_pill_text_avail = kIdleLyricMaxPillW - (11.0f + art_sz + 8.0f + 21.0f + 11.0f + (ai_thinking ? 20.0f : 0.0f));
                 float scaled_avail = avail_w / std::max(0.5f, sc);
                 float unscaled_left = center_x - scaled_avail * 0.5f;
-                bool is_overflow = (total_w > avail_w + 1.0f);
+                // Only switch to left-aligned marquee when the line truly exceeds max pill width,
+                // never mid-resize while the pill is expanding to fit it (avoids center <-> left snap).
+                bool is_overflow = (total_w > max_pill_text_avail + 1.0f);
                 float pan = (i == active_idx && is_overflow && focus_t > 0.85f) ? compute_marquee_shift(total_w + 4.0f) : 0.0f;
-                float x = (total_w <= scaled_avail && !(i == active_idx && is_overflow))
+                float x = !(i == active_idx && is_overflow)
                     ? (center_x - total_w * 0.5f)
                     : (unscaled_left + 2.0f - pan);
                 for (size_t wi = 0; wi < line.words.size(); ++wi) {
@@ -657,10 +660,11 @@ void draw_notch_lyrics_idle_pill(
                     : D2D1::ColorF(1.0f, 1.0f, 1.0f, dim_a * la);
                 std::wstring wtxt = utf8_to_wide_idle(ltxt);
                 float tw = measure_dwrite_text_width(dwrite, wtxt, L"Segoe UI", kFixedFontSize, DWRITE_FONT_WEIGHT_BOLD);
+                const float max_pill_text_avail = kIdleLyricMaxPillW - (11.0f + art_sz + 8.0f + 21.0f + 11.0f + (ai_thinking ? 20.0f : 0.0f));
                 float scaled_avail = avail_w / std::max(0.5f, sc);
                 float unscaled_left = center_x - scaled_avail * 0.5f;
                 float unscaled_right = center_x + scaled_avail * 0.5f;
-                bool is_overflow = (tw > avail_w + 1.0f);
+                bool is_overflow = (tw > max_pill_text_avail + 1.0f);
                 bool left_align = (i == active_idx && is_overflow);
                 float pan = (left_align && focus_t > 0.85f) ? compute_marquee_shift(tw + 4.0f) : 0.0f;
                 D2D1_RECT_F lrc = left_align

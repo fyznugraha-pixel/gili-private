@@ -17,6 +17,11 @@ import {
 } from "../../../utils/frostedGlass";
 import { TactileAppearanceIcon } from "../SettingsTactileIcons";
 import { NavbarCardHeader } from "./NavbarCardHeader";
+import { StartIconStylePicker } from "./StartIconStylePicker";
+import { SearchButtonStylePicker } from "./SearchButtonStylePicker";
+import { ClockStylePicker } from "./ClockStylePicker";
+import { AppIndicatorStylePicker } from "./AppIndicatorStylePicker";
+import { GroupSeparatorStylePicker } from "./GroupSeparatorStylePicker";
 
 const ACCENT_COLOR_NAMES: Record<string, { id: string; en: string }> = {
   "#3882f6": { id: "Biru Safir", en: "Sapphire Blue" },
@@ -512,6 +517,46 @@ export const NavbarLookCard: React.FC<NavbarLookCardProps> = ({
           </div>
         )}
       </div>
+
+      <StartIconStylePicker
+        value={config.startIconStyle || "windows11"}
+        accentColor={config.accent}
+        onChange={(startIconStyle) => onChange({ startIconStyle })}
+        isLightMode={isLightMode}
+        isId={isId}
+      />
+
+      <SearchButtonStylePicker
+        value={config.searchButtonStyle || "icon"}
+        accentColor={config.accent}
+        onChange={(searchButtonStyle) => onChange({ searchButtonStyle })}
+        isLightMode={isLightMode}
+        isId={isId}
+      />
+
+      <ClockStylePicker
+        value={config.clockStyle || "stacked"}
+        accentColor={config.accent}
+        onChange={(clockStyle) => onChange({ clockStyle })}
+        isLightMode={isLightMode}
+        isId={isId}
+      />
+
+      <AppIndicatorStylePicker
+        value={config.appIndicatorStyle || "pill"}
+        accentColor={config.accent}
+        onChange={(appIndicatorStyle) => onChange({ appIndicatorStyle })}
+        isLightMode={isLightMode}
+        isId={isId}
+      />
+
+      <GroupSeparatorStylePicker
+        value={config.groupSeparatorStyle || "none"}
+        accentColor={config.accent}
+        onChange={(groupSeparatorStyle) => onChange({ groupSeparatorStyle })}
+        isLightMode={isLightMode}
+        isId={isId}
+      />
     </div>
   );
 };

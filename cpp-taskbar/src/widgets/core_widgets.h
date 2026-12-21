@@ -6,6 +6,7 @@
 #include "core/types.h"
 #include "layout/dock_layout.h"
 #include "render/icon_cache.h"
+#include "widgets/clock_widget.h"
 #include "widgets/module_widgets.h"
 
 #include <d2d1_3.h>
@@ -59,20 +60,18 @@ public:
 private:
     IconCache icon_cache_;
     ModuleWidgetRenderer module_renderer_;
-    winrt::com_ptr<IDWriteTextFormat> clock_time_fmt_;
-    winrt::com_ptr<IDWriteTextFormat> clock_date_fmt_;
+    ClockWidgetRenderer clock_renderer_;
     winrt::com_ptr<IDWriteTextFormat> label_fmt_;
     winrt::com_ptr<IDWriteTextFormat> bat_pct_fmt_;
+    winrt::com_ptr<IDWriteTextFormat> search_hint_fmt_;
 
     void ensure_formats(IDWriteFactory* dwrite_factory);
-    void draw_start_glyph(ID2D1DeviceContext* dc, const RectF& r, ID2D1Brush* accent_brush, bool hovered, bool pressed, DockPosition pos);
-    void draw_search_glyph(ID2D1DeviceContext* dc, const RectF& r, ID2D1Brush* ink, bool hovered, bool pressed, DockPosition pos, bool is_light, ID2D1StrokeStyle* round_stroke);
+    void draw_search_glyph(ID2D1DeviceContext* dc, const RectF& r, ID2D1Brush* ink, ID2D1Brush* sub_ink, ID2D1Brush* accent, SearchButtonStyle btn_style, bool hovered, bool pressed, DockPosition pos, bool is_light, ID2D1StrokeStyle* round_stroke);
     void draw_chevron_glyph(ID2D1DeviceContext* dc, const RectF& r, ID2D1Brush* ink, DockPosition pos, bool is_light, ID2D1StrokeStyle* round_stroke);
     void draw_wifi_glyph(ID2D1DeviceContext* dc, const RectF& r, ID2D1Brush* ink, bool connected, bool is_light, ID2D1StrokeStyle* round_stroke);
     void draw_volume_glyph(ID2D1DeviceContext* dc, const RectF& r, ID2D1Brush* ink, float volume, bool muted, bool is_light, ID2D1StrokeStyle* round_stroke);
     void draw_battery_glyph(ID2D1DeviceContext* dc, const RectF& r, ID2D1Brush* ink, ID2D1Brush* accent, const SystemTrayTelemetry& tel, bool is_vert, bool is_light);
     void draw_bell_glyph(ID2D1DeviceContext* dc, const RectF& r, ID2D1Brush* ink, ID2D1Brush* accent, int unread, bool is_light, ID2D1StrokeStyle* round_stroke);
-    void draw_clock_date(ID2D1DeviceContext* dc, const RectF& r, ID2D1Brush* ink, ID2D1Brush* sub_ink, const NavbarConfig& cfg);
 };
 
 } // namespace gili

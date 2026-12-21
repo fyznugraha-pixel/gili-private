@@ -207,18 +207,27 @@ float estimate_idle_slot_fallback_width(
             return gw + 5.0f + static_cast<float>(dlen) * 5.8f;
         }
         case NotchIdleSlotKind::Cpu:
-        case NotchIdleSlotKind::Ram:
-        case NotchIdleSlotKind::Smart:
-            return 16.0f + 3.0f * char_w;
+        case NotchIdleSlotKind::Ram: {
+            if (is_compact) return 20.0f;
+            const float gw = (st == NotchIdleStyle::Swiss || st == NotchIdleStyle::DotMatrix) ? 15.0f
+                : (st == NotchIdleStyle::Pixel ? 12.0f : 14.0f);
+            return gw + 4.5f + 2.0f * char_w + 7.0f;
+        }
+        case NotchIdleSlotKind::Smart: {
+            if (state.focus_mode != 0) return 13.0f + 4.5f + 4.0f * char_w;
+            if (state.todo_pending_count > 0 || state.shelf_count > 0) {
+                return is_compact ? 17.0f : 13.5f + 4.5f + char_w;
+            }
+            return 15.0f + 5.0f + 3.0f * 5.8f;
+        }
         case NotchIdleSlotKind::NetSpeed: {
-            int val = static_cast<int>(std::round(std::max(0.0f, state.net_mbps)));
-            size_t chars = (val >= 100) ? 4 : 3; // stable "99M" floor
-            return 16.0f + static_cast<float>(chars) * char_w + 2.0f;
+            const bool compact_unit = (st == NotchIdleStyle::Swiss || is_pixel
+                || st == NotchIdleStyle::DotMatrix || is_compact);
+            const float unit_w = compact_unit ? 7.0f : 24.0f;
+            return 13.0f + 4.5f + 3.0f * char_w + 2.0f + unit_w;
         }
-        case NotchIdleSlotKind::Ping: {
-            size_t chars = (state.ping_ms >= 100) ? 5 : 4; // stable "99ms" floor
-            return 16.0f + static_cast<float>(chars) * char_w;
-        }
+        case NotchIdleSlotKind::Ping:
+            return 13.5f + 4.5f + 2.0f * char_w + 15.0f;
         case NotchIdleSlotKind::Weather: {
             size_t chars = std::max<size_t>(3, state.weather_temp.size());
             return 16.0f + static_cast<float>(chars) * char_w;
@@ -229,12 +238,12 @@ float estimate_idle_slot_fallback_width(
         }
         case NotchIdleSlotKind::Fps: {
             size_t chars = (state.fps_val >= 100) ? 3 : 2;
-            return 16.0f + static_cast<float>(std::max<size_t>(3, chars)) * char_w;
+            return static_cast<float>(std::max<size_t>(3, chars)) * char_w + 2.0f + 16.0f;
         }
         case NotchIdleSlotKind::Todo:
         case NotchIdleSlotKind::Notifications:
         case NotchIdleSlotKind::Shelf:
-            return 16.0f + 2.0f * char_w;
+            return 13.0f + 4.5f + 2.0f * char_w;
         case NotchIdleSlotKind::None:
         default:
             return 0.0f;
@@ -424,6 +433,56 @@ void compute_notch_body_origin_in_canvas(
             out_origin_y = canvas_h_dip - body_h_dip - inset;
             break;
     }
+}
+
+void snap_notch_body_rect_to_pixel_grid(
+    const NotchConfig& cfg,
+    float canvas_w_dip,
+    float canvas_h_dip,
+    float dpr,
+    float& io_bw_dip,
+    float& io_bh_dip,
+    float& io_rb_dip,
+    float& io_re_dip,
+    float& out_bx_dip,
+    float& out_by_dip
+) {
+    const float safe_dpr = dpr > 0.1f ? dpr : 1.0f;
+    const int canvas_px_w = std::max(1, static_cast<int>(std::round(canvas_w_dip * safe_dpr)));
+    const int canvas_px_h = std::max(1, static_cast<int>(std::round(canvas_h_dip * safe_dpr)));
+
+    const bool centered_x = (cfg.position == NotchPosition::Top || cfg.position == NotchPosition::Bottom);
+    const bool centered_y = (cfg.position == NotchPosition::Left || cfg.position == NotchPosition::Right);
+
+    auto snap_dim_px = [&](float val_dip, bool match_parity, int canvas_px) -> float {
+        float raw_px = std::max(2.0f, val_dip * safe_dpr);
+        if (!match_parity) {
+            return std::round(raw_px) / safe_dpr;
+        }
+        int parity = canvas_px & 1;
+        int snapped_px = static_cast<int>(std::round((raw_px - static_cast<float>(parity)) * 0.5f)) * 2 + parity;
+        if (snapped_px < 2) snapped_px = 2 + parity;
+        return static_cast<float>(snapped_px) / safe_dpr;
+    };
+
+    io_bw_dip = snap_dim_px(io_bw_dip, centered_x, canvas_px_w);
+    io_bh_dip = snap_dim_px(io_bh_dip, centered_y, canvas_px_h);
+    io_rb_dip = snap_notch_physical_pixel(std::max(0.0f, io_rb_dip), safe_dpr);
+    io_re_dip = snap_notch_physical_pixel(std::max(0.0f, io_re_dip), safe_dpr);
+
+    NotchConfig snapped_cfg = cfg;
+    snapped_cfg.island_top_offset = snap_notch_physical_pixel(std::max(0.0f, cfg.island_top_offset), safe_dpr);
+    compute_notch_body_origin_in_canvas(
+        snapped_cfg,
+        static_cast<float>(canvas_px_w) / safe_dpr,
+        static_cast<float>(canvas_px_h) / safe_dpr,
+        io_bw_dip,
+        io_bh_dip,
+        out_bx_dip,
+        out_by_dip
+    );
+    out_bx_dip = snap_notch_physical_pixel(out_bx_dip, safe_dpr);
+    out_by_dip = snap_notch_physical_pixel(out_by_dip, safe_dpr);
 }
 
 NotchPosition parse_notch_position(const std::string& name) {

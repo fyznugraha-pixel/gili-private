@@ -147,6 +147,10 @@ private:
     void commit_quick_capture();
     void undo_quick_capture();
     void set_quick_capture_activatable(bool activatable);
+    bool is_geometry_animating() const;
+    RECT compute_hit_rect_px(float body_x, float body_y, float body_w, float body_h, float re, float extra_pad_dip) const;
+    void apply_hit_region_rect(const RECT& next_rc);
+    void ensure_hit_region_covers_px(const RECT& needed_rc);
     void update_hit_region(float body_x, float body_y, float body_w, float body_h, float re);
     void set_hit_region_for_state(bool expanded_box);
     bool is_cursor_at_compact_edge(float cx_dip, float cy_dip) const;
@@ -291,6 +295,7 @@ private:
     bool demo_mode_ = false;
     bool os_backdrop_allowed_ = true;
     bool expanded_ = false;
+    bool expand_morph_in_flight_ = false;
     bool drag_over_ = false;
     bool drag_opened_from_idle_ = false;
     bool is_shelf_dragging_out_ = false;
@@ -355,12 +360,23 @@ private:
     std::string replay_title_before_;
     uint64_t replay_deadline_ms_ = 0;
 
-    // Hardware DWM VSync pacer (never starved by WM_MOUSEMOVE, 0% CPU when idle)
+    // Hardware DWM VSync pacer (never starved by WM_MOUSEMOVE, 0% CPU when idle).
+    // Shared state allows bounded shutdown wait + safe detach if DwmFlush stalls during HDMI mode switches.
+    struct VsyncShared {
+        HANDLE wake_event = nullptr;
+        HANDLE done_event = nullptr;
+        HWND target_hwnd = nullptr;
+        std::atomic<bool> active{ false };
+        std::atomic<bool> stop{ false };
+        std::atomic<bool> posted{ false };
+        std::atomic<UINT> frame_interval_ms{ 8 };
+        ~VsyncShared() {
+            if (wake_event) { CloseHandle(wake_event); wake_event = nullptr; }
+            if (done_event) { CloseHandle(done_event); done_event = nullptr; }
+        }
+    };
     std::thread vsync_thread_;
-    HANDLE vsync_wake_event_ = nullptr;
-    std::atomic<bool> vsync_active_{ false };
-    std::atomic<bool> vsync_stop_{ false };
-    std::atomic<bool> vsync_posted_{ false };
+    std::shared_ptr<VsyncShared> vsync_shared_;
 
     // DirectComposition visual tree (zero duplicate GPU devices)
     NotchLiquidGlassBackdrop liquid_glass_;
@@ -397,6 +413,7 @@ private:
     NotchShape cached_geo_shape_ = NotchShape::Notch;
     NotchPosition cached_geo_pos_ = NotchPosition::Top;
     bool has_cached_geo_ = false;
+    float last_idle_measured_w_ = 0.0f;
 };
 
 } // namespace gili

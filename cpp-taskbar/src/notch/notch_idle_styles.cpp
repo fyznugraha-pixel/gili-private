@@ -1,6 +1,7 @@
 #include "notch/notch_idle_styles.h"
 #include "notch/notch_geometry.h"
 #include "notch/notch_idle_glyphs.h"
+#include "notch/notch_idle_item_glyphs.h"
 #include "notch/notch_lucide_icons.h"
 
 #include <algorithm>
@@ -443,12 +444,18 @@ struct ResolvedIdleSlot {
     NotchIdleSlotKind kind = NotchIdleSlotKind::None;
     bool media_spectrum = false;
     bool is_custom = false;
-    LucideIcon icon = LucideIcon::Cpu;
+    bool is_compact_badge_pill = false;
+    bool dimmed = false;
+    int focus_mode = 0;
+    int compact_count = 0;
+    D2D1_COLOR_F compact_bg = D2D1::ColorF(1, 1, 1, 1);
+    D2D1_COLOR_F compact_fg = D2D1::ColorF(0, 0, 0, 1);
     std::wstring text1;
     std::wstring text2;
     D2D1_COLOR_F accent_col = D2D1::ColorF(1, 1, 1, 1);
     float glyph_w = 0.0f;
     float text1_w = 0.0f;
+    float actual_text1_w = 0.0f;
     float text2_w = 0.0f;
     float inner_w = 0.0f;
 };
@@ -468,6 +475,14 @@ ResolvedIdleSlot measure_idle_slot(
     ResolvedIdleSlot r{};
     r.kind = kind;
     if (kind == NotchIdleSlotKind::None) return r;
+
+    // Smart slot (1:1 IdleLayoutSetting.tsx): Focus mode -> pending Todo -> stashed Shelf files -> Date
+    NotchIdleSlotKind eff_kind = kind;
+    if (kind == NotchIdleSlotKind::Smart && state.focus_mode == 0) {
+        eff_kind = (state.todo_pending_count > 0) ? NotchIdleSlotKind::Todo
+            : (state.shelf_count > 0 ? NotchIdleSlotKind::Shelf : NotchIdleSlotKind::Date);
+        r.kind = eff_kind;
+    }
 
     const NotchIdleStyle st = cfg.idle_style;
     const bool is_pixel = (st == NotchIdleStyle::Pixel);
@@ -497,7 +512,7 @@ ResolvedIdleSlot measure_idle_slot(
         return r;
     }
 
-    switch (kind) {
+    switch (eff_kind) {
         case NotchIdleSlotKind::Battery: {
             r.glyph_w = is_compact ? 25.0f
                 : (st == NotchIdleStyle::Jewels ? 18.0f
@@ -507,6 +522,7 @@ ResolvedIdleSlot measure_idle_slot(
             if (is_compact) {
                 r.inner_w = r.glyph_w;
             } else {
+                r.actual_text1_w = measure_dwrite_text_width(dwrite, r.text1, stat_font, stat_size, DWRITE_FONT_WEIGHT_SEMI_BOLD);
                 r.text1_w = measure_txt(r.text1, L"100", stat_font, stat_size, DWRITE_FONT_WEIGHT_SEMI_BOLD);
                 if (!hide_pct_sym) {
                     r.text2_w = measure_dwrite_text_width(dwrite, L"%", stat_font, is_pixel ? 7.5f : 8.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD);
@@ -557,84 +573,150 @@ ResolvedIdleSlot measure_idle_slot(
     r.is_custom = true;
     r.accent_col = stat_col;
     std::wstring ref_txt;
-    switch (kind) {
+    std::wstring ref_unit;
+    const float unit_size = is_pixel ? 7.5f : 8.5f;
+    const bool compact_net_unit = (st == NotchIdleStyle::Swiss || is_pixel
+        || st == NotchIdleStyle::DotMatrix || is_compact);
+
+    switch (eff_kind) {
         case NotchIdleSlotKind::Cpu:
-            r.icon = LucideIcon::Cpu;
-            r.text1 = std::to_wstring(state.cpu_pct) + L"%";
-            ref_txt = L"99%";
-            r.accent_col = D2D1::ColorF(0.38f, 0.65f, 0.98f, alpha);
+            r.text1 = std::to_wstring(state.cpu_pct);
+            r.text2 = is_compact ? L"" : L"%";
+            ref_txt = L"99";
+            ref_unit = r.text2;
+            r.glyph_w = measure_idle_item_glyph_width(eff_kind, st);
             break;
         case NotchIdleSlotKind::Ram:
-            r.icon = LucideIcon::HardDrive;
-            r.text1 = std::to_wstring(state.ram_pct) + L"%";
-            ref_txt = L"99%";
-            r.accent_col = D2D1::ColorF(0.96f, 0.71f, 0.19f, alpha);
+            r.text1 = std::to_wstring(state.ram_pct);
+            r.text2 = is_compact ? L"" : L"%";
+            ref_txt = L"99";
+            ref_unit = r.text2;
+            r.glyph_w = measure_idle_item_glyph_width(eff_kind, st);
             break;
         case NotchIdleSlotKind::NetSpeed: {
-            r.icon = LucideIcon::Wifi;
-            char buf[16]{};
-            std::snprintf(buf, sizeof(buf), "%.0fM", std::max(0.0f, state.net_mbps));
-            r.text1 = utf8_to_wide(buf);
-            ref_txt = L"99M";
-            r.accent_col = D2D1::ColorF(0.20f, 0.77f, 0.63f, alpha);
+            const float mbps = std::max(0.0f, state.net_mbps);
+            const float bytes_per_sec = (mbps * 1000000.0f) / 8.0f;
+            char vbuf[16]{};
+            if (bytes_per_sec >= 1024.0f * 1024.0f * 100.0f) {
+                std::snprintf(vbuf, sizeof(vbuf), "%d", static_cast<int>(std::round(bytes_per_sec / (1024.0f * 1024.0f))));
+                r.text1 = utf8_to_wide(vbuf);
+                r.text2 = compact_net_unit ? L"M" : L"MB/s";
+            } else if (bytes_per_sec >= 1024.0f * 1024.0f) {
+                std::snprintf(vbuf, sizeof(vbuf), "%.1f", bytes_per_sec / (1024.0f * 1024.0f));
+                r.text1 = utf8_to_wide(vbuf);
+                r.text2 = compact_net_unit ? L"M" : L"MB/s";
+            } else if (bytes_per_sec >= 1024.0f) {
+                std::snprintf(vbuf, sizeof(vbuf), "%d", static_cast<int>(std::round(bytes_per_sec / 1024.0f)));
+                r.text1 = utf8_to_wide(vbuf);
+                r.text2 = compact_net_unit ? L"K" : L"KB/s";
+            } else {
+                r.text1 = L"0";
+                r.text2 = compact_net_unit ? L"K" : L"KB/s";
+            }
+            ref_txt = L"999";
+            ref_unit = compact_net_unit ? L"M" : L"MB/s";
+            r.glyph_w = measure_idle_item_glyph_width(eff_kind, st);
             break;
         }
         case NotchIdleSlotKind::Smart:
-            r.icon = LucideIcon::Activity;
-            r.text1 = std::to_wstring(std::max(state.cpu_pct, state.ram_pct)) + L"%";
-            ref_txt = L"99%";
-            r.accent_col = D2D1::ColorF(0.65f, 0.55f, 0.98f, alpha);
+            // Only reached while a focus mode (DND / Gaming / Sleep) is active
+            r.focus_mode = state.focus_mode;
+            r.text1 = state.focus_mode == 1 ? L"DND" : (state.focus_mode == 2 ? L"Game" : L"Sleep");
+            ref_txt = r.text1;
+            r.glyph_w = measure_idle_focus_glyph_width(st);
             break;
         case NotchIdleSlotKind::Ping:
-            r.icon = LucideIcon::Radio;
-            r.text1 = std::to_wstring(state.ping_ms) + L"ms";
-            ref_txt = L"99ms";
-            r.accent_col = D2D1::ColorF(0.20f, 0.83f, 0.60f, alpha);
+            if (state.ping_ms > 0) {
+                r.text1 = std::to_wstring(state.ping_ms);
+                r.text2 = L"ms";
+                ref_txt = L"999";
+                ref_unit = L"ms";
+            } else {
+                r.text1 = L"Off";
+                ref_txt = L"999";
+                ref_unit = L"ms";
+            }
+            r.glyph_w = measure_idle_item_glyph_width(eff_kind, st);
             break;
         case NotchIdleSlotKind::Weather:
-            r.icon = LucideIcon::Sun;
             r.text1 = utf8_to_wide(state.weather_temp.empty() ? "28\xC2\xB0" : state.weather_temp);
             ref_txt = L"28\u00B0";
-            r.accent_col = D2D1::ColorF(0.98f, 0.78f, 0.22f, alpha);
+            r.glyph_w = measure_idle_item_glyph_width(eff_kind, st);
             break;
         case NotchIdleSlotKind::Todo:
-            r.icon = LucideIcon::ListTodo;
-            r.text1 = std::to_wstring(state.todo_pending_count);
-            ref_txt = L"9";
-            r.accent_col = D2D1::ColorF(0.38f, 0.65f, 0.98f, alpha);
+            r.dimmed = (state.todo_pending_count <= 0);
+            if (is_compact && state.todo_pending_count > 0) {
+                r.is_compact_badge_pill = true;
+                r.compact_count = state.todo_pending_count;
+                r.compact_bg = D2D1::ColorF(0.984f, 0.749f, 0.141f, 1.0f);
+                r.compact_fg = D2D1::ColorF(0.035f, 0.039f, 0.055f, 1.0f);
+                r.glyph_w = measure_idle_item_glyph_width(eff_kind, st, state.todo_pending_count);
+                r.inner_w = r.glyph_w;
+                return r;
+            }
+            r.text1 = state.todo_pending_count > 0 ? std::to_wstring(state.todo_pending_count) : L"";
+            ref_txt = state.todo_pending_count > 0 ? L"9" : L"";
+            r.glyph_w = measure_idle_item_glyph_width(eff_kind, st, state.todo_pending_count);
             break;
         case NotchIdleSlotKind::Prayer:
-            r.icon = LucideIcon::Moon;
             r.text1 = utf8_to_wide(state.prayer_next_label.empty() ? "Ashar" : state.prayer_next_label);
             ref_txt = r.text1;
-            r.accent_col = D2D1::ColorF(0.20f, 0.83f, 0.60f, alpha);
+            r.glyph_w = measure_idle_item_glyph_width(eff_kind, st);
             break;
         case NotchIdleSlotKind::Fps:
-            r.icon = LucideIcon::Monitor;
-            r.text1 = std::to_wstring(state.fps_val);
+            r.text1 = std::to_wstring(state.fps_val > 0 ? state.fps_val : 60);
+            r.text2 = L"FPS";
             ref_txt = L"144";
-            r.accent_col = D2D1::ColorF(0.65f, 0.55f, 0.98f, alpha);
+            ref_unit = L"FPS";
+            r.glyph_w = 0.0f;
             break;
         case NotchIdleSlotKind::Notifications:
-            r.icon = LucideIcon::Bell;
-            r.text1 = std::to_wstring(state.unread_notif_count);
-            ref_txt = L"9";
-            r.accent_col = state.unread_notif_count > 0 ? D2D1::ColorF(0.38f, 0.65f, 0.98f, alpha) : muted;
+            r.dimmed = (state.unread_notif_count <= 0);
+            if (is_compact && state.unread_notif_count > 0) {
+                r.is_compact_badge_pill = true;
+                r.compact_count = state.unread_notif_count;
+                r.compact_bg = is_light
+                    ? D2D1::ColorF(0.388f, 0.400f, 0.945f, 1.0f)
+                    : D2D1::ColorF(0.506f, 0.549f, 0.973f, 1.0f);
+                r.compact_fg = D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f);
+                r.glyph_w = measure_idle_item_glyph_width(eff_kind, st, state.unread_notif_count);
+                r.inner_w = r.glyph_w;
+                return r;
+            }
+            r.text1 = state.unread_notif_count > 0 ? std::to_wstring(state.unread_notif_count) : L"";
+            ref_txt = state.unread_notif_count > 0 ? L"9" : L"";
+            r.glyph_w = measure_idle_item_glyph_width(eff_kind, st, state.unread_notif_count);
             break;
         case NotchIdleSlotKind::Shelf:
-            r.icon = LucideIcon::Folder;
-            r.text1 = std::to_wstring(state.shelf_count);
-            ref_txt = L"9";
-            r.accent_col = D2D1::ColorF(0.98f, 0.75f, 0.24f, alpha);
+            r.dimmed = (state.shelf_count <= 0);
+            if (is_compact && state.shelf_count > 0) {
+                r.is_compact_badge_pill = true;
+                r.compact_count = state.shelf_count;
+                r.compact_bg = D2D1::ColorF(0.220f, 0.741f, 0.973f, 1.0f);
+                r.compact_fg = D2D1::ColorF(0.035f, 0.039f, 0.055f, 1.0f);
+                r.glyph_w = measure_idle_item_glyph_width(eff_kind, st, state.shelf_count);
+                r.inner_w = r.glyph_w;
+                return r;
+            }
+            r.text1 = state.shelf_count > 0 ? std::to_wstring(state.shelf_count) : L"";
+            ref_txt = state.shelf_count > 0 ? L"9" : L"";
+            r.glyph_w = measure_idle_item_glyph_width(eff_kind, st, state.shelf_count);
             break;
         default:
             r.is_custom = false;
             return r;
     }
 
-    (void)is_light;
-    r.text1_w = measure_txt(r.text1, ref_txt, stat_font, stat_size, DWRITE_FONT_WEIGHT_SEMI_BOLD);
-    r.inner_w = 12.0f + 4.0f + r.text1_w;
+    (void)alpha;
+    (void)muted;
+    r.actual_text1_w = r.text1.empty() ? 0.0f : measure_dwrite_text_width(dwrite, r.text1, stat_font, stat_size, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+    r.text1_w = r.text1.empty() ? 0.0f : measure_txt(r.text1, ref_txt, stat_font, stat_size, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+    r.text2_w = r.text2.empty() ? 0.0f : measure_txt(r.text2, ref_unit, stat_font, unit_size, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+    const float icon_gap = (r.glyph_w > 0.0f && r.text1_w > 0.0f) ? 4.5f : 0.0f;
+    const float unit_gap = (r.text1_w > 0.0f && r.text2_w > 0.0f)
+        ? ((eff_kind == NotchIdleSlotKind::Fps || (eff_kind == NotchIdleSlotKind::NetSpeed && !compact_net_unit)) ? 2.0f : 1.0f)
+        : 0.0f;
+    r.inner_w = r.glyph_w + icon_gap + r.text1_w + unit_gap + r.text2_w;
     return r;
 }
 
@@ -744,7 +826,8 @@ void draw_notch_idle_content(
     ResolvedIdleSlot slots[3]{};
     int active_count = 0;
     for (int i = 0; i < 3; ++i) {
-        slots[i] = measure_idle_slot(dwrite, kinds[i], i == 0, cfg, state, is_light, alpha, stat_col, muted, false);
+        // Stable floor keeps neighboring slots (clock, date, battery) from shifting left/right as live digits fluctuate
+        slots[i] = measure_idle_slot(dwrite, kinds[i], i == 0, cfg, state, is_light, alpha, stat_col, muted, true);
         if (slots[i].inner_w > 0.0f) ++active_count;
     }
 
@@ -797,16 +880,60 @@ void draw_notch_idle_content(
                 : D2D1::ColorF(0.20f, 0.83f, 0.60f, alpha);
             draw_mini_spectrum(dc, x, cy, state.spectrum, spec_col);
         } else if (sl.is_custom) {
-            draw_lucide_icon(dc, sl.icon, x + 6.0f, cy, 11.5f, sl.accent_col, 2.0f);
-            draw_notch_text(
-                dc, dwrite, sl.text1, stat_font, stat_size, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                D2D1::RectF(x + 16.0f, body_rect.top, x + 16.0f + sl.text1_w + 2.0f, body_rect.bottom),
-                (i == 1) ? fg : stat_col, DWRITE_TEXT_ALIGNMENT_LEADING
-            );
+            const float slot_alpha = sl.dimmed ? (alpha * 0.45f) : alpha;
+            if (sl.is_compact_badge_pill) {
+                draw_idle_compact_count_badge(dc, dwrite, x, cy, sl.compact_count, sl.compact_bg, sl.compact_fg, slot_alpha);
+            } else {
+                D2D1_COLOR_F glyph_fg = (i == 1) ? fg : stat_col;
+                if (!cfg.custom_text_color_enabled && (sl.kind == NotchIdleSlotKind::Cpu || sl.kind == NotchIdleSlotKind::Ram)) {
+                    const int pct = (sl.kind == NotchIdleSlotKind::Cpu) ? state.cpu_pct : state.ram_pct;
+                    const int crit_thr = (sl.kind == NotchIdleSlotKind::Cpu) ? 90 : 88;
+                    if (pct >= crit_thr) {
+                        glyph_fg = is_light ? D2D1::ColorF(0.863f, 0.149f, 0.149f, alpha) : D2D1::ColorF(0.973f, 0.443f, 0.443f, alpha);
+                    } else if (pct >= 75) {
+                        glyph_fg = is_light ? D2D1::ColorF(0.851f, 0.467f, 0.024f, alpha) : D2D1::ColorF(0.984f, 0.749f, 0.141f, alpha);
+                    }
+                }
+                if (sl.dimmed) glyph_fg.a *= 0.45f;
+                float gw = 0.0f;
+                if (sl.glyph_w > 0.0f && sl.kind == NotchIdleSlotKind::Smart) {
+                    gw = draw_idle_focus_glyph(dc, x, cy, st, sl.focus_mode, is_light, slot_alpha);
+                } else if (sl.glyph_w > 0.0f) {
+                    gw = draw_idle_item_glyph(
+                        dc, dwrite, x, cy, sl.kind, st, state,
+                        glyph_fg, cfg.custom_text_color_enabled, is_light, slot_alpha
+                    );
+                }
+                const float icon_gap = (gw > 0.0f && sl.text1_w > 0.0f) ? 4.5f : 0.0f;
+                const float tight_t1_w = sl.actual_text1_w > 0.0f ? sl.actual_text1_w : sl.text1_w;
+                const float tx = x + gw + icon_gap;
+                if (!sl.text1.empty()) {
+                    draw_notch_text(
+                        dc, dwrite, sl.text1, stat_font, stat_size, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                        D2D1::RectF(tx, body_rect.top, tx + sl.text1_w + 2.0f, body_rect.bottom),
+                        glyph_fg, DWRITE_TEXT_ALIGNMENT_LEADING
+                    );
+                }
+                if (!sl.text2.empty()) {
+                    const bool compact_net_unit = (st == NotchIdleStyle::Swiss || is_pixel
+                        || st == NotchIdleStyle::DotMatrix || is_compact);
+                    const float unit_gap = (sl.kind == NotchIdleSlotKind::Fps
+                        || (sl.kind == NotchIdleSlotKind::NetSpeed && !compact_net_unit)) ? 2.0f : 1.0f;
+                    D2D1_COLOR_F unit_col = glyph_fg;
+                    unit_col.a *= 0.65f;
+                    const float ux = tx + tight_t1_w + unit_gap;
+                    draw_notch_text(
+                        dc, dwrite, sl.text2, stat_font, is_pixel ? 7.5f : 8.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                        D2D1::RectF(ux, body_rect.top + 0.5f, ux + sl.text2_w + 2.0f, body_rect.bottom),
+                        unit_col, DWRITE_TEXT_ALIGNMENT_LEADING
+                    );
+                }
+            }
         } else if (sl.kind == NotchIdleSlotKind::Battery) {
             float gw = draw_idle_battery_glyph(dc, dwrite, x, cy, st, state.battery_percent, state.battery_charging, is_light, alpha);
             if (!is_compact) {
                 float tx = x + gw + 5.0f;
+                float tight_t1_w = sl.actual_text1_w > 0.0f ? sl.actual_text1_w : sl.text1_w;
                 draw_notch_text(
                     dc, dwrite, sl.text1, stat_font, stat_size, DWRITE_FONT_WEIGHT_SEMI_BOLD,
                     D2D1::RectF(tx, body_rect.top, tx + sl.text1_w + 1.0f, body_rect.bottom),
@@ -817,7 +944,7 @@ void draw_notch_idle_content(
                     sym_col.a *= 0.72f;
                     draw_notch_text(
                         dc, dwrite, L"%", stat_font, is_pixel ? 7.5f : 8.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                        D2D1::RectF(tx + sl.text1_w + 0.5f, body_rect.top + 0.5f, tx + sl.text1_w + sl.text2_w + 2.0f, body_rect.bottom),
+                        D2D1::RectF(tx + tight_t1_w + 0.5f, body_rect.top + 0.5f, tx + tight_t1_w + sl.text2_w + 2.0f, body_rect.bottom),
                         sym_col, DWRITE_TEXT_ALIGNMENT_LEADING
                     );
                 }

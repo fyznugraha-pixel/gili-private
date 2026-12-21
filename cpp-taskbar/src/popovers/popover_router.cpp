@@ -129,14 +129,8 @@ void get_catalog_popover_size_for_state(
         return;
     }
     if (canonical_id == "jadwal_kelas") {
-        out_w = 308.0f;
-        const auto* live = popover_find_live(st, "jadwal_kelas");
-        const size_t cnt = (live && !live->items.empty()) ? live->items.size() : st.classes.size();
-        if (cnt == 0) {
-            out_h = 238.0f;
-        } else {
-            out_h = 110.0f + static_cast<float>(std::min<size_t>(cnt, 3)) * 70.0f;
-        }
+        out_w = 312.0f;
+        out_h = compute_class_schedule_popover_height(st);
         return;
     }
     if (canonical_id == "text_snippet") {

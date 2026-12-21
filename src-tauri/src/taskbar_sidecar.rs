@@ -1350,7 +1350,7 @@ mod tests {
             match val["type"].as_str().unwrap_or("") {
                 "hello" => {
                     saw_hello = true;
-                    assert!(write_raw_pipe_locked(pipe, b"{\"type\":\"ping\",\"seq\":42}\n"));
+                    assert!(write_raw_pipe_locked(pipe, b"{\"type\":\"ping\",\"seq\":42}\n", 2_000));
                 }
                 "pong" => {
                     assert_eq!(val["seq"], 42);
@@ -1366,7 +1366,7 @@ mod tests {
                         "cornerRadius": 15
                     });
                     let payload = build_config_sync_ndjson(&cfg, true, false);
-                    assert!(write_raw_pipe_locked(pipe, payload.as_bytes()));
+                    assert!(write_raw_pipe_locked(pipe, payload.as_bytes(), 2_000));
                 }
                 "bounds_sync" => {
                     assert_eq!(val["shape"], "anchored");
@@ -1390,10 +1390,10 @@ mod tests {
                             "batteryCharging": false,
                             "unreadNotifs": 1
                         });
-                        assert!(write_raw_pipe_locked(pipe, build_telemetry_sync_ndjson(&tel).as_bytes()));
-                        assert!(write_raw_pipe_locked(pipe, build_apps_sync_ndjson(&apps).as_bytes()));
+                        assert!(write_raw_pipe_locked(pipe, build_telemetry_sync_ndjson(&tel).as_bytes(), 2_000));
+                        assert!(write_raw_pipe_locked(pipe, build_apps_sync_ndjson(&apps).as_bytes(), 2_000));
                     } else {
-                        let _ = write_raw_pipe_locked(pipe, b"{\"type\":\"shutdown\"}\n");
+                        let _ = write_raw_pipe_locked(pipe, b"{\"type\":\"shutdown\"}\n", 2_000);
                         return false;
                     }
                 }

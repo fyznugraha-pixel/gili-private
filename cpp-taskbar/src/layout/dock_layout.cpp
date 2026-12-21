@@ -154,24 +154,40 @@ struct RawEntry {
     std::string fw_zone;
 };
 
+int normalize_dock_group(int g) {
+    return (g == 1 || g == 3) ? g : 2;
+}
+
+bool needs_group_separator(const RawEntry& prev, const RawEntry& cur, const NavbarConfig& cfg) {
+    if (cfg.group_separator_style == GroupSeparatorStyle::None) return false;
+    return normalize_dock_group(prev.group) != normalize_dock_group(cur.group);
+}
+
 float resolve_pair_gap(const RawEntry& prev, const RawEntry& cur, const NavbarConfig& cfg) {
     const float base_gap = cfg.base_gap_px();
     const float mod_gap = std::clamp(cfg.module_gap, 0.0f, 24.0f);
     const float mod_apps_gap = std::clamp(cfg.module_apps_gap, 0.0f, 32.0f);
 
+    float gap = base_gap;
     bool prev_is_sys = (prev.kind == DockElementKind::WifiButton || prev.kind == DockElementKind::VolumeButton);
     bool cur_is_sys = (cur.kind == DockElementKind::VolumeButton || cur.kind == DockElementKind::BatteryButton);
-    if (prev_is_sys && cur_is_sys) return 2.0f;
+    if (prev_is_sys && cur_is_sys) {
+        gap = 2.0f;
+    } else if ((prev.kind == DockElementKind::NotificationsButton && cur.kind == DockElementKind::ClockDateButton)
+        || (prev.kind == DockElementKind::ClockDateButton && cur.kind == DockElementKind::NotificationsButton)) {
+        gap = 2.0f;
+    } else {
+        const bool prev_is_mod = (prev.kind == DockElementKind::CatalogModule);
+        const bool cur_is_mod = (cur.kind == DockElementKind::CatalogModule);
+        if (prev_is_mod && cur_is_mod) gap = mod_gap;
+        else if (prev_is_mod || cur_is_mod) gap = mod_apps_gap;
+    }
 
-    bool is_notif_clock_pair = (prev.kind == DockElementKind::NotificationsButton && cur.kind == DockElementKind::ClockDateButton)
-        || (prev.kind == DockElementKind::ClockDateButton && cur.kind == DockElementKind::NotificationsButton);
-    if (is_notif_clock_pair) return 2.0f;
-
-    const bool prev_is_mod = (prev.kind == DockElementKind::CatalogModule);
-    const bool cur_is_mod = (cur.kind == DockElementKind::CatalogModule);
-    if (prev_is_mod && cur_is_mod) return mod_gap;
-    if (prev_is_mod || cur_is_mod) return mod_apps_gap;
-    return base_gap;
+    if (needs_group_separator(prev, cur, cfg)) {
+        const float sep_extra = (cfg.group_separator_style == GroupSeparatorStyle::Dot) ? 10.0f : 12.0f;
+        gap = std::max(sep_extra, gap + sep_extra);
+    }
+    return gap;
 }
 
 } // namespace
@@ -310,38 +326,95 @@ DockLayoutResult compute_dock_layout(
         }
     };
 
+    auto search_btn_main_span = [&]() -> float {
+        if (is_vert) return slot_sz;
+        switch (cfg.search_button_style) {
+            case SearchButtonStyle::Spotlight: return 164.0f;
+            case SearchButtonStyle::Pill:      return 136.0f;
+            case SearchButtonStyle::Circle:
+            case SearchButtonStyle::Icon:
+            default:                           return slot_sz;
+        }
+    };
+
     auto append_builtin_slot = [&](const std::string& id, int grp, const std::string& fwz, int slot_idx, bool& apps_emitted) {
-        if (id == "startSearch") {
+        if (id == "start") {
             entries.push_back({ DockElementKind::StartButton, "start", slot_sz, slot_sz, -1, slot_idx, false, tr("Mulai", "Start"), false, grp, fwz });
-            entries.push_back({ DockElementKind::SearchButton, "search", slot_sz, slot_sz, -1, slot_idx, false, tr("Cari", "Search"), false, grp, fwz });
+        } else if (id == "search") {
+            entries.push_back({ DockElementKind::SearchButton, "search", search_btn_main_span(), slot_sz, -1, slot_idx, false, tr("Cari", "Search"), false, grp, fwz });
+        } else if (id == "startSearch") {
+            entries.push_back({ DockElementKind::StartButton, "start", slot_sz, slot_sz, -1, slot_idx, false, tr("Mulai", "Start"), false, grp, fwz });
+            entries.push_back({ DockElementKind::SearchButton, "search", search_btn_main_span(), slot_sz, -1, slot_idx, false, tr("Cari", "Search"), false, grp, fwz });
         } else if (id == "pinnedApps" || id == "runningApps") {
             if (!apps_emitted) {
                 apps_emitted = true;
                 append_apps_entries(grp, fwz, slot_idx);
             }
         } else if (id == "hiddenTray") {
-            entries.push_back({ DockElementKind::HiddenTrayButton, "hiddenTray", is_vert ? slot_sz : 28.0f, is_vert ? 28.0f : slot_sz, -1, slot_idx, false, tr("Ikon tersembunyi", "Hidden icons"), false, grp, fwz });
+            entries.push_back({ DockElementKind::HiddenTrayButton, "hiddenTray", 28.0f, slot_sz, -1, slot_idx, false, tr("Ikon tersembunyi", "Hidden icons"), false, grp, fwz });
         } else if (id == "systemIcons") {
-            entries.push_back({ DockElementKind::WifiButton, "wifi", is_vert ? slot_sz : 24.0f, is_vert ? 24.0f : slot_sz, -1, slot_idx, false, tr("Pengaturan Cepat", "Quick Settings"), false, grp, fwz });
-            entries.push_back({ DockElementKind::VolumeButton, "volume", is_vert ? slot_sz : 24.0f, is_vert ? 24.0f : slot_sz, -1, slot_idx, false, "Volume", false, grp, fwz });
+            entries.push_back({ DockElementKind::WifiButton, "wifi", 24.0f, slot_sz, -1, slot_idx, false, tr("Pengaturan Cepat", "Quick Settings"), false, grp, fwz });
+            entries.push_back({ DockElementKind::VolumeButton, "volume", 24.0f, slot_sz, -1, slot_idx, false, "Volume", false, grp, fwz });
             float bat_main = is_vert ? (telemetry.battery_present ? 34.0f : 28.0f) : (telemetry.battery_present ? 58.0f : 44.0f);
             entries.push_back({ DockElementKind::BatteryButton, "battery", bat_main, slot_sz, -1, slot_idx, false, tr("Daya & Baterai", "Power & Battery"), false, grp, fwz });
         } else if (id == "notifications") {
-            entries.push_back({ DockElementKind::NotificationsButton, "notifications", is_vert ? slot_sz : 28.0f, is_vert ? 28.0f : slot_sz, -1, slot_idx, false, tr("Notifikasi", "Notifications"), telemetry.unread_notifs > 0, grp, fwz });
+            entries.push_back({ DockElementKind::NotificationsButton, "notifications", 28.0f, slot_sz, -1, slot_idx, false, tr("Notifikasi", "Notifications"), telemetry.unread_notifs > 0, grp, fwz });
         } else if (id == "clockDate") {
-            float clk_main = is_vert ? 38.0f : (cfg.clock_24h ? 62.0f : 74.0f);
+            float clk_main = 38.0f;
+            if (!is_vert) {
+                switch (cfg.clock_style) {
+                    case ClockDisplayStyle::Inline:
+                        clk_main = cfg.clock_24h ? 104.0f : 122.0f;
+                        break;
+                    case ClockDisplayStyle::ClockOnly:
+                        clk_main = cfg.clock_24h ? 52.0f : 68.0f;
+                        break;
+                    case ClockDisplayStyle::Pill:
+                        clk_main = cfg.clock_24h ? 76.0f : 88.0f;
+                        break;
+                    case ClockDisplayStyle::AnalogDigital:
+                        clk_main = cfg.clock_24h ? 74.0f : 92.0f;
+                        break;
+                    case ClockDisplayStyle::WithSeconds:
+                        clk_main = cfg.clock_24h ? 74.0f : 94.0f;
+                        break;
+                    case ClockDisplayStyle::SplitBadge:
+                        clk_main = cfg.clock_24h ? 82.0f : 98.0f;
+                        break;
+                    case ClockDisplayStyle::AnalogOnly:
+                        clk_main = 36.0f;
+                        break;
+                    case ClockDisplayStyle::FlipTiles:
+                        clk_main = cfg.clock_24h ? 66.0f : 84.0f;
+                        break;
+                    case ClockDisplayStyle::DayPill:
+                        clk_main = cfg.clock_24h ? 86.0f : 102.0f;
+                        break;
+                    case ClockDisplayStyle::Editorial:
+                        clk_main = cfg.clock_24h ? 76.0f : 92.0f;
+                        break;
+                    case ClockDisplayStyle::MonoCode:
+                        clk_main = cfg.clock_24h ? 82.0f : 100.0f;
+                        break;
+                    case ClockDisplayStyle::Stacked:
+                    default:
+                        clk_main = cfg.clock_24h ? 62.0f : 74.0f;
+                        break;
+                }
+            }
             entries.push_back({ DockElementKind::ClockDateButton, "clockDate", clk_main, slot_sz, -1, slot_idx, false, tr("Jam & Kalender", "Clock & Calendar"), false, grp, fwz });
         }
     };
 
     bool apps_emitted = false;
     if (cfg.modules.empty()) {
-        append_builtin_slot("startSearch", 1, "", 0, apps_emitted);
-        append_builtin_slot("pinnedApps", 2, "", 1, apps_emitted);
-        append_builtin_slot("hiddenTray", 3, "", 3, apps_emitted);
-        append_builtin_slot("systemIcons", 3, "", 4, apps_emitted);
-        append_builtin_slot("notifications", 3, "", 5, apps_emitted);
-        append_builtin_slot("clockDate", 3, "", 6, apps_emitted);
+        append_builtin_slot("start", 1, "", 0, apps_emitted);
+        append_builtin_slot("search", 1, "", 1, apps_emitted);
+        append_builtin_slot("pinnedApps", 2, "", 2, apps_emitted);
+        append_builtin_slot("hiddenTray", 3, "", 4, apps_emitted);
+        append_builtin_slot("systemIcons", 3, "", 5, apps_emitted);
+        append_builtin_slot("notifications", 3, "", 6, apps_emitted);
+        append_builtin_slot("clockDate", 3, "", 7, apps_emitted);
     } else {
         // Respect group ordering (1 -> 2 -> 3) in non-FullWidth mode, and exact fwZone in FullWidth mode
         auto emit_slot = [&](int slot_idx) {
@@ -444,7 +517,12 @@ DockLayoutResult compute_dock_layout(
             for (size_t k = 0; k < zones[z].size(); ++k) {
                 const auto& e = entries[zones[z][k]];
                 if (k > 0) {
-                    cursor += resolve_pair_gap(entries[zones[z][k - 1]], e, cfg) * res.content_scale;
+                    const auto& prev_e = entries[zones[z][k - 1]];
+                    float gap_scaled = resolve_pair_gap(prev_e, e, cfg) * res.content_scale;
+                    if (needs_group_separator(prev_e, e, cfg) && cursor + gap_scaled < max_end_main) {
+                        res.group_separator_positions.push_back(cursor + gap_scaled * 0.5f);
+                    }
+                    cursor += gap_scaled;
                 }
                 float w = (is_vert ? e.cross_span : e.main_span) * res.content_scale;
                 float h = (is_vert ? e.main_span : e.cross_span) * res.content_scale;
@@ -490,7 +568,12 @@ DockLayoutResult compute_dock_layout(
         for (size_t i = 0; i < entries.size(); ++i) {
             const auto& e = entries[i];
             if (i > 0) {
-                cursor += resolve_pair_gap(entries[i - 1], e, cfg) * res.content_scale;
+                const auto& prev_e = entries[i - 1];
+                float gap_scaled = resolve_pair_gap(prev_e, e, cfg) * res.content_scale;
+                if (needs_group_separator(prev_e, e, cfg) && cursor + gap_scaled < final_main) {
+                    res.group_separator_positions.push_back(cursor + gap_scaled * 0.5f);
+                }
+                cursor += gap_scaled;
             }
             float w = (is_vert ? e.cross_span : e.main_span) * res.content_scale;
             float h = (is_vert ? e.main_span : e.cross_span) * res.content_scale;

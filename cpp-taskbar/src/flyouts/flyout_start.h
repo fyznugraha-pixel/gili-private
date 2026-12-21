@@ -55,9 +55,12 @@ void draw_flyout_item_context_menu(
     const std::function<void()>& close_flyout
 );
 
+void compute_start_flyout_size(StartMenuStyle style, float& out_w, float& out_h);
+
 float draw_start_flyout(
     FlyoutDrawCtx& ctx,
     StartFlyoutState& state,
+    StartMenuStyle style,
     std::vector<FlyoutHitControl>& out_controls,
     const std::function<void(const FlyoutActionEvent&)>& emit_action,
     const std::function<void(const std::string& initial_tab, const std::string& initial_query)>& open_search,

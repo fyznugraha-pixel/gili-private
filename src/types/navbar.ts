@@ -22,6 +22,38 @@ export type NavbarIconTheme =
   | "contrast";
 export type NavbarAutoHideMode = "normal" | "maxsize";
 export type NavbarWindowAnimation = "genie" | "normal";
+export type NavbarStartMenuStyle = "classic" | "launchpad" | "dual_pane" | "compact";
+export type NavbarStartIconStyle =
+  | "windows11"
+  | "monochrome"
+  | "classic"
+  | "win7_orb"
+  | "win_retro"
+  | "win_accent"
+  | "win_outline"
+  | "aurora_tile"
+  | "win_bloom"
+  | "win_pearl"
+  | "win_metro"
+  | "grid";
+export type NavbarSearchButtonStyle = "icon" | "pill" | "spotlight" | "circle";
+export type NavbarSearchFlyoutStyle = "panel" | "spotlight" | "spotlight_split" | "compact";
+export type NavbarQuickSettingsStyle = "classic" | "bento" | "compact" | "deck";
+export type NavbarClockStyle =
+  | "stacked"
+  | "inline"
+  | "clock_only"
+  | "pill"
+  | "analog_digital"
+  | "with_seconds"
+  | "split_badge"
+  | "analog_only"
+  | "flip_tiles"
+  | "day_pill"
+  | "editorial"
+  | "mono_code";
+export type NavbarAppIndicatorStyle = "pill" | "dot" | "glow_bar" | "frame";
+export type NavbarGroupSeparatorStyle = "none" | "hairline" | "dot" | "accent_pill";
 export type NavbarModuleView = "compact" | "full";
 export type NavbarPowerState = "ACTIVE" | "IDLE" | "SUSPENDED";
 
@@ -72,10 +104,18 @@ export interface NavbarConfig {
   magnify: boolean;
   appLabels: boolean;
   clock24h: boolean;
+  clockStyle?: NavbarClockStyle;
+  appIndicatorStyle?: NavbarAppIndicatorStyle;
+  groupSeparatorStyle?: NavbarGroupSeparatorStyle;
   hideWindowsTaskbar: boolean;
   useGiliStart?: boolean;
+  startMenuStyle?: NavbarStartMenuStyle;
+  startIconStyle?: NavbarStartIconStyle;
+  searchButtonStyle?: NavbarSearchButtonStyle;
   useGiliSearch?: boolean;
+  searchFlyoutStyle?: NavbarSearchFlyoutStyle;
   useGiliQuickSettings?: boolean;
+  quickSettingsStyle?: NavbarQuickSettingsStyle;
   useGiliVolumeOutput?: boolean;
   useGiliNotificationsCalendar?: boolean;
   useGiliTray?: boolean;
@@ -83,7 +123,8 @@ export interface NavbarConfig {
 }
 
 export const BUILTIN_MODULE_IDS = [
-  "startSearch",
+  "start",
+  "search",
   "pinnedApps",
   "runningApps",
   "hiddenTray",
@@ -95,7 +136,8 @@ export const BUILTIN_MODULE_IDS = [
 export type BuiltinModuleId = (typeof BUILTIN_MODULE_IDS)[number];
 
 export const DEFAULT_NAVBAR_MODULES: NavbarModuleConfig[] = [
-  { id: "startSearch", group: 1, enabled: true, view: "compact" },
+  { id: "start", group: 1, enabled: true, view: "compact" },
+  { id: "search", group: 1, enabled: true, view: "compact" },
   { id: "pinnedApps", group: 2, enabled: true, view: "compact" },
   { id: "runningApps", group: 2, enabled: true, view: "compact" },
   { id: "hiddenTray", group: 3, enabled: true, view: "compact" },
@@ -133,10 +175,18 @@ export const DEFAULT_NAVBAR_CONFIG: NavbarConfig = {
   magnify: true,
   appLabels: false,
   clock24h: true,
+  clockStyle: "stacked",
+  appIndicatorStyle: "pill",
+  groupSeparatorStyle: "none",
   hideWindowsTaskbar: false,
   useGiliStart: false,
+  startMenuStyle: "classic",
+  startIconStyle: "windows11",
+  searchButtonStyle: "icon",
   useGiliSearch: false,
+  searchFlyoutStyle: "panel",
   useGiliQuickSettings: false,
+  quickSettingsStyle: "classic",
   useGiliVolumeOutput: false,
   useGiliNotificationsCalendar: false,
   useGiliTray: false,

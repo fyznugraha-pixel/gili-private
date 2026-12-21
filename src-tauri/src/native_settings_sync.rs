@@ -1,8 +1,10 @@
 use serde_json::{json, Map, Value};
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Condvar, Mutex, OnceLock};
+use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 use tauri_plugin_store::StoreExt;
 
@@ -10,6 +12,37 @@ static SETTINGS_CACHE: OnceLock<Mutex<Map<String, Value>>> = OnceLock::new();
 static SETTINGS_APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
 static SETTINGS_WRITE_LOCK: Mutex<()> = Mutex::new(());
 static SETTINGS_WRITE_SEQ: AtomicU64 = AtomicU64::new(0);
+static SETTINGS_RESET_GEN: AtomicU64 = AtomicU64::new(0);
+// Lock ordering whenever multiple locks are held:
+//   SETTINGS_WRITE_LOCK -> SETTINGS_CACHE -> PENDING_PERSIST
+static PENDING_PERSIST: OnceLock<(Mutex<HashSet<String>>, Condvar)> = OnceLock::new();
+static PERSIST_WORKER_STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn pending_persist_signal() -> &'static (Mutex<HashSet<String>>, Condvar) {
+    PENDING_PERSIST.get_or_init(|| (Mutex::new(HashSet::new()), Condvar::new()))
+}
+
+fn ensure_persist_worker_started() {
+    if PERSIST_WORKER_STARTED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let _ = std::thread::Builder::new()
+        .name("gili_settings_persist".into())
+        .spawn(|| {
+            let (lock, cvar) = pending_persist_signal();
+            loop {
+                let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                while guard.is_empty() {
+                    guard = cvar.wait(guard).unwrap_or_else(|e| e.into_inner());
+                }
+                let gen_before = SETTINGS_RESET_GEN.load(Ordering::Acquire);
+                drop(guard);
+                // Coalesce rapid bursts (e.g. opacity/blur slider drags) into a single disk write
+                std::thread::sleep(Duration::from_millis(120));
+                persist_merged_settings_inner(&[], false, Some(gen_before));
+            }
+        });
+}
 
 pub fn set_settings_app_handle(app: AppHandle) {
     let _ = SETTINGS_APP_HANDLE.set(app);
@@ -102,33 +135,66 @@ fn save_map_to_disk_unlocked(path: &Path, map: &Map<String, Value>) {
 }
 
 fn persist_merged_settings(updated_keys: &[(String, Value)]) {
+    persist_merged_settings_inner(updated_keys, true, None);
+}
+
+/// Drains dirty keys atomically under SETTINGS_WRITE_LOCK -> SETTINGS_CACHE -> PENDING_PERSIST
+/// so concurrent writers never revert newer cache values to stale snapshots.
+fn persist_merged_settings_inner(
+    direct_keys: &[(String, Value)],
+    force_write: bool,
+    expected_reset_gen: Option<u64>,
+) {
     let _write_guard = SETTINGS_WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(expected) = expected_reset_gen {
+        if SETTINGS_RESET_GEN.load(Ordering::Acquire) != expected {
+            return;
+        }
+    }
     let path = settings_json_path();
 
-    // Pull any JS-written keys from tauri-plugin-store so Rust never clobbers store-only keys
-    // (e.g. opt_navbar_config), and push our updated keys back so plugin-store never clobbers Rust keys
-    // (e.g. gili_muted_notif_apps_v1, opt_tabs_preferences).
+    // Read plugin-store entries before locking SETTINGS_CACHE to avoid nesting plugin-store locks.
     let plugin_store = SETTINGS_APP_HANDLE
         .get()
         .and_then(|app| app.store("settings.json").ok());
+    let plugin_entries: Vec<(String, Value)> = plugin_store
+        .as_ref()
+        .map(|st| st.entries())
+        .unwrap_or_default();
 
-    let merged = {
+    let (merged, updates_for_plugin_store) = {
         let mut guard = cache().lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(ref st) = plugin_store {
-            for (k, v) in st.entries() {
-                if !updated_keys.iter().any(|(uk, _)| uk == &k) {
-                    guard.insert(k, v);
-                }
+        let mut dirty_keys: HashSet<String> = if let Some((lock, _)) = PENDING_PERSIST.get() {
+            let mut g = lock.lock().unwrap_or_else(|e| e.into_inner());
+            std::mem::take(&mut *g)
+        } else {
+            HashSet::new()
+        };
+
+        for (k, v) in direct_keys {
+            guard.insert(k.clone(), v.clone());
+            dirty_keys.insert(k.clone());
+        }
+        if dirty_keys.is_empty() && !force_write {
+            return;
+        }
+
+        // Pull JS-written store keys without overwriting dirty keys owned by Rust.
+        for (k, v) in plugin_entries {
+            if !dirty_keys.contains(&k) {
+                guard.insert(k, v);
             }
         }
-        for (k, v) in updated_keys {
-            guard.insert(k.clone(), v.clone());
-        }
-        guard.clone()
+
+        let updates: Vec<(String, Value)> = dirty_keys
+            .iter()
+            .filter_map(|k| guard.get(k).map(|v| (k.clone(), v.clone())))
+            .collect();
+        (guard.clone(), updates)
     };
 
     if let Some(ref st) = plugin_store {
-        for (k, v) in updated_keys {
+        for (k, v) in &updates_for_plugin_store {
             if st.get(k).as_ref() != Some(v) {
                 st.set(k.clone(), v.clone());
             }
@@ -139,13 +205,37 @@ fn persist_merged_settings(updated_keys: &[(String, Value)]) {
 }
 
 pub fn flush_settings_to_disk() {
-    persist_merged_settings(&[]);
+    persist_merged_settings_inner(&[], true, None);
+}
+
+/// Cancels queued debounced writes and bumps reset generation so sleeping persist workers
+/// never resurrect pre-reset settings onto disk.
+fn discard_pending_persist(clear_cache: bool) {
+    let _write_guard = SETTINGS_WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    SETTINGS_RESET_GEN.fetch_add(1, Ordering::SeqCst);
+    let mut guard = cache().lock().unwrap_or_else(|e| e.into_inner());
+    if clear_cache {
+        guard.clear();
+    }
+    if let Some((lock, _)) = PENDING_PERSIST.get() {
+        lock.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
 }
 
 #[tauri::command]
-pub fn flush_all_settings() -> bool {
-    flush_settings_to_disk();
+pub async fn flush_all_settings() -> bool {
+    let _ = tauri::async_runtime::spawn_blocking(flush_settings_to_disk).await;
     true
+}
+
+/// Native taskbar edits (module view toggles, reorder) only land in this cache, so the settings
+/// window reads it before editing modules instead of trusting its own possibly stale copy.
+#[tauri::command]
+pub fn get_navbar_config_snapshot() -> Option<Value> {
+    if !crate::taskbar_sidecar::is_cpp_sidecar_mode() {
+        return None;
+    }
+    get_setting("opt_navbar_config")
 }
 
 fn cache() -> &'static Mutex<Map<String, Value>> {
@@ -191,10 +281,15 @@ pub fn get_notif_duration_ms() -> u64 {
 
 pub fn set_setting_in_cache(key: &str, value: Value, persist_disk: bool) {
     if persist_disk {
-        persist_merged_settings(&[(key.to_string(), value)]);
-    } else {
-        let mut guard = cache().lock().unwrap_or_else(|e| e.into_inner());
-        guard.insert(key.to_string(), value);
+        ensure_persist_worker_started();
+    }
+    let mut guard = cache().lock().unwrap_or_else(|e| e.into_inner());
+    guard.insert(key.to_string(), value);
+    if persist_disk {
+        let (lock, cvar) = pending_persist_signal();
+        let mut pending = lock.lock().unwrap_or_else(|e| e.into_inner());
+        pending.insert(key.to_string());
+        cvar.notify_one();
     }
 }
 
@@ -222,6 +317,25 @@ pub fn is_clipboard_enabled() -> bool {
 
 pub fn is_ocr_enabled() -> bool {
     get_setting_bool("opt_ocr", false)
+}
+
+pub fn is_notch_tab_enabled_in_prefs(prefs: Option<&Value>, tab_id: &str) -> bool {
+    if let Some(items) = prefs
+        .and_then(|v| v.get("items"))
+        .and_then(|v| v.as_array())
+    {
+        for item in items {
+            if item.get("id").and_then(|v| v.as_str()) == Some(tab_id) {
+                return item.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true);
+            }
+        }
+    }
+    !matches!(tab_id, "clipboard" | "volume_mixer" | "notif_center")
+}
+
+pub fn is_notch_tab_enabled(tab_id: &str) -> bool {
+    let prefs = get_setting("opt_tabs_preferences");
+    is_notch_tab_enabled_in_prefs(prefs.as_ref(), tab_id)
 }
 
 pub fn is_auto_compact_enabled() -> bool {
@@ -528,25 +642,31 @@ pub fn push_current_notch_config_to_sidecar() {
 }
 
 fn propagate_language_change(lang: &str) {
-    crate::taskbar_sidecar_modules::set_sidecar_ui_language(lang);
-    crate::desktop_widgets_bridge::sync_native_settings_to_widgets();
-    crate::ai_quota_monitor::invalidate_cache();
-    if crate::taskbar_sidecar::is_sidecar_connected() {
-        let ai_snap = crate::ai_quota_monitor::get_ai_quota_snapshot_internal(true);
-        crate::taskbar_sidecar_modules::merge_and_push_module_snapshots(&[
-            crate::ai_quota_monitor::build_taskbar_module_snapshot(false),
-        ]);
-        crate::taskbar_sidecar::send_flyout_data(
-            "module:kuota_ai",
-            &json!({ "aiQuota": ai_snap }),
-        );
-        crate::taskbar_native_feeder::push_stateful_module_snapshots_now();
-    }
+    let lang_owned = lang.to_string();
+    crate::taskbar_sidecar_modules::set_sidecar_ui_language(&lang_owned);
     if let Some(nav_cfg) = get_navbar_config_with_language() {
         crate::taskbar_sidecar::push_taskbar_sidecar_config(nav_cfg);
     }
     crate::native_background_services::trigger_weather_refresh();
-    crate::standby_window::native_bridge::push_native_standby_data_now();
+    // Offload heavy directory crawls (AI quota JSONL scan) & StandBy process snapshots off UI thread
+    let _ = std::thread::Builder::new()
+        .name("gili_lang_propagate".into())
+        .spawn(move || {
+            crate::desktop_widgets_bridge::sync_native_settings_to_widgets();
+            crate::ai_quota_monitor::invalidate_cache();
+            if crate::taskbar_sidecar::is_sidecar_connected() {
+                let ai_snap = crate::ai_quota_monitor::get_ai_quota_snapshot_internal(true);
+                crate::taskbar_sidecar_modules::merge_and_push_module_snapshots(&[
+                    crate::ai_quota_monitor::build_taskbar_module_snapshot(false),
+                ]);
+                crate::taskbar_sidecar::send_flyout_data(
+                    "module:kuota_ai",
+                    &json!({ "aiQuota": ai_snap }),
+                );
+                crate::taskbar_native_feeder::push_stateful_module_snapshots_now();
+            }
+            crate::standby_window::native_bridge::push_native_standby_data_now();
+        });
 }
 
 pub fn bootstrap_native_settings() {
@@ -828,8 +948,15 @@ pub fn handle_broadcast_settings_sync(app: &AppHandle, payload: &Value) {
         return;
     }
 
+    if msg_type == "settings_reset_begin" {
+        discard_pending_persist(true);
+        crate::taskbar_sidecar_notch::reset_notch_config_persist_state();
+        return;
+    }
+
     if msg_type == "settings_reset" {
-        let _ = crate::native_stores::update_store_section("notch_config", json!({}));
+        discard_pending_persist(true);
+        crate::taskbar_sidecar_notch::reset_notch_config_persist_state();
         reload_settings_from_disk();
         bootstrap_native_settings();
         let _ = crate::native_background_services::sync_native_global_shortcuts(app);
@@ -859,7 +986,11 @@ pub fn handle_broadcast_settings_sync(app: &AppHandle, payload: &Value) {
 
     if msg_type == "tabs_preferences" {
         if let Some(data) = payload.get("data").cloned() {
+            let prayer_enabled = is_notch_tab_enabled_in_prefs(Some(&data), "prayer_reminder");
             set_setting_in_cache("opt_tabs_preferences", data, true);
+            if !prayer_enabled {
+                crate::native_audio::stop_adzan();
+            }
             if crate::taskbar_sidecar_notch::is_cpp_notch_mode() {
                 push_current_notch_config_to_sidecar();
             }
@@ -1020,5 +1151,20 @@ mod tests {
         assert_eq!(tab_name_to_index("control"), Some(1));
         assert_eq!(tab_name_to_index("prayer"), Some(10));
         assert_eq!(tab_name_to_index("unknown"), None);
+    }
+
+    #[test]
+    fn test_is_notch_tab_enabled_in_prefs() {
+        assert!(is_notch_tab_enabled_in_prefs(None, "prayer_reminder"));
+        assert!(!is_notch_tab_enabled_in_prefs(None, "clipboard"));
+
+        let prefs = json!({
+            "items": [
+                { "id": "prayer_reminder", "enabled": false },
+                { "id": "clipboard", "enabled": true }
+            ]
+        });
+        assert!(!is_notch_tab_enabled_in_prefs(Some(&prefs), "prayer_reminder"));
+        assert!(is_notch_tab_enabled_in_prefs(Some(&prefs), "clipboard"));
     }
 }

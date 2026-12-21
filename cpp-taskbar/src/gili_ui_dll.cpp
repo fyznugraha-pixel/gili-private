@@ -9,6 +9,7 @@
 #include <atomic>
 #include <cstdio>
 #include <exception>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -20,8 +21,18 @@ std::mutex g_lifecycle_mu;
 std::mutex g_pipe_mu;
 gili::PipeClient* g_active_pipe = nullptr;
 std::atomic<bool> g_running{ false };
-std::atomic<bool> g_stop_requested{ false };
 std::thread g_ui_thread;
+
+// One UiSession per gili_ui_start(). A detached thread from a timed-out stop keeps its own session
+// so it can never clear the pipe/running state of a newer session on exit.
+struct UiSession {
+    std::atomic<bool> stop_requested{ false };
+    HANDLE done_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    ~UiSession() {
+        if (done_event) CloseHandle(done_event);
+    }
+};
+std::shared_ptr<UiSession> g_session;
 
 } // namespace
 
@@ -44,16 +55,16 @@ __declspec(dllexport) int gili_ui_start(int enable_notch, gili::PipeClient::Inpr
     if (g_ui_thread.joinable()) {
         g_ui_thread.join();
     }
-
+    auto session = std::make_shared<UiSession>();
     {
         std::lock_guard<std::mutex> plock(g_pipe_mu);
-        g_stop_requested.store(false, std::memory_order_release);
+        g_session = session;
+        g_running.store(true, std::memory_order_release);
     }
-    g_running.store(true, std::memory_order_release);
     HINSTANCE hinst = g_dll_module ? reinterpret_cast<HINSTANCE>(g_dll_module) : GetModuleHandleW(nullptr);
     bool notch_flag = (enable_notch != 0);
 
-    g_ui_thread = std::thread([hinst, notch_flag, outgoing_cb]() {
+    g_ui_thread = std::thread([hinst, notch_flag, outgoing_cb, session]() {
         gili::install_cpp_crash_guards("gili_ui_dll", false);
         winrt::init_apartment(winrt::apartment_type::single_threaded);
         HRESULT ole_hr = OleInitialize(nullptr);
@@ -66,16 +77,19 @@ __declspec(dllexport) int gili_ui_start(int enable_notch, gili::PipeClient::Inpr
                 hinst,
                 notch_flag,
                 outgoing_cb,
-                [](gili::PipeClient* pipe) {
+                [session](gili::PipeClient* pipe) {
                     std::lock_guard<std::mutex> plock(g_pipe_mu);
-                    g_active_pipe = pipe;
-                    if (pipe && g_stop_requested.load(std::memory_order_acquire)) {
-                        pipe->push_incoming_line("{\"type\":\"shutdown\"}");
+                    if (g_session != session || session->stop_requested.load(std::memory_order_acquire)) {
+                        if (pipe) {
+                            pipe->push_incoming_line("{\"type\":\"shutdown\"}");
+                        }
+                        return;
                     }
+                    g_active_pipe = pipe;
                 },
-                []() {
+                [session]() {
                     std::lock_guard<std::mutex> plock(g_pipe_mu);
-                    g_active_pipe = nullptr;
+                    if (g_session == session) g_active_pipe = nullptr;
                 }
             );
         } catch (const winrt::hresult_error& ex) {
@@ -98,20 +112,33 @@ __declspec(dllexport) int gili_ui_start(int enable_notch, gili::PipeClient::Inpr
 
         {
             std::lock_guard<std::mutex> plock(g_pipe_mu);
-            g_active_pipe = nullptr;
+            if (g_session == session) g_active_pipe = nullptr;
         }
         timeEndPeriod(1);
         if (SUCCEEDED(ole_hr)) {
             OleUninitialize();
         }
         winrt::uninit_apartment();
-        g_running.store(false, std::memory_order_release);
-        if (exited_with_error) {
-            static constexpr char kErrExitMsg[] = "{\"type\":\"inproc_exited\",\"reason\":\"exception\"}\n";
-            outgoing_cb(kErrExitMsg, sizeof(kErrExitMsg) - 1);
-        } else {
-            static constexpr char kCleanExitMsg[] = "{\"type\":\"inproc_exited\",\"reason\":\"clean\"}\n";
-            outgoing_cb(kCleanExitMsg, sizeof(kCleanExitMsg) - 1);
+        bool still_current = false;
+        {
+            std::lock_guard<std::mutex> plock(g_pipe_mu);
+            still_current = (g_session == session);
+            if (still_current) {
+                g_running.store(false, std::memory_order_release);
+            }
+        }
+        const bool stop_requested = session->stop_requested.load(std::memory_order_acquire);
+        if (session->done_event) {
+            SetEvent(session->done_event);
+        }
+        if (!stop_requested && still_current) {
+            if (exited_with_error) {
+                static constexpr char kErrExitMsg[] = "{\"type\":\"inproc_exited\",\"reason\":\"exception\"}\n";
+                outgoing_cb(kErrExitMsg, sizeof(kErrExitMsg) - 1);
+            } else {
+                static constexpr char kCleanExitMsg[] = "{\"type\":\"inproc_exited\",\"reason\":\"clean\"}\n";
+                outgoing_cb(kCleanExitMsg, sizeof(kCleanExitMsg) - 1);
+            }
         }
     });
     return 1;
@@ -131,17 +158,34 @@ __declspec(dllexport) int gili_ui_is_running() {
 
 __declspec(dllexport) void gili_ui_stop() {
     std::lock_guard<std::mutex> lock(g_lifecycle_mu);
+    std::shared_ptr<UiSession> session;
     {
         std::lock_guard<std::mutex> plock(g_pipe_mu);
-        g_stop_requested.store(true, std::memory_order_release);
+        session = g_session;
+        if (session) {
+            session->stop_requested.store(true, std::memory_order_release);
+        }
         if (g_active_pipe) {
             g_active_pipe->push_incoming_line("{\"type\":\"shutdown\"}");
         }
     }
     if (g_ui_thread.joinable()) {
-        g_ui_thread.join();
+        bool finished = true;
+        if (session && session->done_event) {
+            finished = (WaitForSingleObject(session->done_event, 1500) == WAIT_OBJECT_0);
+        }
+        if (finished) {
+            g_ui_thread.join();
+        } else {
+            g_ui_thread.detach();
+        }
     }
-    g_running.store(false, std::memory_order_release);
+    {
+        std::lock_guard<std::mutex> plock(g_pipe_mu);
+        g_active_pipe = nullptr;
+        g_session.reset();
+        g_running.store(false, std::memory_order_release);
+    }
 }
 
 } // extern "C"

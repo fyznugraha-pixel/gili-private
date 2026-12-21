@@ -986,7 +986,7 @@ pub fn ensure_native_taskbar_feeder_started() {
                     .unwrap_or(true);
 
                 // 1. Pinned + running apps matching (1:1 parity with taskbarSidecarBridge.ts)
-                let pinned = crate::windows_pinned_apps::get_windows_pinned_apps();
+                let pinned = crate::windows_pinned_apps::get_taskbar_pinned_apps();
                 let known_hwnds: Vec<isize> = window_icon_cache.keys().copied().collect();
                 let running =
                     crate::navbar_window::enumerate_running_windows(true, Some(&known_hwnds));

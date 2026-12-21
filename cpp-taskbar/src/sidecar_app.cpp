@@ -42,6 +42,7 @@ constexpr UINT_PTR kDailyModuleRolloverTimer = 106;
 constexpr UINT_PTR kStandaloneRefreshTimer = 102;
 constexpr UINT_PTR kStandaloneSpectrumTimer = 103;
 constexpr UINT_PTR kPrewarmFlyoutsTimer = 104;
+constexpr UINT_PTR kDisplayChangeTimer = 107;
 constexpr UINT kWmStandbyCleanup = WM_APP + 25;
 
 std::string ascii_lower_basename(const std::string& raw) {
@@ -1583,8 +1584,11 @@ private:
                 case IncomingMsgType::ModulesSync:
                     for (auto& incoming : parsed->modules) {
                         const std::string cid = canonicalize_catalog_module_id(incoming.id);
-                        // In native C++ mode, sidecar_modules_store.json owns Countdown so stale WebView snapshots never overwrite it
+                        // In native C++ mode, sidecar_modules_store.json owns Countdown and Class Schedule so stale WebView snapshots never overwrite them
                         if (cid == "hitung_mundur" && flyout_.has_live_countdown_snapshot()) {
+                            continue;
+                        }
+                        if (cid == "jadwal_kelas" && flyout_.has_live_class_schedule_snapshot()) {
                             continue;
                         }
                         incoming.id = cid;
@@ -1716,7 +1720,7 @@ private:
                     const std::string cmd = parsed->notch_payload.is_object()
                         ? parsed->notch_payload.get_string("cmd", "")
                         : std::string{};
-                    if (cmd == "toggle_visibility" || cmd == "add_shelf_item") {
+                    if (cmd == "toggle_visibility" || cmd == "add_shelf_item" || cmd == "set_miniplayer_open") {
                         for (auto& n : notches_) {
                             if (n) n->apply_notch_cmd_json(parsed->notch_payload);
                         }
@@ -1861,13 +1865,22 @@ private:
                 if (self->flyout_.is_visible()) {
                     self->flyout_.close(false);
                 }
-                self->rebuild_dock_windows();
-                if (!self->notches_.empty() && !self->opts_.demo_notch) {
-                    self->sync_notch_windows(self->active_notch_target_mon_);
-                }
+                // Pause DXGI capture during HDMI mode negotiation and coalesce burst of WM_DISPLAYCHANGE broadcasts
+                // so we never call SHAppBarMessage / DuplicateOutput synchronously inside SendMessage(WM_DISPLAYCHANGE).
+                BackdropCapture::invalidate_all_shared_dxgi(450);
+                SetTimer(hwnd, kDisplayChangeTimer, 500, nullptr);
                 return 0;
             }
             if (msg == WM_TIMER) {
+                if (wp == kDisplayChangeTimer) {
+                    KillTimer(hwnd, kDisplayChangeTimer);
+                    self->dcomp_.ensure_healthy();
+                    self->rebuild_dock_windows();
+                    if (!self->notches_.empty() && !self->opts_.demo_notch) {
+                        self->sync_notch_windows(self->active_notch_target_mon_);
+                    }
+                    return 0;
+                }
                 if (wp == kStandaloneQuitTimer) {
                     PostQuitMessage(0);
                     return 0;

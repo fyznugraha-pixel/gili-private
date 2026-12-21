@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
 import { NavbarConfig, DEFAULT_NAVBAR_CONFIG } from "../../../types/navbar";
 import {
+  fetchLatestNavbarConfig,
   loadNavbarConfig,
   saveNavbarConfig,
   subscribeToNavbarConfig,
@@ -92,16 +93,38 @@ export const NavbarSettingsTab: React.FC<NavbarSettingsTabProps> = ({
 
   const effectiveEnabled = !isProLocked && config.enabled;
 
-  const handleAddModule = (
+  // The native taskbar can change module views while this window is hidden; always edit the freshest copy.
+  const syncLatestConfig = async (): Promise<NavbarConfig> => {
+    const latest = await fetchLatestNavbarConfig(configRef.current);
+    configRef.current = latest;
+    setConfig(latest);
+    return latest;
+  };
+
+  useEffect(() => {
+    const refreshOnReturn = () => {
+      if (document.visibilityState === "hidden") return;
+      void syncLatestConfig();
+    };
+    window.addEventListener("focus", refreshOnReturn);
+    document.addEventListener("visibilitychange", refreshOnReturn);
+    return () => {
+      window.removeEventListener("focus", refreshOnReturn);
+      document.removeEventListener("visibilitychange", refreshOnReturn);
+    };
+  }, []);
+
+  const handleAddModule = async (
     moduleId: string,
     preferredView?: "compact" | "full"
   ) => {
-    const existingIndex = config.modules.findIndex((m) =>
+    const latest = await syncLatestConfig();
+    const existingIndex = latest.modules.findIndex((m) =>
       isSameCatalogModuleId(m.id, moduleId)
     );
     if (existingIndex !== -1) {
       if (preferredView) {
-        const updated = config.modules.map((m, idx) =>
+        const updated = latest.modules.map((m, idx) =>
           idx === existingIndex ? { ...m, view: preferredView, enabled: true } : m
         );
         handlePatch({ modules: updated });
@@ -116,9 +139,9 @@ export const NavbarSettingsTab: React.FC<NavbarSettingsTabProps> = ({
       enabled: true,
       view: preferredView || def?.defaultView || ("full" as const),
     };
-    const nextModules = [...configRef.current.modules];
+    const nextModules = [...latest.modules];
     let insertIdx = nextModules.length;
-    if (configRef.current.shape !== "fullWidth") {
+    if (latest.shape !== "fullWidth") {
       let lastInGroup = -1;
       for (let i = 0; i < nextModules.length; i++) {
         if (nextModules[i].group <= targetGroup) {
@@ -131,19 +154,21 @@ export const NavbarSettingsTab: React.FC<NavbarSettingsTabProps> = ({
     handlePatch({ modules: nextModules });
   };
 
-  const handleChangeModuleView = (
+  const handleChangeModuleView = async (
     moduleId: string,
     view: "compact" | "full"
   ) => {
-    const nextModules = config.modules.map((m) =>
+    const latest = await syncLatestConfig();
+    const nextModules = latest.modules.map((m) =>
       m.id === moduleId ? { ...m, view } : m
     );
     handlePatch({ modules: nextModules });
   };
 
-  const handleRemoveModule = (moduleId: string) => {
+  const handleRemoveModule = async (moduleId: string) => {
+    const latest = await syncLatestConfig();
     handlePatch({
-      modules: config.modules.filter((m) => m.id !== moduleId),
+      modules: latest.modules.filter((m) => m.id !== moduleId),
     });
   };
 

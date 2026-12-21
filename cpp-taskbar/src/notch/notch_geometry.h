@@ -81,6 +81,21 @@ void compute_notch_body_origin_in_canvas(
     float& out_origin_y
 );
 
+// Snaps animated Notch body dimensions and origin to exact physical pixels with canvas-parity centering
+// so centered edges never alternate between .0px and .5px across D2D and HLSL Liquid Glass passes.
+void snap_notch_body_rect_to_pixel_grid(
+    const NotchConfig& cfg,
+    float canvas_w_dip,
+    float canvas_h_dip,
+    float dpr,
+    float& io_bw_dip,
+    float& io_bh_dip,
+    float& io_rb_dip,
+    float& io_re_dip,
+    float& out_bx_dip,
+    float& out_by_dip
+);
+
 NotchPosition parse_notch_position(const std::string& name);
 const char* notch_position_name(NotchPosition pos);
 NotchPosition next_notch_position(NotchPosition pos);

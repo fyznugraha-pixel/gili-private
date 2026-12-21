@@ -33,7 +33,9 @@ NotchMediaHitResult hit_test_notch_lyrics_view(
 bool step_notch_lyrics_scroll(
     const NotchMediaState& media,
     NotchMediaInteraction& inter,
-    float dt_sec
+    float dt_sec,
+    IDWriteFactory* dwrite = nullptr,
+    float view_w = 296.0f
 );
 
 } // namespace gili

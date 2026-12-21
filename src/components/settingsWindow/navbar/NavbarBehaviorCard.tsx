@@ -5,6 +5,9 @@ import { Language } from "../../../services/i18n";
 import { NavbarOptionGroup } from "./NavbarOptionGroup";
 import { TactileGeneralIcon } from "../SettingsTactileIcons";
 import { NavbarCardHeader } from "./NavbarCardHeader";
+import { StartMenuStylePicker } from "./StartMenuStylePicker";
+import { SearchFlyoutStylePicker } from "./SearchFlyoutStylePicker";
+import { QuickSettingsStylePicker } from "./QuickSettingsStylePicker";
 
 interface NavbarBehaviorCardProps {
   config: NavbarConfig;
@@ -330,6 +333,15 @@ export const NavbarBehaviorCard: React.FC<NavbarBehaviorCardProps> = ({
               () => onChange({ useGiliQuickSettings: !config.useGiliQuickSettings })
             )}
 
+            {config.useGiliQuickSettings && (
+              <QuickSettingsStylePicker
+                value={config.quickSettingsStyle || "classic"}
+                onChange={(quickSettingsStyle) => onChange({ quickSettingsStyle })}
+                isLightMode={isLightMode}
+                isId={isId}
+              />
+            )}
+
             {renderToggleRow(
               isId ? "3. Notifikasi + Kalender" : "3. Notifications + Calendar",
               isId
@@ -351,6 +363,15 @@ export const NavbarBehaviorCard: React.FC<NavbarBehaviorCardProps> = ({
               () => onChange({ useGiliSearch: !config.useGiliSearch })
             )}
 
+            {config.useGiliSearch && (
+              <SearchFlyoutStylePicker
+                value={config.searchFlyoutStyle || "panel"}
+                onChange={(searchFlyoutStyle) => onChange({ searchFlyoutStyle })}
+                isLightMode={isLightMode}
+                isId={isId}
+              />
+            )}
+
             {renderToggleRow(
               isId ? "5. Menu Mulai" : "5. Start Menu",
               isId
@@ -358,6 +379,15 @@ export const NavbarBehaviorCard: React.FC<NavbarBehaviorCardProps> = ({
                 : "Use Gili flyout for start menu",
               !!config.useGiliStart,
               () => onChange({ useGiliStart: !config.useGiliStart })
+            )}
+
+            {config.useGiliStart && (
+              <StartMenuStylePicker
+                value={config.startMenuStyle || "classic"}
+                onChange={(startMenuStyle) => onChange({ startMenuStyle })}
+                isLightMode={isLightMode}
+                isId={isId}
+              />
             )}
 
             {renderToggleRow(

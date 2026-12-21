@@ -26,6 +26,7 @@ add_library(gili_taskbar_core STATIC
     src/ipc/protocol.cpp
     src/anim/spring.cpp
     src/layout/dock_layout.cpp
+    src/layout/dock_morph.cpp
     src/flyouts/flyout_math.cpp
     src/notch/notch_geometry.cpp
     src/notch/notch_ipc.cpp
@@ -85,6 +86,7 @@ add_library(gili_ui_runtime STATIC
     src/win32/standalone_apps.cpp
     src/render/surface_glass.cpp
     src/notch/notch_idle_glyphs.cpp
+    src/notch/notch_idle_item_glyphs.cpp
     src/notch/notch_idle_styles.cpp
     src/notch/notch_idle_media_pills.cpp
     src/notch/notch_idle_toasts.cpp
@@ -126,6 +128,8 @@ add_library(gili_ui_runtime STATIC
     src/notch/notch_backdrop_luma.cpp
     src/notch/notch_window.cpp
     src/widgets/core_widgets.cpp
+    src/widgets/clock_widget.cpp
+    src/widgets/start_icon_glyphs.cpp
     src/widgets/module_visuals.cpp
     src/widgets/module_visuals_media.cpp
     src/widgets/module_batch_1.cpp
@@ -140,9 +144,11 @@ add_library(gili_ui_runtime STATIC
     src/flyouts/flyout_tray.cpp
     src/flyouts/flyout_volume.cpp
     src/flyouts/flyout_quick_settings.cpp
+    src/flyouts/flyout_quick_settings_styles.cpp
     src/flyouts/flyout_notif_calendar.cpp
     src/flyouts/flyout_start.cpp
     src/flyouts/flyout_search.cpp
+    src/flyouts/flyout_search_styles.cpp
     src/flyouts/flyout_ipc.cpp
     src/flyouts/flyout_window.cpp
     src/popovers/popover_common.cpp
@@ -214,6 +220,7 @@ add_executable(gili_module_autotest
     src/flyouts/flyout_ui.cpp
     src/flyouts/flyout_start.cpp
     src/flyouts/flyout_search.cpp
+    src/flyouts/flyout_search_styles.cpp
     src/notch/notch_app_logos.cpp
     src/notch/notch_idle_glyphs.cpp
     src/notch/notch_idle_toasts.cpp

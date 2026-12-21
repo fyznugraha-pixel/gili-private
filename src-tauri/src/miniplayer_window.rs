@@ -556,6 +556,14 @@ fn apply_no_activate_style(win: &WebviewWindow) {
     }
 }
 
+fn emit_miniplayer_visibility(app: &AppHandle, open: bool) {
+    let _ = app.emit("miniplayer:visibility-changed", open);
+    crate::taskbar_sidecar_notch::send_notch_sidecar_cmd(serde_json::json!({
+        "cmd": "set_miniplayer_open",
+        "open": open,
+    }));
+}
+
 pub fn show_or_create_miniplayer(app: &AppHandle) -> Result<bool, String> {
     ensure_miniplayer_tracker(app);
     let open_arc = get_open_state();
@@ -589,7 +597,7 @@ pub fn show_or_create_miniplayer(app: &AppHandle) -> Result<bool, String> {
                             *get_returned_to_notch_state().lock().unwrap() = true;
                             *guard = false;
                             drop(guard);
-                            let _ = app_clone.emit("miniplayer:visibility-changed", false);
+                            emit_miniplayer_visibility(&app_clone, false);
                             schedule_miniplayer_idle_destroy(&app_clone);
                         }
                     }
@@ -607,7 +615,7 @@ pub fn show_or_create_miniplayer(app: &AppHandle) -> Result<bool, String> {
         MINIPLAYER_ALLOW_INTERACTIVE.store(false, Ordering::Release);
         apply_ignore_cursor(&w, true);
         *is_open = true;
-        let _ = app.emit("miniplayer:visibility-changed", true);
+        emit_miniplayer_visibility(app, true);
         return Ok(true);
     }
 
@@ -651,9 +659,11 @@ pub fn show_or_create_miniplayer(app: &AppHandle) -> Result<bool, String> {
                 apply_no_activate_style(&w);
                 MINIPLAYER_ALLOW_INTERACTIVE.store(false, Ordering::Release);
                 apply_ignore_cursor(&w, true);
-                let _ = app_clone.emit("miniplayer:visibility-changed", true);
+                emit_miniplayer_visibility(&app_clone, true);
             }
             Err(e) => {
+                *get_open_state().lock().unwrap_or_else(|e| e.into_inner()) = false;
+                emit_miniplayer_visibility(&app_clone, false);
                 eprintln!("[miniplayer] Window creation failed: {:?}", e);
             }
         }
@@ -675,7 +685,7 @@ pub fn close_miniplayer_window(app: &AppHandle) -> Result<(), String> {
         set_window_to_bottom_right(&w);
     }
     *is_open = false;
-    let _ = app.emit("miniplayer:visibility-changed", false);
+    emit_miniplayer_visibility(app, false);
     schedule_miniplayer_idle_destroy(app);
     Ok(())
 }
@@ -709,7 +719,7 @@ pub fn check_fullscreen_and_autohide(app: &AppHandle) {
                     *was_open_fs = true;
                     *is_open = false;
                     let _ = w.hide();
-                    let _ = app.emit("miniplayer:visibility-changed", false);
+                    emit_miniplayer_visibility(app, false);
                 }
             } else if *was_open_fs {
                 MINIPLAYER_VIS_GEN.fetch_add(1, Ordering::SeqCst);
@@ -718,7 +728,7 @@ pub fn check_fullscreen_and_autohide(app: &AppHandle) {
                 *is_open = true;
                 let _ = w.show();
                 apply_no_activate_style(&w);
-                let _ = app.emit("miniplayer:visibility-changed", true);
+                emit_miniplayer_visibility(app, true);
             }
         }
     }

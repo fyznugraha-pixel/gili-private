@@ -205,10 +205,7 @@ void CaptureDetector::start(InstantTriggerCallback on_instant_trigger) {
 }
 
 void CaptureDetector::stop() {
-    stop_worker_.store(true, std::memory_order_release);
-    if (worker_.joinable()) {
-        worker_.join();
-    }
+    // Unhook WH_KEYBOARD_LL first so global Windows input can never stall while joining worker_
     {
         std::lock_guard<std::mutex> lk(s_registry_mu_);
         s_instances_.erase(std::remove(s_instances_.begin(), s_instances_.end(), this), s_instances_.end());
@@ -217,6 +214,10 @@ void CaptureDetector::stop() {
             UnhookWindowsHookEx(s_kb_hook_);
             s_kb_hook_ = nullptr;
         }
+    }
+    stop_worker_.store(true, std::memory_order_release);
+    if (worker_.joinable()) {
+        worker_.join();
     }
 }
 

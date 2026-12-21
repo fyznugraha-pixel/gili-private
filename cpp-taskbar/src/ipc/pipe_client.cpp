@@ -75,12 +75,23 @@ void PipeClient::push_incoming_line(std::string line) {
         line.pop_back();
     }
     if (line.empty()) return;
+    bool need_post = false;
     {
         std::lock_guard<std::mutex> lock(queue_mutex_);
         incoming_queue_.push_back(std::move(line));
+        need_post = !notify_posted_.exchange(true, std::memory_order_acq_rel);
     }
-    if (notify_hwnd_) {
-        PostMessageW(notify_hwnd_, kWmIpcMessage, 0, 0);
+    if (need_post) {
+        post_ipc_notify();
+    }
+}
+
+void PipeClient::post_ipc_notify() {
+    // Re-arm the coalescing flag when the wake message can't be delivered, otherwise the UI thread
+    // would never be notified again.
+    if (!notify_hwnd_ || !PostMessageW(notify_hwnd_, kWmIpcMessage, 0, 0)) {
+        std::lock_guard<std::mutex> lock(queue_mutex_);
+        notify_posted_.store(false, std::memory_order_release);
     }
 }
 
@@ -97,6 +108,11 @@ void PipeClient::disconnect() {
     }
     if (reader_thread_.joinable()) {
         reader_thread_.join();
+    }
+    {
+        std::lock_guard<std::mutex> lock(queue_mutex_);
+        incoming_queue_.clear();
+        notify_posted_.store(false, std::memory_order_release);
     }
     {
         std::lock_guard<std::mutex> lock(write_mutex_);
@@ -148,7 +164,13 @@ bool PipeClient::send_line(const std::string& json_line) {
             if (err != ERROR_IO_PENDING) {
                 return false;
             }
-            if (!GetOverlappedResult(pipe_, &ov, &written, TRUE)) {
+            if (WaitForSingleObject(write_ev.handle, 250) != WAIT_OBJECT_0) {
+                CancelIoEx(pipe_, &ov);
+                DWORD ignored = 0;
+                GetOverlappedResult(pipe_, &ov, &ignored, TRUE);
+                return false;
+            }
+            if (!GetOverlappedResult(pipe_, &ov, &written, FALSE)) {
                 return false;
             }
         }
@@ -161,7 +183,10 @@ bool PipeClient::send_line(const std::string& json_line) {
 
 bool PipeClient::pop_message(std::string& out_line) {
     std::lock_guard<std::mutex> lock(queue_mutex_);
-    if (incoming_queue_.empty()) return false;
+    if (incoming_queue_.empty()) {
+        notify_posted_.store(false, std::memory_order_release);
+        return false;
+    }
     out_line = std::move(incoming_queue_.front());
     incoming_queue_.pop_front();
     return true;
@@ -214,12 +239,14 @@ void PipeClient::reader_loop() {
                 line.pop_back();
             }
             if (!line.empty()) {
+                bool need_post = false;
                 {
                     std::lock_guard<std::mutex> lock(queue_mutex_);
                     incoming_queue_.push_back(std::move(line));
+                    need_post = !notify_posted_.exchange(true, std::memory_order_acq_rel);
                 }
-                if (notify_hwnd_) {
-                    PostMessageW(notify_hwnd_, kWmIpcMessage, 0, 0);
+                if (need_post) {
+                    post_ipc_notify();
                 }
             }
             pos = nl + 1;

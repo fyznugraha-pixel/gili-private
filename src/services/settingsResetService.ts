@@ -128,6 +128,12 @@ export async function resetAllAppSettings(): Promise<void> {
   } catch {}
 
   try {
+    await invoke("broadcast_settings_sync", {
+      payload: { type: "settings_reset_begin" },
+    });
+  } catch {}
+
+  try {
     const store = await load("settings.json", { autoSave: true });
     for (const key of SETTINGS_STORE_KEYS) {
       await store.delete(key);

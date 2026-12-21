@@ -23,6 +23,7 @@ public:
     bool initialize();
     void shutdown();
     bool check_and_recover_device_lost(HRESULT hr = S_OK);
+    bool ensure_healthy();
     uint32_t device_generation() const { return device_gen_; }
 
     bool is_ready() const { return compositor_ != nullptr; }
@@ -117,6 +118,8 @@ public:
     );
 
     void update_transform(float offset_x_px, float offset_y_px, float opacity);
+    void set_morph_canvas(float canvas_w_css, float canvas_h_css, float inset_x_css, float inset_y_css);
+    void clear_morph_canvas();
     void invalidate_backdrop(DCompSharedDevice& shared);
     bool is_gaussian_blur_active() const { return blur_pair_[0] != nullptr; }
     bool is_host_backdrop_active() const { return backdrop_visual_ && backdrop_visual_.IsVisible() && backdrop_visual_.Brush() != nullptr; }
@@ -155,6 +158,14 @@ private:
     int optical_stage_ = 0;
     float last_optical_ox_px_ = 0.0f;
     float last_optical_oy_px_ = 0.0f;
+    float last_optical_body_w_ = 0.0f;
+    float last_optical_body_h_ = 0.0f;
+    float last_optical_inset_x_ = 0.0f;
+    float last_optical_inset_y_ = 0.0f;
+    float morph_canvas_w_css_ = 0.0f;
+    float morph_canvas_h_css_ = 0.0f;
+    float morph_inset_x_css_ = 0.0f;
+    float morph_inset_y_css_ = 0.0f;
     float last_offset_x_px_ = 0.0f;
     float last_offset_y_px_ = 0.0f;
     float last_opacity_ = 1.0f;

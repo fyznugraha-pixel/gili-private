@@ -1,7 +1,8 @@
 use std::ffi::c_int;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::OnceLock;
+use std::sync::mpsc::{self, Sender};
+use std::sync::{Mutex, OnceLock};
 use windows::core::{PCSTR, PCWSTR};
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 
@@ -23,6 +24,53 @@ unsafe impl Sync for InprocUiApi {}
 
 static LOADED_API: OnceLock<Option<InprocUiApi>> = OnceLock::new();
 static INPROC_ACTIVE: AtomicBool = AtomicBool::new(false);
+static INPROC_RX_TX: OnceLock<Mutex<Sender<InprocRxMsg>>> = OnceLock::new();
+
+enum InprocRxMsg {
+    Line(String),
+    Flush(mpsc::SyncSender<()>),
+}
+
+fn incoming_line_tx() -> &'static Mutex<Sender<InprocRxMsg>> {
+    INPROC_RX_TX.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<InprocRxMsg>();
+        let _ = std::thread::Builder::new()
+            .name("gili_inproc_ipc_rx".into())
+            .spawn(move || {
+                while let Ok(msg) = rx.recv() {
+                    match msg {
+                        InprocRxMsg::Line(line) => {
+                            let _ = std::panic::catch_unwind(|| {
+                                crate::taskbar_sidecar::handle_sidecar_incoming_line_pub(&line);
+                            });
+                        }
+                        InprocRxMsg::Flush(ack) => {
+                            let _ = ack.send(());
+                        }
+                    }
+                }
+            });
+        Mutex::new(tx)
+    })
+}
+
+extern "C" fn on_inproc_outgoing_line(ptr: *const u8, len: usize) {
+    if ptr.is_null() || len == 0 {
+        return;
+    }
+    let _ = std::panic::catch_unwind(|| {
+        let bytes = unsafe { std::slice::from_raw_parts(ptr, len) };
+        if let Ok(raw) = std::str::from_utf8(bytes) {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() {
+                // Non-blocking enqueue so the C++ UI thread NEVER blocks on Rust locks, disk I/O, or Tauri main-thread calls
+                if let Ok(tx) = incoming_line_tx().lock() {
+                    let _ = tx.send(InprocRxMsg::Line(trimmed.to_string()));
+                }
+            }
+        }
+    });
+}
 
 pub fn is_out_of_process_forced() -> bool {
     std::env::var("GILI_UI_OUT_OF_PROCESS")
@@ -98,21 +146,6 @@ fn load_api() -> Option<&'static InprocUiApi> {
         .as_ref()
 }
 
-extern "C" fn on_inproc_outgoing_line(ptr: *const u8, len: usize) {
-    if ptr.is_null() || len == 0 {
-        return;
-    }
-    let _ = std::panic::catch_unwind(|| {
-        let bytes = unsafe { std::slice::from_raw_parts(ptr, len) };
-        if let Ok(raw) = std::str::from_utf8(bytes) {
-            let trimmed = raw.trim();
-            if !trimmed.is_empty() {
-                crate::taskbar_sidecar::handle_sidecar_incoming_line_pub(trimmed);
-            }
-        }
-    });
-}
-
 pub fn is_inproc_active() -> bool {
     if !INPROC_ACTIVE.load(Ordering::SeqCst) {
         return false;
@@ -139,6 +172,7 @@ pub fn try_start_inproc_ui(enable_notch: bool) -> Option<Result<(), String>> {
         INPROC_ACTIVE.store(false, Ordering::SeqCst);
     }
     // Mark active before starting the UI thread so an immediate C++ "hello" callback never drops initial sync.
+    let _ = incoming_line_tx();
     INPROC_ACTIVE.store(true, Ordering::SeqCst);
     let ok = unsafe { (api.start)(if enable_notch { 1 } else { 0 }, on_inproc_outgoing_line) };
     if ok != 0 {
@@ -168,6 +202,15 @@ pub fn stop_inproc_ui() {
         unsafe {
             (api.stop)();
         }
+    }
+    // Drain lines the UI thread queued right before stopping (popover/notch store saves) with a bounded wait
+    let (ack_tx, ack_rx) = mpsc::sync_channel::<()>(1);
+    let queued = incoming_line_tx()
+        .lock()
+        .map(|tx| tx.send(InprocRxMsg::Flush(ack_tx)).is_ok())
+        .unwrap_or(false);
+    if queued {
+        let _ = ack_rx.recv_timeout(std::time::Duration::from_millis(400));
     }
 }
 

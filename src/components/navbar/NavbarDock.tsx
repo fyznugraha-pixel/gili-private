@@ -1027,16 +1027,22 @@ export const NavbarDock = React.forwardRef<HTMLDivElement, NavbarDockProps>(
     ): React.ReactNode => {
       if (!m.enabled) return null;
 
-      if (m.id === "startSearch") {
+      if (m.id === "start" || m.id === "search" || m.id === "startSearch") {
         return wrapDraggableModule(
           m.id,
           <StartSearchGroup
-            key="startSearch"
+            key={m.id}
             iconSize={slotSize}
+            appIconSize={iconSize}
             baseGapPx={baseGapPx}
             accentColor={accentColor}
             isVertical={isVertical}
             position={pos}
+            showStart={m.id !== "search"}
+            showSearch={m.id !== "start"}
+            startIconStyle={config.startIconStyle || "windows11"}
+            searchButtonStyle={config.searchButtonStyle || "icon"}
+            isLightSurface={isLightSurface}
             onStartClick={onStartClick}
             onSearchClick={onSearchClick}
           />,

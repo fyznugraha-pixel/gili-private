@@ -36,12 +36,14 @@ private:
     bool inproc_mode_ = false;
     std::atomic<bool> running_{ false };
     std::atomic<bool> connected_{ false };
+    std::atomic<bool> notify_posted_{ false };
     std::thread reader_thread_;
     std::mutex write_mutex_;
     std::mutex queue_mutex_;
     std::deque<std::string> incoming_queue_;
 
     void reader_loop();
+    void post_ipc_notify();
 };
 
 } // namespace gili

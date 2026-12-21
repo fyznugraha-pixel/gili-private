@@ -720,10 +720,15 @@ void NotchWindow::apply_config(const NotchConfig& cfg) {
     if (pos_changed) {
         update_window_placement();
     }
-    set_hit_region_for_state(expanded_);
     update_spring_targets(false);
-    start_anim_timer();
-    render_frame();
+    const bool geom_moving = is_geometry_animating();
+    if (pos_changed || geom_moving) {
+        set_hit_region_for_state(expanded_);
+    }
+    if (geom_moving) {
+        start_anim_timer();
+    }
+    request_render();
 }
 
 void NotchWindow::emit_action(
@@ -776,6 +781,7 @@ void NotchWindow::update_monitor(const MonitorDescriptor& mon) {
     dpr_ = std::max(1.0f, mon_.dpi_scale);
     liquid_glass_.on_monitor_changed(mon);
     if (hwnd_) {
+        last_rgn_rect_ = RECT{};
         update_window_placement();
         set_hit_region_for_state(expanded_);
         render_frame();
@@ -840,7 +846,11 @@ void NotchWindow::apply_notch_config_json(const JsonValue& payload) {
     else if (frame_state_.settings_active) frame_state_.title = tr("Pengaturan", "Settings");
     else frame_state_.title = notch_tab_title(frame_state_.current_tab_idx);
     set_hit_region_for_state(expanded_);
-    render_frame();
+    if (is_initial_snap) {
+        render_frame();
+    } else {
+        request_render();
+    }
     if (is_initial_snap && pending_initial_reveal_ && hwnd_) {
         KillTimer(hwnd_, kNotchRevealFallbackTimerId);
         pending_initial_reveal_ = false;
@@ -927,12 +937,13 @@ void NotchWindow::apply_notch_data_json(const JsonValue& payload) {
     idle_.shelf_count = static_cast<int>(shelf_.files.size());
     idle_.pomodoro_active = pomo_.is_running && pomo_.settings.show_idle_timer;
     idle_.pomodoro_text = pomo_format_mmss(pomo_.remaining_sec);
-    if (!expanded_ && (prev_pomo_idle != idle_.pomodoro_active || (idle_.pomodoro_active && prev_pomo_text != idle_.pomodoro_text))) {
+    bool pomo_size_changed = !expanded_ && (prev_pomo_idle != idle_.pomodoro_active || (idle_.pomodoro_active && prev_pomo_text != idle_.pomodoro_text));
+    if (pomo_size_changed) {
         update_spring_targets(false);
+        set_hit_region_for_state(expanded_);
         start_anim_timer();
     }
-    set_hit_region_for_state(expanded_);
-    render_frame();
+    request_render();
 }
 
 void NotchWindow::apply_notch_toast_json(const JsonValue& payload) {
@@ -1036,6 +1047,25 @@ void NotchWindow::apply_notch_cmd_json(const JsonValue& payload) {
             ensure_media_timer_state();
             start_anim_timer();
         }
+    } else if (cmd == "set_miniplayer_open") {
+        bool open = payload.get_bool("open", false);
+        if (media_.miniplayer_open != open) {
+            media_.miniplayer_open = open;
+            if (!open) {
+                idle_ov_inter_.prev_lyric_line_idx = -1;
+                idle_ov_inter_.last_lyric_line_idx = -1;
+                idle_ov_inter_.lyric_fade_t = 1.0f;
+                idle_ov_inter_.idle_lyric_scroll_init = false;
+                idle_ov_inter_.lyric_marquee_sec = 0.0f;
+            }
+            ensure_media_timer_state();
+            if (!expanded_) {
+                update_spring_targets(false);
+                set_hit_region_for_state(false);
+                start_anim_timer();
+            }
+            request_render();
+        }
     } else if (cmd == "add_shelf_item") {
         if (const auto* item = payload.get("item"); item && item->is_object()) {
             NotchShelfFile sf{};
@@ -1100,6 +1130,9 @@ void NotchWindow::apply_telemetry(const SystemTrayTelemetry& tel) {
 void NotchWindow::apply_idle_state(const NotchIdleState& state) {
     idle_ = state;
     update_spring_targets(false);
+    if (!expanded_) {
+        set_hit_region_for_state(false);
+    }
     start_anim_timer();
     render_frame();
 }
@@ -1168,6 +1201,28 @@ void NotchWindow::refresh_tab_layout() {
     frame_state_.total_tabs = static_cast<int>(order.size());
     frame_state_.show_settings_button = cfg_.settings_in_dock;
     sync_frame_visibility();
+    // emit_action() is muted while a host config sync is applied, so adzan stop must bypass that guard
+    auto stop_adzan_now = [this]() {
+        const bool prev_suppress = suppress_host_sync_;
+        suppress_host_sync_ = false;
+        emit_action("stop_adzan");
+        suppress_host_sync_ = prev_suppress;
+    };
+    if (!demo_mode_ && notch_tab_position(order, 10) < 0) {
+        if (prayer_.audio_preview_playing) {
+            prayer_.audio_preview_playing = false;
+            stop_adzan_now();
+        }
+        if (prayer_toast_.active) {
+            if (prayer_toast_.is_prayer_time) stop_adzan_now();
+            prayer_toast_.active = false;
+            if (!expanded_) {
+                set_hit_region_for_state(false);
+                update_spring_targets(false);
+                start_anim_timer();
+            }
+        }
+    }
     if (!frame_state_.notif_active && !frame_state_.settings_active &&
         notch_tab_position(order, frame_state_.current_tab_idx) < 0) {
         set_active_tab(order.front());
@@ -1198,7 +1253,7 @@ void NotchWindow::set_active_tab(int tab_idx) {
             set_hit_region_for_state(true);
             update_spring_targets(false);
             start_anim_timer();
-            render_frame();
+            request_render();
         }
         return;
     }
@@ -1287,7 +1342,7 @@ void NotchWindow::set_active_tab(int tab_idx) {
     }
     update_spring_targets(false);
     start_anim_timer();
-    render_frame();
+    request_render();
 }
 
 void NotchWindow::sync_frame_visibility() {
@@ -2026,6 +2081,7 @@ void NotchWindow::set_expanded(bool expanded) {
     }
     if (expanded_ == expanded) return;
     expanded_ = expanded;
+    expand_morph_in_flight_ = expanded_;
     // Open hit region ONCE before animation starts (never call SetWindowRgn per-frame!)
     if (expanded_) {
         if (compact_hover_timer_active_ && hwnd_) {
@@ -2040,7 +2096,8 @@ void NotchWindow::set_expanded(bool expanded) {
             click_outside_timer_active_ = true;
         }
         if (frame_state_.current_tab_idx == 0 && media_.lyrics_synced && !media_.lyrics.empty()) {
-            step_notch_lyrics_scroll(media_, media_inter_, 0.0f);
+            const float lyrics_w = (cfg_.tab_size_preset == NotchSizePreset::Large) ? 356.0f : 296.0f;
+            step_notch_lyrics_scroll(media_, media_inter_, 0.0f, shared_ ? shared_->dwrite_factory() : nullptr, lyrics_w);
         }
         if (!frame_state_.notif_active && !frame_state_.settings_active &&
             frame_state_.current_tab_idx == kNotchAiChatTabId) {
@@ -2271,6 +2328,12 @@ void NotchWindow::show_water_toast(NotchWaterToastKind kind, int logged_ml, uint
 }
 
 void NotchWindow::show_prayer_toast(bool is_prayer_time, int prayer_idx, int mins_left, uint32_t duration_ms) {
+    if (!demo_mode_ && !frame_state_.tab_order.empty() && notch_tab_position(frame_state_.tab_order, 10) < 0) {
+        if (is_prayer_time) {
+            emit_action("stop_adzan");
+        }
+        return;
+    }
     uint64_t now = GetTickCount64();
     // Prayer toast outranks any open panel (1:1 App.tsx variant priority)
     if (is_quick_capture_active()) close_quick_capture();
@@ -2647,6 +2710,9 @@ void NotchWindow::update_spring_targets(bool snap_immediately) {
             shared_ ? shared_->dwrite_factory() : nullptr,
             tw, th, trb, tre, &quick_capture_
         );
+        if (idle_mode == NotchIdleMode::StandardIdle) {
+            last_idle_measured_w_ = tw;
+        }
     }
 
     // Tuck floating Island compact bar flush against the screen edge (inset = 0) so it never floats over browser tabs
@@ -2665,9 +2731,9 @@ void NotchWindow::update_spring_targets(bool snap_immediately) {
         anim_compact_.snap(target_compact);
         anim_drag_overlay_.snap(target_drag_ov);
     } else {
-        // Avoid micro-jittering Idle Lyrics pill width on tiny shrinks, but always expand immediately when a line needs more room
+        // Avoid horizontal pill breathing on small lyric width shrinks, while expanding immediately for longer lines
         if (!expand_surface && idle_mode == NotchIdleMode::LyricsIdle && anim_expand_.position < 0.05f &&
-            std::abs(anim_h_.position - th) < 2.0f && tw <= anim_w_.target && (anim_w_.target - tw) < 12.0f) {
+            std::abs(anim_h_.position - th) < 2.0f && tw <= anim_w_.target && (anim_w_.target - tw) < 28.0f) {
             tw = anim_w_.target;
         }
         anim_w_.target = tw;
@@ -2683,42 +2749,49 @@ void NotchWindow::update_spring_targets(bool snap_immediately) {
 
 void NotchWindow::ensure_vsync_thread() {
     if (vsync_thread_.joinable() || !hwnd_) return;
-    vsync_stop_.store(false, std::memory_order_release);
-    vsync_wake_event_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    if (!vsync_wake_event_) return;
-    HWND target_hwnd = hwnd_;
-    vsync_thread_ = std::thread([this, target_hwnd]() {
-        while (!vsync_stop_.load(std::memory_order_acquire)) {
-            WaitForSingleObject(vsync_wake_event_, INFINITE);
-            if (vsync_stop_.load(std::memory_order_acquire)) break;
+    auto st = std::make_shared<VsyncShared>();
+    st->wake_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    st->done_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    st->target_hwnd = hwnd_;
+    st->frame_interval_ms.store(frame_interval_ms_, std::memory_order_relaxed);
+    if (!st->wake_event || !st->done_event) return;
+    vsync_shared_ = st;
+    vsync_thread_ = std::thread([st]() {
+        while (!st->stop.load(std::memory_order_acquire)) {
+            WaitForSingleObject(st->wake_event, INFINITE);
+            if (st->stop.load(std::memory_order_acquire)) break;
             if (FAILED(DwmFlush())) {
-                Sleep(std::max<DWORD>(4u, static_cast<DWORD>(frame_interval_ms_)));
+                Sleep(std::max<DWORD>(4u, static_cast<DWORD>(st->frame_interval_ms.load(std::memory_order_relaxed))));
             }
-            if (vsync_stop_.load(std::memory_order_acquire)) break;
-            if (vsync_active_.load(std::memory_order_acquire)) {
+            if (st->stop.load(std::memory_order_acquire)) break;
+            if (st->active.load(std::memory_order_acquire)) {
                 bool expected = false;
-                if (vsync_posted_.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
-                    PostMessageW(target_hwnd, kMsgNotchVsyncTick, 0, 0);
+                if (st->posted.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
+                    PostMessageW(st->target_hwnd, kMsgNotchVsyncTick, 0, 0);
                 }
             }
         }
+        SetEvent(st->done_event);
     });
 }
 
 void NotchWindow::shutdown_vsync_thread() {
-    vsync_active_.store(false, std::memory_order_release);
-    vsync_stop_.store(true, std::memory_order_release);
-    if (vsync_wake_event_) {
-        SetEvent(vsync_wake_event_);
+    auto st = std::move(vsync_shared_);
+    if (st) {
+        st->active.store(false, std::memory_order_release);
+        st->stop.store(true, std::memory_order_release);
+        if (st->wake_event) {
+            SetEvent(st->wake_event);
+        }
     }
     if (vsync_thread_.joinable()) {
-        vsync_thread_.join();
+        if (st && st->done_event && WaitForSingleObject(st->done_event, 120) == WAIT_OBJECT_0) {
+            vsync_thread_.join();
+        } else {
+            // DwmFlush() can stall for seconds during HDMI display mode switches; detach safely via shared_ptr.
+            vsync_thread_.detach();
+        }
     }
-    if (vsync_wake_event_) {
-        CloseHandle(vsync_wake_event_);
-        vsync_wake_event_ = nullptr;
-    }
-    vsync_posted_.store(false, std::memory_order_release);
 }
 
 void NotchWindow::start_anim_timer() {
@@ -2727,9 +2800,10 @@ void NotchWindow::start_anim_timer() {
     has_last_qpc_ = true;
     anim_timer_active_ = true;
     ensure_vsync_thread();
-    if (vsync_wake_event_) {
-        vsync_active_.store(true, std::memory_order_release);
-        SetEvent(vsync_wake_event_);
+    if (vsync_shared_ && vsync_shared_->wake_event) {
+        vsync_shared_->frame_interval_ms.store(frame_interval_ms_, std::memory_order_relaxed);
+        vsync_shared_->active.store(true, std::memory_order_release);
+        SetEvent(vsync_shared_->wake_event);
     } else {
         SetTimer(hwnd_, kNotchAnimTimerId, frame_interval_ms_, nullptr);
     }
@@ -2756,11 +2830,13 @@ void NotchWindow::request_render() {
 
 void NotchWindow::stop_anim_timer() {
     if (!hwnd_ || !anim_timer_active_) return;
-    vsync_active_.store(false, std::memory_order_release);
-    if (vsync_wake_event_) {
-        ResetEvent(vsync_wake_event_);
+    if (vsync_shared_) {
+        vsync_shared_->active.store(false, std::memory_order_release);
+        if (vsync_shared_->wake_event) {
+            ResetEvent(vsync_shared_->wake_event);
+        }
+        vsync_shared_->posted.store(false, std::memory_order_release);
     }
-    vsync_posted_.store(false, std::memory_order_release);
     KillTimer(hwnd_, kNotchAnimTimerId);
     anim_timer_active_ = false;
     has_last_qpc_ = false;
@@ -2784,6 +2860,9 @@ void NotchWindow::tick_animation() {
         hud_.kind = NotchHudKind::None;
         hud_expired = true;
         update_spring_targets(false);
+        if (!expanded_) {
+            set_hit_region_for_state(false);
+        }
     }
 
     if (bottom_nav_leave_at_ms_ > 0 && now >= bottom_nav_leave_at_ms_) {
@@ -2796,12 +2875,22 @@ void NotchWindow::tick_animation() {
     bool idle_lyrics_resize = (!expanded_ && anim_expand_.position < 0.05f && resolve_idle_mode() == NotchIdleMode::LyricsIdle);
     SpringParams w_sp = idle_lyrics_resize ? SpringParams{ 220.0f, 31.0f, 1.0f } : sp;
     SpringParams nav_sp{ 270.0f, 30.0f, 0.72f };
+    const float px_settle_eps = 0.45f / std::max(1.0f, dpr_);
+    auto step_px_spring = [&](SpringValue& s, const SpringParams& params) -> bool {
+        bool active = s.step(dt, params);
+        // Settle sub-half-pixel tails cleanly so Normal/Bouncy springs never vibrate +/-1px across rounding boundaries
+        if (active && std::abs(s.position - s.target) < px_settle_eps && std::abs(s.velocity) < 2.0f) {
+            s.snap(s.target);
+            return false;
+        }
+        return active;
+    };
     bool moving = false;
-    moving |= anim_w_.step(dt, w_sp);
-    moving |= anim_h_.step(dt, sp);
-    moving |= anim_rb_.step(dt, sp);
-    moving |= anim_re_.step(dt, sp);
-    moving |= anim_inset_.step(dt, sp);
+    moving |= step_px_spring(anim_w_, w_sp);
+    moving |= step_px_spring(anim_h_, sp);
+    moving |= step_px_spring(anim_rb_, sp);
+    moving |= step_px_spring(anim_re_, sp);
+    moving |= step_px_spring(anim_inset_, sp);
     moving |= anim_expand_.step(dt, sp);
     moving |= anim_compact_.step(dt, sp);
     moving |= anim_drag_overlay_.step(dt, SpringParams{ 320.0f, 34.0f, 1.0f });
@@ -2904,6 +2993,14 @@ void NotchWindow::tick_animation() {
         moving = true;
     }
 
+    if (expand_morph_in_flight_ && expanded_ && !drag_over_) {
+        const bool e_done = std::abs(1.0f - anim_expand_.position) < 0.008f && std::abs(anim_expand_.velocity) < 0.05f;
+        const bool w_done = std::abs(anim_w_.target - anim_w_.position) < 0.5f && std::abs(anim_w_.velocity) < 2.0f;
+        const bool h_done = std::abs(anim_h_.target - anim_h_.position) < 0.5f && std::abs(anim_h_.velocity) < 2.0f;
+        if (e_done && w_done && h_done) {
+            expand_morph_in_flight_ = false;
+        }
+    }
     bool should_render = moving || render_pending_ || hud_expired;
     render_pending_ = false;
     if (should_render) {
@@ -2957,88 +3054,189 @@ bool NotchWindow::refresh_clock_if_needed() {
     return changed;
 }
 
+bool NotchWindow::is_geometry_animating() const {
+    const auto moving_spring = [](const SpringValue& s) {
+        return std::abs(s.position - s.target) > 0.05f || std::abs(s.velocity) > 0.05f;
+    };
+    return moving_spring(anim_w_) || moving_spring(anim_h_) || moving_spring(anim_rb_) ||
+           moving_spring(anim_re_) || moving_spring(anim_inset_) || moving_spring(anim_expand_) ||
+           moving_spring(anim_compact_) || moving_spring(anim_bottom_nav_) || moving_spring(anim_drag_overlay_);
+}
+
+RECT NotchWindow::compute_hit_rect_px(
+    float body_x,
+    float body_y,
+    float body_w,
+    float body_h,
+    float re,
+    float extra_pad_dip
+) const {
+    const LONG max_w = static_cast<LONG>((surface_px_w_ > 0) ? surface_px_w_ : static_cast<int>(std::ceil(canvas_w_dip_ * dpr_)));
+    const LONG max_h = static_cast<LONG>((surface_px_h_ > 0) ? surface_px_h_ : static_cast<int>(std::ceil(canvas_h_dip_ * dpr_)));
+    const bool is_side = is_side_center_notch_position(cfg_.position);
+    const LONG pad_x = static_cast<LONG>(std::ceil((is_side ? extra_pad_dip : (re + extra_pad_dip)) * dpr_));
+    const LONG pad_y = static_cast<LONG>(std::ceil((is_side ? (re + extra_pad_dip) : extra_pad_dip) * dpr_));
+    RECT rc{};
+    rc.left = std::clamp(static_cast<LONG>(std::floor(body_x * dpr_)) - pad_x, 0L, std::max(0L, max_w - 1L));
+    rc.top = std::clamp(static_cast<LONG>(std::floor(body_y * dpr_)) - pad_y, 0L, std::max(0L, max_h - 1L));
+    rc.right = std::clamp(static_cast<LONG>(std::ceil((body_x + body_w) * dpr_)) + pad_x, rc.left + 1L, std::max(1L, max_w));
+    rc.bottom = std::clamp(static_cast<LONG>(std::ceil((body_y + body_h) * dpr_)) + pad_y, rc.top + 1L, std::max(1L, max_h));
+    return rc;
+}
+
+void NotchWindow::apply_hit_region_rect(const RECT& next_rc) {
+    if (!hwnd_ || EqualRect(&next_rc, &last_rgn_rect_)) {
+        return;
+    }
+    last_rgn_rect_ = next_rc;
+    HRGN rgn = CreateRectRgn(
+        next_rc.left,
+        next_rc.top,
+        std::max(next_rc.left + 1L, next_rc.right),
+        std::max(next_rc.top + 1L, next_rc.bottom)
+    );
+    if (rgn && SetWindowRgn(hwnd_, rgn, FALSE) == 0) {
+        DeleteObject(rgn);
+    }
+}
+
+void NotchWindow::ensure_hit_region_covers_px(const RECT& needed_rc) {
+    if (!hwnd_) return;
+    const bool has_rgn = (last_rgn_rect_.right > last_rgn_rect_.left && last_rgn_rect_.bottom > last_rgn_rect_.top);
+    if (has_rgn &&
+        needed_rc.left >= last_rgn_rect_.left &&
+        needed_rc.top >= last_rgn_rect_.top &&
+        needed_rc.right <= last_rgn_rect_.right &&
+        needed_rc.bottom <= last_rgn_rect_.bottom) {
+        return;
+    }
+    const LONG max_w = static_cast<LONG>((surface_px_w_ > 0) ? surface_px_w_ : static_cast<int>(std::ceil(canvas_w_dip_ * dpr_)));
+    const LONG max_h = static_cast<LONG>((surface_px_h_ > 0) ? surface_px_h_ : static_cast<int>(std::ceil(canvas_h_dip_ * dpr_)));
+    const LONG headroom = static_cast<LONG>(std::ceil(6.0f * dpr_));
+    RECT expanded_rc{};
+    expanded_rc.left = std::max(0L, needed_rc.left - headroom);
+    expanded_rc.top = std::max(0L, needed_rc.top - headroom);
+    expanded_rc.right = std::min(std::max(1L, max_w), needed_rc.right + headroom);
+    expanded_rc.bottom = std::min(std::max(1L, max_h), needed_rc.bottom + headroom);
+    if (has_rgn) {
+        expanded_rc.left = std::min(expanded_rc.left, last_rgn_rect_.left);
+        expanded_rc.top = std::min(expanded_rc.top, last_rgn_rect_.top);
+        expanded_rc.right = std::max(expanded_rc.right, last_rgn_rect_.right);
+        expanded_rc.bottom = std::max(expanded_rc.bottom, last_rgn_rect_.bottom);
+    }
+    apply_hit_region_rect(expanded_rc);
+}
+
 void NotchWindow::set_hit_region_for_state(bool expanded_box) {
     if (drag_over_) {
         expanded_box = true;
     }
     float tw = 224.0f, th = 32.0f, trb = 13.0f, tre = 12.0f;
+    NotchIdleMode idle_mode = NotchIdleMode::StandardIdle;
     if (expanded_box) {
         compute_active_expanded_dimensions(tw, th, trb, tre);
         if (!frame_state_.hide_page_dots && (frame_state_.bottom_nav_hovered || frame_state_.bottom_nav_morph > 0.02f)) {
             th += kNotchNavbarExpandHeight * expanded_content_scale();
         }
     } else {
-        NotchIdleMode idle_mode = resolve_idle_mode();
+        idle_mode = resolve_idle_mode();
         compute_idle_mode_dimensions(
             idle_mode, cfg_, idle_, media_, idle_notif_, water_toast_, prayer_toast_,
             shared_ ? shared_->dwrite_factory() : nullptr,
             tw, th, trb, tre, &quick_capture_
         );
-        if (idle_mode == NotchIdleMode::Compact) {
-            NotchConfig compact_pos_cfg = cfg_;
-            compact_pos_cfg.island_top_offset = 0.0f;
-            float bx = 0.0f, by = 0.0f;
-            compute_notch_body_origin_in_canvas(compact_pos_cfg, canvas_w_dip_, canvas_h_dip_, tw, th, bx, by);
-            // Keep compact hit region strictly flush to the slim edge bar (zero overhang into browser tabs)
-            int max_w = (surface_px_w_ > 0) ? surface_px_w_ : static_cast<int>(std::ceil(canvas_w_dip_ * dpr_));
-            int max_h = (surface_px_h_ > 0) ? surface_px_h_ : static_cast<int>(std::ceil(canvas_h_dip_ * dpr_));
-            bool is_side = is_side_center_notch_position(cfg_.position);
-            int pad_x = static_cast<int>(std::ceil((is_side ? 1.0f : (tre + 2.0f)) * dpr_));
-            int pad_y = static_cast<int>(std::ceil((is_side ? (tre + 2.0f) : 1.0f) * dpr_));
-            RECT next_rc{};
-            next_rc.left = std::max(0, static_cast<int>(std::floor(bx * dpr_)) - pad_x);
-            next_rc.top = std::max(0, static_cast<int>(std::floor(by * dpr_)) - pad_y);
-            next_rc.right = std::min(std::max(1, max_w), static_cast<int>(std::ceil((bx + tw) * dpr_)) + pad_x);
-            next_rc.bottom = std::min(std::max(1, max_h), static_cast<int>(std::ceil((by + th) * dpr_)) + pad_y);
-            if (!EqualRect(&next_rc, &last_rgn_rect_)) {
-                last_rgn_rect_ = next_rc;
-                HRGN rgn = CreateRectRgn(next_rc.left, next_rc.top, std::max(next_rc.left + 1, next_rc.right), std::max(next_rc.top + 1, next_rc.bottom));
-                if (rgn && SetWindowRgn(hwnd_, rgn, FALSE) == 0) {
-                    DeleteObject(rgn);
-                }
-            }
-            return;
+        if (idle_mode == NotchIdleMode::StandardIdle) {
+            last_idle_measured_w_ = tw;
         }
     }
-    float bx = 0.0f, by = 0.0f;
-    compute_notch_body_origin_in_canvas(cfg_, canvas_w_dip_, canvas_h_dip_, tw, th, bx, by);
-    if (expanded_box && cfg_.shape == NotchShape::Island) {
-        // Bridge Floating Island bezel gap back to the screen edge so edge-hover and drag-drop never oscillate
-        float bridge_x = bx, bridge_y = by, bridge_w = tw, bridge_h = th;
-        if (is_top_notch_position(cfg_.position)) {
-            bridge_h += bridge_y;
-            bridge_y = 0.0f;
-        } else if (is_bottom_notch_position(cfg_.position)) {
-            bridge_h = std::max(bridge_h, canvas_h_dip_ - bridge_y);
-        } else if (cfg_.position == NotchPosition::Left) {
-            bridge_w += bridge_x;
-            bridge_x = 0.0f;
-        } else if (cfg_.position == NotchPosition::Right) {
-            bridge_w = std::max(bridge_w, canvas_w_dip_ - bridge_x);
+
+    const bool will_grow = (tw > anim_w_.position + 0.5f) || (th > anim_h_.position + last_nav_extra_h_ + 0.5f);
+    const bool will_shrink_compact = (!expanded_box && idle_mode == NotchIdleMode::Compact &&
+        (anim_w_.position > tw + 0.5f || anim_h_.position > th + 0.5f));
+    const bool animating = anim_timer_active_ || is_geometry_animating() || will_grow || will_shrink_compact;
+
+    if (!animating && !expanded_box && idle_mode != NotchIdleMode::Compact) {
+        // Preserve settled hysteresis width (e.g. LyricsIdle avoiding micro-shrink jitter)
+        tw = std::max(tw, anim_w_.position);
+        th = std::max(th, anim_h_.position);
+    }
+
+    auto make_target_rect = [&](float w, float h, float re, bool compact_flush, float pad_dip) -> RECT {
+        NotchConfig pos_cfg = cfg_;
+        if (compact_flush) {
+            pos_cfg.island_top_offset = 0.0f;
         }
-        update_hit_region(bridge_x, bridge_y, bridge_w, bridge_h, tre);
+        float bx = 0.0f, by = 0.0f;
+        compute_notch_body_origin_in_canvas(pos_cfg, canvas_w_dip_, canvas_h_dip_, w, h, bx, by);
+        if (expanded_box && cfg_.shape == NotchShape::Island) {
+            // Bridge Floating Island bezel gap back to the screen edge so edge-hover and drag-drop never oscillate
+            float bridge_x = bx, bridge_y = by, bridge_w = w, bridge_h = h;
+            if (is_top_notch_position(cfg_.position)) {
+                bridge_h += bridge_y;
+                bridge_y = 0.0f;
+            } else if (is_bottom_notch_position(cfg_.position)) {
+                bridge_h = std::max(bridge_h, canvas_h_dip_ - bridge_y);
+            } else if (cfg_.position == NotchPosition::Left) {
+                bridge_w += bridge_x;
+                bridge_x = 0.0f;
+            } else if (cfg_.position == NotchPosition::Right) {
+                bridge_w = std::max(bridge_w, canvas_w_dip_ - bridge_x);
+            }
+            return compute_hit_rect_px(bridge_x, bridge_y, bridge_w, bridge_h, re, pad_dip);
+        }
+        if (compact_flush) {
+            // Keep compact hit region strictly flush to the slim edge bar (zero overhang into browser tabs)
+            const int max_w = (surface_px_w_ > 0) ? surface_px_w_ : static_cast<int>(std::ceil(canvas_w_dip_ * dpr_));
+            const int max_h = (surface_px_h_ > 0) ? surface_px_h_ : static_cast<int>(std::ceil(canvas_h_dip_ * dpr_));
+            const bool is_side = is_side_center_notch_position(cfg_.position);
+            const int pad_x = static_cast<int>(std::ceil((is_side ? 1.0f : (re + 2.0f)) * dpr_));
+            const int pad_y = static_cast<int>(std::ceil((is_side ? (re + 2.0f) : 1.0f) * dpr_));
+            RECT rc{};
+            rc.left = std::max(0, static_cast<int>(std::floor(bx * dpr_)) - pad_x);
+            rc.top = std::max(0, static_cast<int>(std::floor(by * dpr_)) - pad_y);
+            rc.right = std::min(std::max(1, max_w), static_cast<int>(std::ceil((bx + w) * dpr_)) + pad_x);
+            rc.bottom = std::min(std::max(1, max_h), static_cast<int>(std::ceil((by + h) * dpr_)) + pad_y);
+            return rc;
+        }
+        return compute_hit_rect_px(bx, by, w, h, re, pad_dip);
+    };
+
+    const bool compact_flush = (!expanded_box && idle_mode == NotchIdleMode::Compact);
+    if (!animating) {
+        apply_hit_region_rect(make_target_rect(tw, th, tre, compact_flush, 4.0f));
         return;
     }
-    update_hit_region(bx, by, tw, th, tre);
+
+    // While animating, expand once to cover current geometry, target geometry, and spring overshoot (never clip mid-morph)
+    const float ov = (cfg_.anim_speed == NotchAnimSpeed::Bouncy) ? 0.14f
+        : ((cfg_.anim_speed == NotchAnimSpeed::Normal) ? 0.04f : 0.0f);
+    const RECT target_rc = make_target_rect(
+        tw * (1.0f + ov),
+        th * (1.0f + ov),
+        std::max(tre, anim_re_.position),
+        false,
+        6.0f
+    );
+    const float cur_w = std::max(6.0f, anim_w_.position);
+    const float cur_h = std::max(6.0f, anim_h_.position + last_nav_extra_h_);
+    const float cur_re = std::max(0.0f, anim_re_.position);
+    NotchConfig cur_pos_cfg = cfg_;
+    cur_pos_cfg.island_top_offset = std::max(0.0f, anim_inset_.position);
+    if (cur_pos_cfg.island_top_offset > 0.02f) cur_pos_cfg.shape = NotchShape::Island;
+    float cur_bx = 0.0f, cur_by = 0.0f;
+    compute_notch_body_origin_in_canvas(cur_pos_cfg, canvas_w_dip_, canvas_h_dip_, cur_w, cur_h, cur_bx, cur_by);
+    const RECT cur_rc = compute_hit_rect_px(cur_bx, cur_by, cur_w, cur_h, cur_re, 6.0f);
+
+    RECT union_rc{};
+    union_rc.left = std::min(target_rc.left, cur_rc.left);
+    union_rc.top = std::min(target_rc.top, cur_rc.top);
+    union_rc.right = std::max(target_rc.right, cur_rc.right);
+    union_rc.bottom = std::max(target_rc.bottom, cur_rc.bottom);
+    ensure_hit_region_covers_px(union_rc);
 }
 
 void NotchWindow::update_hit_region(float body_x, float body_y, float body_w, float body_h, float re) {
-    if (!hwnd_) return;
-    int pad_x = static_cast<int>(std::ceil((re + 4.0f) * dpr_));
-    int pad_y = static_cast<int>(std::ceil(4.0f * dpr_));
-    RECT next_rc{};
-    next_rc.left = std::max(0, static_cast<int>(std::floor(body_x * dpr_)) - pad_x);
-    next_rc.top = std::max(0, static_cast<int>(std::floor(body_y * dpr_)) - pad_y);
-    next_rc.right = static_cast<int>(std::ceil((body_x + body_w) * dpr_)) + pad_x;
-    next_rc.bottom = static_cast<int>(std::ceil((body_y + body_h) * dpr_)) + pad_y;
-    if (EqualRect(&next_rc, &last_rgn_rect_)) {
-        return;
-    }
-    last_rgn_rect_ = next_rc;
-    HRGN rgn = CreateRectRgn(next_rc.left, next_rc.top, next_rc.right, next_rc.bottom);
-    if (rgn && SetWindowRgn(hwnd_, rgn, FALSE) == 0) {
-        DeleteObject(rgn);
-    }
+    apply_hit_region_rect(compute_hit_rect_px(body_x, body_y, body_w, body_h, re, 4.0f));
 }
 
 bool NotchWindow::is_cursor_at_compact_edge(float cx_dip, float cy_dip) const {
@@ -3494,11 +3692,7 @@ D2D1_RECT_F NotchWindow::compute_stable_expanded_rect(float nav_extra_h) const {
     compute_active_expanded_dimensions(tw, th, trb, tre);
     th += nav_extra_h;
     float bx = 0.0f, by = 0.0f;
-    compute_notch_body_origin_in_canvas(cfg_, canvas_w_dip_, canvas_h_dip_, tw, th, bx, by);
-    tw = snap_notch_physical_pixel(tw, dpr_);
-    th = snap_notch_physical_pixel(th, dpr_);
-    bx = snap_notch_physical_pixel(bx, dpr_);
-    by = snap_notch_physical_pixel(by, dpr_);
+    snap_notch_body_rect_to_pixel_grid(cfg_, canvas_w_dip_, canvas_h_dip_, dpr_, tw, th, trb, tre, bx, by);
     return D2D1::RectF(bx, by, bx + tw, by + th);
 }
 
@@ -3506,12 +3700,9 @@ bool NotchWindow::is_morphing_expand() const {
     if (!anim_timer_active_) return false;
     float e = anim_expand_.position;
     if (expanded_ || drag_over_) {
-        float tw = 680.0f, th = 276.0f, trb = 32.0f, tre = 22.0f;
-        compute_active_expanded_dimensions(tw, th, trb, tre);
-        bool e_moving = (std::abs(1.0f - e) > 0.004f) || (std::abs(anim_expand_.velocity) > 0.04f);
-        bool w_moving = (std::abs(tw - anim_w_.position) > 0.4f) || (std::abs(anim_w_.velocity) > 1.5f);
-        bool h_moving = (std::abs(th - anim_h_.position) > 0.4f) || (std::abs(anim_h_.velocity) > 1.5f);
-        return e_moving || w_moving || h_moving;
+        // Stay in morph mode through the entire open spring tail (expand_morph_in_flight_) so anim_w_/anim_h_
+        // never snap mid-open, while height-only already-open view changes stay 1:1 without bloom/zoom.
+        return expand_morph_in_flight_ || (std::abs(1.0f - e) > 0.012f) || (std::abs(anim_expand_.velocity) > 0.08f);
     }
     return (e > 0.004f) || (std::abs(anim_expand_.velocity) > 0.04f);
 }
@@ -3786,16 +3977,15 @@ void NotchWindow::tick_optical_backdrop() {
 
     float expand_t = std::clamp(anim_expand_.position, 0.0f, 1.0f);
     float nav_extra_h = frame_state_.hide_page_dots ? 0.0f : (kNotchNavbarExpandHeight * expanded_content_scale() * frame_state_.bottom_nav_morph * expand_t);
-    float bw = snap_notch_physical_pixel(std::max(6.0f, anim_w_.position), dpr_);
-    float bh = snap_notch_physical_pixel(std::max(6.0f, anim_h_.position + nav_extra_h), dpr_);
+    float bw = std::max(6.0f, anim_w_.position);
+    float bh = std::max(6.0f, anim_h_.position + nav_extra_h);
+    float rb = std::max(0.0f, anim_rb_.position);
     float re = std::max(0.0f, anim_re_.position);
     float bx = 0.0f, by = 0.0f;
     NotchConfig pos_cfg = cfg_;
     pos_cfg.island_top_offset = std::max(0.0f, anim_inset_.position);
     if (pos_cfg.island_top_offset > 0.02f) pos_cfg.shape = NotchShape::Island;
-    compute_notch_body_origin_in_canvas(pos_cfg, canvas_w_dip_, canvas_h_dip_, bw, bh, bx, by);
-    bx = snap_notch_physical_pixel(bx, dpr_);
-    by = snap_notch_physical_pixel(by, dpr_);
+    snap_notch_body_rect_to_pixel_grid(pos_cfg, canvas_w_dip_, canvas_h_dip_, dpr_, bw, bh, rb, re, bx, by);
 
     UINT next_opt_ms = 0;
     const bool need_redraw = liquid_glass_.poll_desktop(
@@ -3846,21 +4036,15 @@ void NotchWindow::render_frame() {
     NotchConfig pos_cfg = cfg_;
     pos_cfg.island_top_offset = std::max(0.0f, anim_inset_.position);
     if (pos_cfg.island_top_offset > 0.02f) pos_cfg.shape = NotchShape::Island;
-    compute_notch_body_origin_in_canvas(pos_cfg, canvas_w_dip_, canvas_h_dip_, bw, bh, bx, by);
-    // Snap to physical pixels whenever the body geometry itself is settled. Keying this on the animation timer
-    // made every tab switch (content slide only) flip between snapped and fractional edges, which read as a shake.
+    // Always snap animated and settled geometry onto the exact physical pixel grid with canvas-parity centering
+    // so D2D outline, HLSL Liquid Glass SDF, and centered text/icons stay locked 1:1 with zero .5px shimmer or settle snap.
+    snap_notch_body_rect_to_pixel_grid(pos_cfg, canvas_w_dip_, canvas_h_dip_, dpr_, bw, bh, rb, re, bx, by);
     const auto at_rest = [](const SpringValue& s) {
         return std::abs(s.position - s.target) < 0.01f && std::abs(s.velocity) < 0.01f;
     };
     const bool body_geometry_settled = at_rest(anim_w_) && at_rest(anim_h_) && at_rest(anim_rb_)
         && at_rest(anim_re_) && at_rest(anim_inset_) && at_rest(anim_expand_)
         && at_rest(anim_compact_) && at_rest(anim_bottom_nav_) && at_rest(anim_drag_overlay_);
-    if (!anim_timer_active_ || body_geometry_settled) {
-        bw = snap_notch_physical_pixel(bw, dpr_);
-        bh = snap_notch_physical_pixel(bh, dpr_);
-        bx = snap_notch_physical_pixel(bx, dpr_);
-        by = snap_notch_physical_pixel(by, dpr_);
-    }
     last_body_rect_ = D2D1::RectF(bx, by, bx + bw, by + bh);
 
     bool geo_dirty = !has_cached_geo_ || !cached_fill_geo_dip_ || !cached_outline_geo_dip_ ||
@@ -3897,6 +4081,9 @@ void NotchWindow::render_frame() {
     // Zero-copy single-surface HLSL Liquid Glass (rendered directly into offscreen_dc_ on the EXACT same frame!)
     // Eliminates async SwapChain double-outline desync and per-frame WinRT geometric clip stalls.
     NotchIdleMode idle_mode = resolve_idle_mode();
+    const bool settled_compact = (!expanded_ && !drag_over_ && body_geometry_settled && idle_mode == NotchIdleMode::Compact);
+    const RECT drawn_bounds_px = compute_hit_rect_px(bx, by, bw, bh, clamped_re, settled_compact ? 1.0f : 2.0f);
+    ensure_hit_region_covers_px(drawn_bounds_px);
     bool is_light = resolve_is_light();
     bool force_solid_greeting = (!expanded_ && idle_mode == NotchIdleMode::NotifGreeting);
     bool want_optical = !demo_mode_
@@ -4189,20 +4376,21 @@ void NotchWindow::render_frame() {
                 float curr_w = std::max(1.0f, last_body_rect_.right - last_body_rect_.left);
                 float curr_h = std::max(1.0f, last_body_rect_.bottom - last_body_rect_.top);
                 float ratio = 0.55f * (curr_h / stable_h) + 0.45f * (curr_w / stable_w);
-                float content_scale = (ratio <= 1.0f)
-                    ? std::clamp(0.93f + 0.07f * ratio, 0.93f, 1.0f)
-                    : (1.0f + std::clamp((ratio - 1.0f) * 0.40f, 0.0f, 0.025f));
+                // Cap content scale at 1.0 so overshoot never magnifies/wobbles DirectWrite glyphs
+                float content_scale = std::clamp(0.94f + 0.06f * std::min(1.0f, ratio), 0.94f, 1.0f);
 
+                // Damp axis travel smoothly to 0 as expand_t approaches 1.0 so morph exit has zero pop
+                float travel_damp = std::clamp(1.0f - expand_t, 0.0f, 1.0f);
                 float travel_dx = 0.0f;
                 float travel_dy = 0.0f;
                 if (is_top_notch_position(cfg_.position)) {
-                    travel_dy = std::clamp((curr_h - stable_h) * 0.14f, -10.0f, 5.0f);
+                    travel_dy = std::clamp((curr_h - stable_h) * 0.14f, -10.0f, 0.0f) * travel_damp;
                 } else if (is_bottom_notch_position(cfg_.position)) {
-                    travel_dy = -std::clamp((curr_h - stable_h) * 0.14f, -10.0f, 5.0f);
+                    travel_dy = -std::clamp((curr_h - stable_h) * 0.14f, -10.0f, 0.0f) * travel_damp;
                 } else if (is_left_notch_position(cfg_.position)) {
-                    travel_dx = std::clamp((curr_w - stable_w) * 0.14f, -10.0f, 5.0f);
+                    travel_dx = std::clamp((curr_w - stable_w) * 0.14f, -10.0f, 0.0f) * travel_damp;
                 } else if (is_right_notch_position(cfg_.position)) {
-                    travel_dx = -std::clamp((curr_w - stable_w) * 0.14f, -10.0f, 5.0f);
+                    travel_dx = -std::clamp((curr_w - stable_w) * 0.14f, -10.0f, 0.0f) * travel_damp;
                 }
 
                 D2D1_LAYER_PARAMETERS1 lp = D2D1::LayerParameters1(
@@ -4228,6 +4416,21 @@ void NotchWindow::render_frame() {
                 if (has_xf) {
                     offscreen_dc_->SetTransform(D2D1::Matrix3x2F::Identity());
                 }
+                offscreen_dc_->PopLayer();
+            } else if (!body_geometry_settled && fill_geo_dip) {
+                // Already-open view height morph (Notif Center, Control Center submenu, AI Chat tall, bottom nav):
+                // clip cleanly to the morphing silhouette at 1:1 scale so contents stay rock-steady.
+                D2D1_LAYER_PARAMETERS1 lp = D2D1::LayerParameters1(
+                    D2D1::InfiniteRect(),
+                    fill_geo_dip.get(),
+                    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                    D2D1::IdentityMatrix(),
+                    1.0f,
+                    nullptr,
+                    D2D1_LAYER_OPTIONS1_NONE
+                );
+                offscreen_dc_->PushLayer(lp, nullptr);
+                draw_expanded_panel_contents(offscreen_dc_.get(), last_body_rect_, nav_extra_h, panel_a, true);
                 offscreen_dc_->PopLayer();
             } else {
                 draw_expanded_panel_contents(offscreen_dc_.get(), last_body_rect_, nav_extra_h, panel_a, true);
@@ -4437,7 +4640,8 @@ void NotchWindow::tick_media_playback() {
         }
     }
 
-    if (on_media_tab && step_notch_lyrics_scroll(media_, media_inter_, dt)) {
+    const float lyrics_w = (cfg_.tab_size_preset == NotchSizePreset::Large) ? 356.0f : 296.0f;
+    if (on_media_tab && step_notch_lyrics_scroll(media_, media_inter_, dt, shared_ ? shared_->dwrite_factory() : nullptr, lyrics_w)) {
         needs_redraw = true;
     }
 
@@ -4515,7 +4719,9 @@ LRESULT CALLBACK NotchWindow::wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
 LRESULT NotchWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
         case kMsgNotchVsyncTick:
-            vsync_posted_.store(false, std::memory_order_release);
+            if (vsync_shared_) {
+                vsync_shared_->posted.store(false, std::memory_order_release);
+            }
             if (anim_timer_active_) {
                 tick_animation();
             }
@@ -4655,12 +4861,13 @@ LRESULT NotchWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
                     clip_.copied_ocr_id = -1;
                     dirty = true;
                 }
+                auto slot_needs_sysmon = [](NotchIdleSlotKind k) {
+                    return k == NotchIdleSlotKind::Cpu || k == NotchIdleSlotKind::Ram
+                        || k == NotchIdleSlotKind::NetSpeed || k == NotchIdleSlotKind::Ping;
+                };
                 bool need_sysmon = (expanded_ && frame_state_.current_tab_idx == 5 && !frame_state_.notif_active) ||
-                    (!expanded_ && (cfg_.left_slot == NotchIdleSlotKind::Cpu || cfg_.left_slot == NotchIdleSlotKind::Ram ||
-                                    cfg_.left_slot == NotchIdleSlotKind::NetSpeed || cfg_.left_slot == NotchIdleSlotKind::Smart ||
-                                    cfg_.center_slot == NotchIdleSlotKind::Cpu || cfg_.center_slot == NotchIdleSlotKind::Ram ||
-                                    cfg_.right_slot == NotchIdleSlotKind::Cpu || cfg_.right_slot == NotchIdleSlotKind::Ram ||
-                                    cfg_.right_slot == NotchIdleSlotKind::NetSpeed || cfg_.right_slot == NotchIdleSlotKind::Smart));
+                    (!expanded_ && (slot_needs_sysmon(cfg_.left_slot) || slot_needs_sysmon(cfg_.center_slot)
+                                    || slot_needs_sysmon(cfg_.right_slot)));
                 if (need_sysmon) {
                     sysmon_sample_live_tick(sysmon_);
                     dirty = true;
@@ -4675,14 +4882,27 @@ LRESULT NotchWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
                 int pending_todos = 0;
                 for (const auto& t : todo_.items) if (!t.completed) ++pending_todos;
                 idle_.todo_pending_count = pending_todos;
+                idle_.focus_mode = static_cast<int>(control_.focus_mode);
                 {
                     static const char* kPrayerNamesId[5] = { "Subuh", "Dzuhur", "Ashar", "Maghrib", "Isya" };
                     static const char* kPrayerNamesEn[5] = { "Fajr", "Dhuhr", "Asr", "Maghrib", "Isha" };
                     auto pst = prayer_compute_live_status(prayer_);
                     idle_.prayer_next_label = (is_id_ui() ? kPrayerNamesId : kPrayerNamesEn)[std::clamp(pst.next_idx, 0, 4)];
                 }
+                if (!expanded_ && shared_ && shared_->is_ready() && resolve_idle_mode() == NotchIdleMode::StandardIdle) {
+                    // Live values can change slot text width (Off -> 120ms, 0 -> 12 items); grow immediately, resist tiny shrinks
+                    float mw = 0.0f, mh = 0.0f, mrb = 0.0f, mre = 0.0f;
+                    compute_notch_idle_dimensions_measured(shared_->dwrite_factory(), cfg_, idle_, mw, mh, mrb, mre);
+                    if (mw > last_idle_measured_w_ + 1.0f || (last_idle_measured_w_ - mw) > 4.0f) {
+                        last_idle_measured_w_ = mw;
+                        update_spring_targets(false);
+                        set_hit_region_for_state(false);
+                        start_anim_timer();
+                        dirty = true;
+                    }
+                }
                 if (dirty) {
-                    render_frame();
+                    request_render();
                 }
                 return 0;
             }
@@ -4704,6 +4924,9 @@ LRESULT NotchWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
                 if (hud_.kind != NotchHudKind::None && GetTickCount64() >= hud_.active_until_ms) {
                     hud_.kind = NotchHudKind::None;
                     update_spring_targets(false);
+                    if (!expanded_) {
+                        set_hit_region_for_state(false);
+                    }
                     render_pending_ = true;
                     start_anim_timer();
                 }
@@ -8086,13 +8309,21 @@ LRESULT NotchWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
             if (seq != 0 && seq == last_clipboard_seq_) {
                 return 0;
             }
+            // Skip delayed-render clipboard queries when the owning window is hung (avoids WM_RENDERFORMAT freeze)
+            HWND clip_owner = GetClipboardOwner();
+            if (clip_owner && IsHungAppWindow(clip_owner)) {
+                if (seq != 0) last_clipboard_seq_ = seq;
+                return 0;
+            }
             std::string copied_u8;
             if (OpenClipboard(hwnd_)) {
                 HANDLE hdata = GetClipboardData(CF_UNICODETEXT);
                 if (hdata) {
                     const wchar_t* wstr = static_cast<const wchar_t*>(GlobalLock(hdata));
                     if (wstr) {
-                        int wlen = static_cast<int>(std::wcslen(wstr));
+                        // Cap read to 64K UTF-16 code units so huge clipboard blobs never stall the UI thread
+                        constexpr size_t kMaxClipWchars = 65536;
+                        int wlen = static_cast<int>(wcsnlen(wstr, kMaxClipWchars));
                         if (wlen > 0) {
                             int n = WideCharToMultiByte(CP_UTF8, 0, wstr, wlen, nullptr, 0, nullptr, nullptr);
                             if (n > 0) {
@@ -8712,6 +8943,10 @@ LRESULT NotchWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
                 if (wp == VK_SPACE) { set_expanded(!expanded_); return 0; }
             }
             break;
+
+        case WM_DISPLAYCHANGE:
+            BackdropCapture::invalidate_all_shared_dxgi(450);
+            return 0;
 
         case WM_DPICHANGED: {
             float new_dpr = std::max(1.0f, static_cast<float>(HIWORD(wp)) / 96.0f);

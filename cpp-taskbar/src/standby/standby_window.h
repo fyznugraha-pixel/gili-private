@@ -114,11 +114,20 @@ private:
     LARGE_INTEGER last_tick_qpc_{};
     LARGE_INTEGER qpc_freq_{};
     bool has_last_tick_qpc_ = false;
+    struct VsyncShared {
+        HANDLE wake_event = nullptr;
+        HANDLE done_event = nullptr;
+        HWND target_hwnd = nullptr;
+        std::atomic<bool> active{ false };
+        std::atomic<bool> stop{ false };
+        std::atomic<bool> posted{ false };
+        ~VsyncShared() {
+            if (wake_event) { CloseHandle(wake_event); wake_event = nullptr; }
+            if (done_event) { CloseHandle(done_event); done_event = nullptr; }
+        }
+    };
     std::thread vsync_thread_;
-    HANDLE vsync_wake_event_ = nullptr;
-    std::atomic<bool> vsync_active_{ false };
-    std::atomic<bool> vsync_stop_{ false };
-    std::atomic<bool> vsync_posted_{ false };
+    std::shared_ptr<VsyncShared> vsync_shared_;
     bool has_wake_anchor_ = false;
     POINT wake_anchor_{};
     bool has_last_mouse_pt_ = false;

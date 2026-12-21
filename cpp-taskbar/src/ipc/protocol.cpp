@@ -135,8 +135,51 @@ NavbarConfig parse_navbar_config_json(const JsonValue& cfg_obj, const JsonValue*
         : AutoHideMode::Normal;
     cfg.genie_animation = cfg_obj.get_string("windowAnimation", "genie") != "normal";
     cfg.use_gili_start = cfg_obj.get_bool("useGiliStart", false);
+    {
+        const std::string sm = cfg_obj.get_string("startMenuStyle", "classic");
+        if (sm == "launchpad") cfg.start_menu_style = StartMenuStyle::Launchpad;
+        else if (sm == "dual_pane") cfg.start_menu_style = StartMenuStyle::DualPane;
+        else if (sm == "compact") cfg.start_menu_style = StartMenuStyle::Compact;
+        else cfg.start_menu_style = StartMenuStyle::Classic;
+    }
+    {
+        const std::string si = cfg_obj.get_string("startIconStyle", "windows11");
+        if (si == "monochrome") cfg.start_icon_style = StartIconStyle::Monochrome;
+        else if (si == "classic") cfg.start_icon_style = StartIconStyle::Classic;
+        else if (si == "win7_orb" || si == "orb") cfg.start_icon_style = StartIconStyle::Win7Orb;
+        else if (si == "win_retro" || si == "gili") cfg.start_icon_style = StartIconStyle::WinRetro;
+        else if (si == "win_accent" || si == "ribbon") cfg.start_icon_style = StartIconStyle::WinAccent;
+        else if (si == "win_outline" || si == "compass") cfg.start_icon_style = StartIconStyle::WinOutline;
+        else if (si == "aurora_tile") cfg.start_icon_style = StartIconStyle::AuroraTile;
+        else if (si == "win_bloom" || si == "prism") cfg.start_icon_style = StartIconStyle::WinBloom;
+        else if (si == "win_pearl" || si == "rings") cfg.start_icon_style = StartIconStyle::WinPearl;
+        else if (si == "win_metro" || si == "hex_core") cfg.start_icon_style = StartIconStyle::WinMetro;
+        else if (si == "grid") cfg.start_icon_style = StartIconStyle::Grid;
+        else cfg.start_icon_style = StartIconStyle::Windows11;
+    }
+    {
+        const std::string sb = cfg_obj.get_string("searchButtonStyle", "icon");
+        if (sb == "pill") cfg.search_button_style = SearchButtonStyle::Pill;
+        else if (sb == "spotlight") cfg.search_button_style = SearchButtonStyle::Spotlight;
+        else if (sb == "circle") cfg.search_button_style = SearchButtonStyle::Circle;
+        else cfg.search_button_style = SearchButtonStyle::Icon;
+    }
     cfg.use_gili_search = cfg_obj.get_bool("useGiliSearch", false);
+    {
+        const std::string sf = cfg_obj.get_string("searchFlyoutStyle", "panel");
+        if (sf == "spotlight") cfg.search_flyout_style = SearchFlyoutStyle::Spotlight;
+        else if (sf == "spotlight_split") cfg.search_flyout_style = SearchFlyoutStyle::SpotlightSplit;
+        else if (sf == "compact") cfg.search_flyout_style = SearchFlyoutStyle::Compact;
+        else cfg.search_flyout_style = SearchFlyoutStyle::Panel;
+    }
     cfg.use_gili_quick_settings = cfg_obj.get_bool("useGiliQuickSettings", false);
+    {
+        const std::string qs = cfg_obj.get_string("quickSettingsStyle", "classic");
+        if (qs == "bento") cfg.quick_settings_style = QuickSettingsStyle::Bento;
+        else if (qs == "compact") cfg.quick_settings_style = QuickSettingsStyle::Compact;
+        else if (qs == "deck") cfg.quick_settings_style = QuickSettingsStyle::Deck;
+        else cfg.quick_settings_style = QuickSettingsStyle::Classic;
+    }
     cfg.use_gili_volume_output = cfg_obj.get_bool("useGiliVolumeOutput", false);
     cfg.use_gili_notifications_calendar = cfg_obj.get_bool("useGiliNotificationsCalendar", false);
     cfg.use_gili_tray = cfg_obj.get_bool("useGiliTray", false);
@@ -144,6 +187,35 @@ NavbarConfig parse_navbar_config_json(const JsonValue& cfg_obj, const JsonValue*
     cfg.magnify = cfg_obj.get_bool("magnify", true);
     cfg.app_labels = cfg_obj.get_bool("appLabels", false);
     cfg.clock_24h = cfg_obj.get_bool("clock24h", true);
+    {
+        const std::string cs = cfg_obj.get_string("clockStyle", "stacked");
+        if (cs == "inline") cfg.clock_style = ClockDisplayStyle::Inline;
+        else if (cs == "clock_only") cfg.clock_style = ClockDisplayStyle::ClockOnly;
+        else if (cs == "pill") cfg.clock_style = ClockDisplayStyle::Pill;
+        else if (cs == "analog_digital") cfg.clock_style = ClockDisplayStyle::AnalogDigital;
+        else if (cs == "with_seconds") cfg.clock_style = ClockDisplayStyle::WithSeconds;
+        else if (cs == "split_badge") cfg.clock_style = ClockDisplayStyle::SplitBadge;
+        else if (cs == "analog_only") cfg.clock_style = ClockDisplayStyle::AnalogOnly;
+        else if (cs == "flip_tiles") cfg.clock_style = ClockDisplayStyle::FlipTiles;
+        else if (cs == "day_pill") cfg.clock_style = ClockDisplayStyle::DayPill;
+        else if (cs == "editorial") cfg.clock_style = ClockDisplayStyle::Editorial;
+        else if (cs == "mono_code") cfg.clock_style = ClockDisplayStyle::MonoCode;
+        else cfg.clock_style = ClockDisplayStyle::Stacked;
+    }
+    {
+        const std::string ai = cfg_obj.get_string("appIndicatorStyle", "pill");
+        if (ai == "dot") cfg.app_indicator_style = AppIndicatorStyle::Dot;
+        else if (ai == "glow_bar") cfg.app_indicator_style = AppIndicatorStyle::GlowBar;
+        else if (ai == "frame") cfg.app_indicator_style = AppIndicatorStyle::Frame;
+        else cfg.app_indicator_style = AppIndicatorStyle::Pill;
+    }
+    {
+        const std::string gs = cfg_obj.get_string("groupSeparatorStyle", "none");
+        if (gs == "hairline") cfg.group_separator_style = GroupSeparatorStyle::Hairline;
+        else if (gs == "dot") cfg.group_separator_style = GroupSeparatorStyle::Dot;
+        else if (gs == "accent_pill") cfg.group_separator_style = GroupSeparatorStyle::AccentPill;
+        else cfg.group_separator_style = GroupSeparatorStyle::None;
+    }
     cfg.optical_refraction = cfg_obj.get_bool("opticalRefraction", true);
     cfg.language = cfg_obj.get_string("language", "en");
     set_ui_language(cfg.language);

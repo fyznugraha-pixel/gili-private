@@ -13,10 +13,13 @@
 #include <winrt/base.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -67,6 +70,7 @@ std::filesystem::path find_public_root() {
 struct LogoBmpCacheEntry {
     winrt::com_ptr<ID2D1Bitmap> bmp;
     bool attempted = false;
+    bool step12_done = false;
 };
 
 struct LogoSvgCacheEntry {
@@ -118,62 +122,81 @@ std::string wide_to_utf8_logo(const wchar_t* ws) {
 }
 
 struct AppsFolderIndex {
-    bool loaded = false;
     std::unordered_map<std::string, std::string> by_aumid_lower;
     std::unordered_map<std::string, std::string> by_pfn_lower;
     std::unordered_map<std::string, std::string> by_name_lower;
     std::vector<std::pair<std::string, std::string>> names_and_aumids;
 };
 
-const AppsFolderIndex& get_apps_folder_lookup() {
-    static AppsFolderIndex idx;
-    if (idx.loaded) return idx;
-    idx.loaded = true;
+std::atomic<int> g_apps_folder_state{ 0 }; // 0 = idle, 1 = loading, 2 = ready
+std::mutex g_apps_folder_mu;
+AppsFolderIndex g_apps_folder_idx;
 
-    winrt::com_ptr<IShellItem> folder;
-    if (FAILED(SHGetKnownFolderItem(FOLDERID_AppsFolder, KF_FLAG_DEFAULT, nullptr, IID_PPV_ARGS(folder.put()))) || !folder) {
-        return idx;
+void trigger_apps_folder_index_async() {
+    int expected = 0;
+    if (!g_apps_folder_state.compare_exchange_strong(expected, 1, std::memory_order_acq_rel)) {
+        return;
     }
-    winrt::com_ptr<IEnumShellItems> enumerator;
-    if (FAILED(folder->BindToHandler(nullptr, BHID_EnumItems, IID_PPV_ARGS(enumerator.put()))) || !enumerator) {
-        return idx;
-    }
+    std::thread([]() {
+        HRESULT hr_co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        AppsFolderIndex built;
+        winrt::com_ptr<IShellItem> folder;
+        if (SUCCEEDED(SHGetKnownFolderItem(FOLDERID_AppsFolder, KF_FLAG_DEFAULT, nullptr, IID_PPV_ARGS(folder.put()))) && folder) {
+            winrt::com_ptr<IEnumShellItems> enumerator;
+            if (SUCCEEDED(folder->BindToHandler(nullptr, BHID_EnumItems, IID_PPV_ARGS(enumerator.put()))) && enumerator) {
+                winrt::com_ptr<IShellItem> item;
+                ULONG fetched = 0;
+                while (enumerator->Next(1, item.put(), &fetched) == S_OK && fetched == 1 && item) {
+                    PWSTR parsing = nullptr;
+                    PWSTR display = nullptr;
+                    std::string aumid;
+                    std::string name;
+                    if (SUCCEEDED(item->GetDisplayName(SIGDN_PARENTRELATIVEPARSING, &parsing)) && parsing) {
+                        aumid = wide_to_utf8_logo(parsing);
+                        CoTaskMemFree(parsing);
+                    }
+                    if (SUCCEEDED(item->GetDisplayName(SIGDN_NORMALDISPLAY, &display)) && display) {
+                        name = wide_to_utf8_logo(display);
+                        CoTaskMemFree(display);
+                    }
+                    if (!aumid.empty()) {
+                        std::string low_a = lower_ascii(aumid);
+                        built.by_aumid_lower.try_emplace(low_a, aumid);
+                        size_t bang = low_a.find('!');
+                        if (bang != std::string::npos && bang > 0) {
+                            built.by_pfn_lower.try_emplace(low_a.substr(0, bang), aumid);
+                        }
+                        if (!name.empty()) {
+                            std::string low_n = lower_ascii(name);
+                            built.by_name_lower.try_emplace(low_n, aumid);
+                            built.names_and_aumids.emplace_back(std::move(low_n), aumid);
+                        }
+                    }
+                    item = nullptr;
+                }
+            }
+        }
+        {
+            std::lock_guard<std::mutex> lk(g_apps_folder_mu);
+            g_apps_folder_idx = std::move(built);
+        }
+        g_apps_folder_state.store(2, std::memory_order_release);
+        folder = nullptr; // release the shell item while COM is still initialized on this thread
+        if (SUCCEEDED(hr_co)) CoUninitialize();
+    }).detach();
+}
 
-    winrt::com_ptr<IShellItem> item;
-    ULONG fetched = 0;
-    while (enumerator->Next(1, item.put(), &fetched) == S_OK && fetched == 1 && item) {
-        PWSTR parsing = nullptr;
-        PWSTR display = nullptr;
-        std::string aumid;
-        std::string name;
-        if (SUCCEEDED(item->GetDisplayName(SIGDN_PARENTRELATIVEPARSING, &parsing)) && parsing) {
-            aumid = wide_to_utf8_logo(parsing);
-            CoTaskMemFree(parsing);
-        }
-        if (SUCCEEDED(item->GetDisplayName(SIGDN_NORMALDISPLAY, &display)) && display) {
-            name = wide_to_utf8_logo(display);
-            CoTaskMemFree(display);
-        }
-        if (!aumid.empty()) {
-            std::string low_a = lower_ascii(aumid);
-            idx.by_aumid_lower.try_emplace(low_a, aumid);
-            size_t bang = low_a.find('!');
-            if (bang != std::string::npos && bang > 0) {
-                idx.by_pfn_lower.try_emplace(low_a.substr(0, bang), aumid);
-            }
-            if (!name.empty()) {
-                std::string low_n = lower_ascii(name);
-                idx.by_name_lower.try_emplace(low_n, aumid);
-                idx.names_and_aumids.emplace_back(std::move(low_n), aumid);
-            }
-        }
-        item = nullptr;
-    }
-    return idx;
+bool apps_folder_index_ready() {
+    return g_apps_folder_state.load(std::memory_order_acquire) == 2;
 }
 
 std::string resolve_apps_folder_aumid(const std::string& app_name, const std::string& aumid) {
-    const auto& idx = get_apps_folder_lookup();
+    if (!apps_folder_index_ready()) {
+        trigger_apps_folder_index_async();
+        return {};
+    }
+    std::lock_guard<std::mutex> lk(g_apps_folder_mu);
+    const auto& idx = g_apps_folder_idx;
     std::string low_a = lower_ascii(aumid);
     if (!low_a.empty()) {
         if (auto it = idx.by_aumid_lower.find(low_a); it != idx.by_aumid_lower.end()) return it->second;
@@ -257,6 +280,8 @@ std::wstring expand_known_folder_aumid_path(const std::string& aumid) {
 
 winrt::com_ptr<ID2D1Bitmap> extract_file_icon_bitmap(ID2D1DeviceContext* dc, IWICImagingFactory* wic, const std::wstring& file_path) {
     if (!dc || !wic || file_path.empty()) return nullptr;
+    // Never probe UNC/network paths synchronously during D2D paint (can stall 5-30s on unreachable shares)
+    if (file_path.size() >= 2 && file_path[0] == L'\\' && file_path[1] == L'\\') return nullptr;
     DWORD attrs = GetFileAttributesW(file_path.c_str());
     if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0) return nullptr;
 
@@ -297,24 +322,34 @@ ID2D1Bitmap* load_cached_windows_app_icon(ID2D1DeviceContext* dc, const std::str
         return nullptr;
     }
 
-    // 1. Direct shell:AppsFolder\<AUMID> (ChatGPT MSIX, Store/UWP apps, registered Start Menu AUMIDs)
-    if (!aumid.empty()) {
-        entry.bmp = extract_apps_folder_icon_bitmap(dc, wic.get(), aumid);
-        if (entry.bmp) return entry.bmp.get();
+    // Steps 1-2 are deterministic; run them once so waiting for the AppsFolder index never re-probes the shell every frame
+    if (!entry.step12_done) {
+        entry.step12_done = true;
+        // 1. Direct shell:AppsFolder\<AUMID> (ChatGPT MSIX, Store/UWP apps, registered Start Menu AUMIDs)
+        if (!aumid.empty()) {
+            entry.bmp = extract_apps_folder_icon_bitmap(dc, wic.get(), aumid);
+            if (entry.bmp) return entry.bmp.get();
 
-        // 2. KnownFolder GUID path (e.g. {1AC14E77-...}\WindowsPowerShell\v1.0\powershell.exe) or direct .exe path
-        std::wstring expanded = expand_known_folder_aumid_path(aumid);
-        if (!expanded.empty()) {
-            entry.bmp = extract_file_icon_bitmap(dc, wic.get(), expanded);
-            if (entry.bmp) return entry.bmp.get();
-        }
-        if (aumid.size() >= 3 && aumid[1] == ':') {
-            entry.bmp = extract_file_icon_bitmap(dc, wic.get(), utf8_to_wide_logo(aumid));
-            if (entry.bmp) return entry.bmp.get();
+            // 2. KnownFolder GUID path (e.g. {1AC14E77-...}\WindowsPowerShell\v1.0\powershell.exe) or direct .exe path
+            std::wstring expanded = expand_known_folder_aumid_path(aumid);
+            if (!expanded.empty()) {
+                entry.bmp = extract_file_icon_bitmap(dc, wic.get(), expanded);
+                if (entry.bmp) return entry.bmp.get();
+            }
+            if (aumid.size() >= 3 && aumid[1] == ':') {
+                entry.bmp = extract_file_icon_bitmap(dc, wic.get(), utf8_to_wide_logo(aumid));
+                if (entry.bmp) return entry.bmp.get();
+            }
         }
     }
 
     // 3. FOLDERID_AppsFolder index lookup by PFN / AUMID / friendly DisplayName
+    if (!apps_folder_index_ready()) {
+        trigger_apps_folder_index_async();
+        // Allow retry once the background index finishes instead of permanently caching a miss
+        entry.attempted = false;
+        return nullptr;
+    }
     std::string matched_aumid = resolve_apps_folder_aumid(app_name, aumid);
     if (!matched_aumid.empty() && lower_ascii(matched_aumid) != lower_ascii(aumid)) {
         entry.bmp = extract_apps_folder_icon_bitmap(dc, wic.get(), matched_aumid);

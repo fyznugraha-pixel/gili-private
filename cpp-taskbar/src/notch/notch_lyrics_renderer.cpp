@@ -124,7 +124,8 @@ void draw_luminous_word_text(
     const D2D1_COLOR_F& text_col,
     const D2D1_COLOR_F& halo_rgb,
     float glow_t,
-    float alpha
+    float alpha,
+    bool no_snap = false
 ) {
     if (glow_t > 0.02f) {
         // Outer soft bloom (~12px halo feel) + tighter inner glow (~4px feel)
@@ -134,14 +135,14 @@ void draw_luminous_word_text(
         D2D1_COLOR_F inner_c = D2D1::ColorF(halo_rgb.r, halo_rgb.g, halo_rgb.b, 0.115f * glow_t * alpha);
         for (const auto& o : kOuterOff) {
             D2D1_RECT_F gr = D2D1::RectF(rc.left + o[0], rc.top + o[1], rc.right + o[0], rc.bottom + o[1]);
-            draw_notch_text(dc, dwrite, txt, font, font_size, weight, gr, outer_c, DWRITE_TEXT_ALIGNMENT_LEADING);
+            draw_notch_text(dc, dwrite, txt, font, font_size, weight, gr, outer_c, DWRITE_TEXT_ALIGNMENT_LEADING, no_snap);
         }
         for (const auto& o : kInnerOff) {
             D2D1_RECT_F gr = D2D1::RectF(rc.left + o[0], rc.top + o[1], rc.right + o[0], rc.bottom + o[1]);
-            draw_notch_text(dc, dwrite, txt, font, font_size, weight, gr, inner_c, DWRITE_TEXT_ALIGNMENT_LEADING);
+            draw_notch_text(dc, dwrite, txt, font, font_size, weight, gr, inner_c, DWRITE_TEXT_ALIGNMENT_LEADING, no_snap);
         }
     }
-    draw_notch_text(dc, dwrite, txt, font, font_size, weight, rc, text_col, DWRITE_TEXT_ALIGNMENT_LEADING);
+    draw_notch_text(dc, dwrite, txt, font, font_size, weight, rc, text_col, DWRITE_TEXT_ALIGNMENT_LEADING, no_snap);
 }
 
 // 1:1 WordFillLyricsLine.tsx: 180ms ease-out color + 240ms ease-out luminous halo (zero mid-word sweep, zero vertical hop)
@@ -157,8 +158,10 @@ void draw_word_glow_active_line(
     float alpha
 ) {
     const wchar_t* font = L"Segoe UI";
-    // LyricsView.tsx:491: inactive 12.5px -> active 14.5px * scale(1.02) (~14.8px) over 300ms ease-out
-    float font_size = 12.5f + 2.3f * std::clamp(active_scale_t, 0.0f, 1.0f);
+    // Fixed 14.5px DirectWrite layout scaled via GPU Matrix3x2F (0.862 -> 1.0) so glyphs never re-hint or re-wrap mid-transition.
+    constexpr float kFixedActiveFont = 14.5f;
+    const float sc = 0.862f + 0.138f * std::clamp(active_scale_t, 0.0f, 1.0f);
+    const bool apply_scale = (sc < 0.998f);
     DWRITE_FONT_WEIGHT weight = DWRITE_FONT_WEIGHT_BOLD;
 
     D2D1_COLOR_F base_col = is_light
@@ -171,12 +174,24 @@ void draw_word_glow_active_line(
         ? D2D1::ColorF(0.04f, 0.45f, 0.95f, 1.0f)
         : D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f);
 
+    D2D1_MATRIX_3X2_F saved_xf{};
+    if (apply_scale) {
+        dc->GetTransform(&saved_xf);
+        D2D1_POINT_2F pivot = D2D1::Point2F(line_rc.left, (line_rc.top + line_rc.bottom) * 0.5f);
+        dc->SetTransform(D2D1::Matrix3x2F::Scale(sc, sc, pivot) * saved_xf);
+    }
+
     // Honest line-timed fallback (LRCLIB / QQ Music LRC): whole line eases color 180ms + glow 240ms
     if (!line.is_real_word_timing || line.words.empty()) {
         auto anim = compute_line_glow_anim(line.time_sec, cur_time);
         D2D1_COLOR_F col = lerp_color(base_col, fill_col, anim.color_t);
         std::wstring full = utf8_to_wide_lyrics(line.text);
-        draw_luminous_word_text(dc, dwrite, full, font, font_size, weight, line_rc, col, halo_rgb, anim.glow_t * active_scale_t, alpha);
+        D2D1_RECT_F scaled_rc = line_rc;
+        if (apply_scale) {
+            scaled_rc.right = line_rc.left + (line_rc.right - line_rc.left) / sc;
+        }
+        draw_luminous_word_text(dc, dwrite, full, font, kFixedActiveFont, weight, scaled_rc, col, halo_rgb, anim.glow_t * active_scale_t, alpha, apply_scale);
+        if (apply_scale) dc->SetTransform(saved_xf);
         return;
     }
 
@@ -202,7 +217,7 @@ void draw_word_glow_active_line(
         NotchWordVisualAnim anim = compute_word_visual_anim(w, fallback_end, cur_time);
 
         std::wstring word_w = utf8_to_wide_lyrics(w.text);
-        float word_w_dip = measure_dwrite_text_width(dwrite, word_w, font, font_size, weight);
+        float word_w_dip = measure_dwrite_text_width(dwrite, word_w, font, kFixedActiveFont, weight);
 
         if (cur_x > line_rc.left && cur_x + word_w_dip > max_x) {
             cur_x = line_rc.left;
@@ -227,8 +242,9 @@ void draw_word_glow_active_line(
             wy + row_h
         );
         D2D1_COLOR_F col = lerp_color(base_col, fill_col, pw.anim.color_t);
-        draw_luminous_word_text(dc, dwrite, pw.text, font, font_size, weight, w_rc, col, halo_rgb, pw.anim.glow_t * active_scale_t, alpha);
+        draw_luminous_word_text(dc, dwrite, pw.text, font, kFixedActiveFont, weight, w_rc, col, halo_rgb, pw.anim.glow_t * active_scale_t, alpha, apply_scale);
     }
+    if (apply_scale) dc->SetTransform(saved_xf);
 }
 
 void draw_provider_dropdown(
@@ -313,7 +329,7 @@ int estimate_active_wrapped_rows(
     int rows = 1;
     for (const auto& w : line.words) {
         float ww = dwrite
-            ? measure_dwrite_text_width(dwrite, utf8_to_wide_lyrics(w.text), L"Segoe UI", 14.8f, DWRITE_FONT_WEIGHT_BOLD)
+            ? measure_dwrite_text_width(dwrite, utf8_to_wide_lyrics(w.text), L"Segoe UI", 14.5f, DWRITE_FONT_WEIGHT_BOLD)
             : static_cast<float>(w.text.size()) * 7.6f;
         if (cur_x > 0.0f && cur_x + ww > max_w) {
             cur_x = 0.0f;
@@ -351,12 +367,14 @@ std::vector<LyricRowLayout> compute_lyric_row_layouts(
 bool step_notch_lyrics_scroll(
     const NotchMediaState& media,
     NotchMediaInteraction& inter,
-    float dt_sec
+    float dt_sec,
+    IDWriteFactory* dwrite,
+    float view_w
 ) {
     if (!media.lyrics_synced || media.lyrics.empty()) return false;
     double eff_t = media.position_sec + media.lyrics_offset_sec + 0.2;
     int active_idx = find_active_lyric_line_index(media.lyrics, eff_t);
-    auto layouts = compute_lyric_row_layouts(media, active_idx, kDefaultLyricsViewW, nullptr);
+    auto layouts = compute_lyric_row_layouts(media, active_idx, view_w > 40.0f ? view_w : kDefaultLyricsViewW, dwrite);
     float target_y = (active_idx >= 0 && active_idx < static_cast<int>(layouts.size()))
         ? layouts[static_cast<size_t>(active_idx)].center()
         : 0.0f;
@@ -539,18 +557,34 @@ void draw_notch_lyrics_view(
                 float leaving_t = (i == inter.prev_active_lyric_idx && inter.prev_active_lyric_idx != active_idx && inter.lyric_line_trans_t < 1.0f)
                     ? (1.0f - line_ease)
                     : 0.0f;
-                float base_dim = hov ? 0.70f : 0.30f;
+                float base_dim = hov ? 0.72f : 0.30f;
                 float dim = base_dim + (1.0f - base_dim) * leaving_t;
-                float fsz = 12.5f + 2.3f * leaving_t + (hov ? 0.25f : 0.0f);
                 D2D1_COLOR_F col = is_light
                     ? D2D1::ColorF(0.06f, 0.09f, 0.16f, dim * edge_fade * alpha)
                     : D2D1::ColorF(1.0f, 1.0f, 1.0f, dim * edge_fade * alpha);
                 std::wstring txt = utf8_to_wide_lyrics(media.lyrics[static_cast<size_t>(i)].text);
-                draw_notch_text(
-                    dc, dwrite, txt, L"Segoe UI", fsz,
-                    leaving_t > 0.35f ? DWRITE_FONT_WEIGHT_BOLD : DWRITE_FONT_WEIGHT_MEDIUM,
-                    line_rc, col, DWRITE_TEXT_ALIGNMENT_LEADING
-                );
+                if (leaving_t > 0.01f) {
+                    // Scale smoothly via GPU transform from fixed 14.5px layout (zero DirectWrite re-hinting jitter)
+                    float sc = 0.862f + 0.138f * leaving_t;
+                    D2D1_MATRIX_3X2_F saved_xf{};
+                    dc->GetTransform(&saved_xf);
+                    D2D1_POINT_2F pivot = D2D1::Point2F(line_rc.left, (line_rc.top + line_rc.bottom) * 0.5f);
+                    dc->SetTransform(D2D1::Matrix3x2F::Scale(sc, sc, pivot) * saved_xf);
+                    D2D1_RECT_F scaled_rc = line_rc;
+                    scaled_rc.right = line_rc.left + (line_rc.right - line_rc.left) / sc;
+                    draw_notch_text(
+                        dc, dwrite, txt, L"Segoe UI", 14.5f,
+                        DWRITE_FONT_WEIGHT_BOLD,
+                        scaled_rc, col, DWRITE_TEXT_ALIGNMENT_LEADING, true
+                    );
+                    dc->SetTransform(saved_xf);
+                } else {
+                    draw_notch_text(
+                        dc, dwrite, txt, L"Segoe UI", 12.5f,
+                        DWRITE_FONT_WEIGHT_MEDIUM,
+                        line_rc, col, DWRITE_TEXT_ALIGNMENT_LEADING
+                    );
+                }
             }
         }
         dc->PopAxisAlignedClip();

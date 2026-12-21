@@ -18,6 +18,90 @@ interface ChangelogEntry {
 
 const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "5.4.5",
+    date: "21 Dec 2026",
+    highlights: [
+      {
+        icon: <LayoutGrid size={14} />,
+        titleId: "Start Menu & Search Terpisah dengan 12 Ikon Windows & 4 Tata Letak",
+        titleEn: "Independent Start & Search with 12 Windows Icons & 4 Layouts",
+        descId: "Tombol Start dan Search kini dapat diaktifkan terpisah. Dilengkapi 12 variasi ikon Start bernuansa Windows (Windows 11, Monochrome, Windows 10, Win 7 Orb, Win Retro, Accent Panes, Fluent Outline, Fluent Glass, Fluent Bloom, Vista Pearl, Metro Tiles, App Grid), 4 tata letak Start Menu (Classic, Launchpad, Dual-Pane, Compact), serta 4 desain Search Flyout yang duduk rapi tepat di atas Taskbar.",
+        descEn: "Start and Search can now be toggled independently, backed by 12 cohesive Windows Start emblems (Windows 11, Monochrome, Windows 10, Win 7 Orb, Win Retro, Accent Panes, Fluent Outline, Fluent Glass, Fluent Bloom, Vista Pearl, Metro Tiles, App Grid), 4 Start Menu layouts (Classic, Launchpad, Dual-Pane, Compact), and 4 Search Flyout layouts anchored cleanly above the Taskbar.",
+        badge: "new",
+      },
+      {
+        icon: <SlidersHorizontal size={14} />,
+        titleId: "12 Variasi Jam Taskbar, 4 Quick Settings, Indikator App & Pemisah Grup",
+        titleEn: "12 Taskbar Clock Styles, 4 Quick Settings, App Indicators & Group Separators",
+        descId: "Memperluas variasi jam menjadi 12 gaya termasuk Detik Aktif, Badge Tanggal, Analog Dial, Flip Retro, Tag Hari, Editorial Serif, dan Terminal Mono. Ditambah 4 tata letak Quick Settings (Classic, Bento, Compact, Deck dengan fader vertikal), 4 gaya indikator aplikasi aktif (Pill, Dot, Glow Bar, Frame), serta 4 gaya pemisah grup modul yang tersimpan otomatis di Preset & Share Style.",
+        descEn: "Expands Taskbar clocks to 12 styles including Live Seconds, Date Badge, Analog Dial, Flip Cards, Day Accent, Editorial Serif, and Mono Tech, alongside 4 Quick Settings layouts (Classic, Bento, Compact, Deck with vertical faders), 4 running app indicators (Pill, Dot, Glow Bar, Frame), and 4 module group separators saved with User Presets and Style Share.",
+        badge: "new",
+      },
+      {
+        icon: <Zap size={14} />,
+        titleId: "Transisi GPU Morph 120Hz/144Hz & Perbaikan Anti-Shake Taskbar, Flyout & Notch",
+        titleEn: "120Hz/144Hz GPU Morph Transitions & Deep Anti-Shake Across Taskbar, Flyouts & Notch",
+        descId: "Seluruh perubahan ukuran Taskbar (Pill ke Icon, buka/tutup aplikasi) dan perpindahan antar flyout kini bermorph halus tanpa getaran. Di Notch, perbaikan pixel-grid centering, stabilitas slot telemetri idle, GPU scaling lirik, dan sinkronisasi Liquid Glass menghilangkan getaran tepi dan teks saat berpindah mode maupun layar.",
+        descEn: "Taskbar layout changes (Pill to Icon, app open/close) and flyout switches now morph smoothly without jitter. On Notch, parity-matched pixel-grid centering, stabilized idle telemetry slots, GPU-scaled lyrics, and single-capture Liquid Glass transitions eliminate edge and text shake.",
+        badge: "improve",
+      },
+      {
+        icon: <ShieldCheck size={14} />,
+        titleId: "Perbaikan Magnification, Keamanan Power Menu, Lirik Mini Player & Reset Bersih",
+        titleEn: "Magnification Alignment, Power Menu Safety, Mini Player Lyrics & Clean Reset Fixes",
+        descId: "Memperbaiki posisi efek magnification tepat di ikon yang di-hover, mengembalikan lirik ke Notch setelah Mini Player ditutup, mengamankan konfirmasi Restart/Shutdown pada Start Power Menu, menghilangkan area klik transparan di tepi Taskbar, serta memastikan Reset All Settings turut menyembunyikan dan mereset Taskbar native.",
+        descEn: "Fixes magnification alignment directly onto the hovered app icon, restores Notch lyrics after closing the Mini Player, clears armed Restart/Shutdown confirmations on Power Menu dismiss, removes transparent click-blocking zones beside the Taskbar, and ensures Reset All Settings hides and resets the native Taskbar.",
+        badge: "fix",
+      },
+    ],
+  },
+  {
+    version: "5.4.4",
+    date: "17 Dec 2026",
+    highlights: [
+      {
+        icon: <ShieldCheck size={14} />,
+        titleId: "Perbaikan Not Responding, Colok/Cabut HDMI & Quit Bersih",
+        titleEn: "Fix Not Responding Freezes, Display Hotplug & Clean Exit",
+        descId: "Mengatasi penyebab aplikasi sempat Not Responding pada pemakaian normal maupun saat menyambungkan atau mencabut layar eksternal/HDMI. Proses keluar dari system tray kini menutup seluruh komponen native dengan tuntas sambil memastikan simpanan terakhir tetap aman, sekaligus memperbaiki race condition pada penyimpanan dan reset pengaturan.",
+        descEn: "Resolves freezes during regular use as well as when plugging or unplugging external displays/HDMI. Quitting from the system tray now shuts down all native UI components cleanly while flushing final saves, alongside fixes for settings persistence and reset race conditions.",
+        badge: "fix",
+      },
+      {
+        icon: <LayoutGrid size={14} />,
+        titleId: "Flyout Start & Search di Tengah dengan Jarak Aman dari Taskbar",
+        titleEn: "Centered Start & Search Flyouts Raised Above the Taskbar",
+        descId: "Posisi flyout Start dan Search kini tampil sejajar di tengah layar dan terangkat sedikit di atas Taskbar agar tidak tertimpa atau terpotong di berbagai resolusi maupun konfigurasi multi-monitor.",
+        descEn: "Start and Search flyouts now appear centered on screen and slightly raised above the Taskbar so they never clip or sit behind it across resolutions and multi-monitor setups.",
+        badge: "improve",
+      },
+      {
+        icon: <Palette size={14} />,
+        titleId: "Keselarasan Ikon Idle Visual Style & Menu Input Jadwal Kelas",
+        titleEn: "Aligned Idle Visual Style Icons & Inline Class Schedule Editor",
+        descId: "Seluruh item pada Idle Bar (termasuk slot Smart, Focus, dan Ping) kini memakai ikon yang konsisten di ke-7 Idle Visual Style lengkap dengan penyesuaian lebar otomatis. Modul Jadwal Kelas di Taskbar juga dilengkapi menu tambah jadwal langsung, scroll untuk daftar panjang, dan dukungan tempel teks (Ctrl+V).",
+        descEn: "Every Idle Bar item (including Smart, Focus, and Ping slots) now renders matching icons across all 7 Idle Visual Styles with live width adjustment. The Taskbar Class Schedule module also gains an inline add-class form, mouse-wheel scrolling for longer lists, and Ctrl+V paste support.",
+        badge: "new",
+      },
+      {
+        icon: <VolumeX size={14} />,
+        titleId: "Perbaikan Hide Windows System HUD (OSD) di Windows 11",
+        titleEn: "Improved Hide Windows System HUD (OSD) on Windows 11",
+        descId: "Memperbaiki penyembunyian pop-up volume dan kecerahan bawaan Windows 11 agar bekerja responsif tanpa memunculkan jendela kosong saat opsi dimatikan dan tanpa mengganggu Snap Layouts saat menyeret jendela.",
+        descEn: "Improves suppression of the default Windows 11 volume and brightness pop-ups so it responds reliably without leaving ghost windows when toggled off or interfering with Snap Layouts while dragging windows.",
+        badge: "fix",
+      },
+      {
+        icon: <BellOff size={14} />,
+        titleId: "Notifikasi & Suara Adzan Ikut Senyap Saat Tab Shalat Disembunyikan",
+        titleEn: "Silence Prayer Alerts & Audio When Prayer Tab Is Hidden",
+        descId: "Saat tab Pengingat Shalat disembunyikan dari daftar tab Notch, notifikasi pop-up dan pemutaran suara adzan kini ikut dihentikan secara otomatis.",
+        descEn: "When the Prayer Reminder tab is hidden from the Notch tab list, prayer pop-up alerts and adhan audio playback are now muted and stopped automatically.",
+        badge: "fix",
+      },
+    ],
+  },
+  {
     version: "5.4.3",
     date: "16 Dec 2026",
     highlights: [

@@ -2744,8 +2744,7 @@ pub fn start_shelf_receive(app: AppHandle) -> Result<ShelfSessionInfo, String> {
     })
 }
 
-#[tauri::command]
-pub fn stop_shelf_transfer() -> Result<(), String> {
+pub fn stop_shelf_transfer_sync() -> Result<(), String> {
     clear_failed_token_attempts();
     let taken_mgr = {
         let mut mgr_guard = SERVER_MANAGER.lock().unwrap_or_else(|e| e.into_inner());
@@ -2755,6 +2754,13 @@ pub fn stop_shelf_transfer() -> Result<(), String> {
         shutdown_server_manager(mgr);
     }
     Ok(())
+}
+
+#[tauri::command]
+pub async fn stop_shelf_transfer() -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(stop_shelf_transfer_sync)
+        .await
+        .map_err(|e| format!("Stop shelf transfer task failed: {e}"))?
 }
 
 #[tauri::command]

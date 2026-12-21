@@ -158,6 +158,13 @@ struct CatalogPopoverState {
 
     std::vector<std::string> drop_files;
     std::vector<PopoverClassItem> classes;
+    bool class_adding = false;
+    int class_scroll = 0;
+    int class_active_field = 0; // 0=subject, 1=time, 2=room
+    std::string class_input_subject;
+    std::string class_input_time;
+    std::string class_input_room;
+    bool class_caret_visible = true;
     uint64_t temp_cleaned_until_ms = 0;
 
     // Batch 3: System & Hardware
@@ -349,6 +356,9 @@ float draw_popover_batch_5(
 void get_catalog_popover_size(const std::string& canonical_id, float& out_w, float& out_h);
 float compute_mini_calendar_popover_height(const CatalogPopoverState& st);
 int mini_calendar_total_pages(const CatalogPopoverState& st);
+ModuleSnapshot popover_build_class_schedule_snapshot(const CatalogPopoverState& st);
+float compute_class_schedule_popover_height(const CatalogPopoverState& st);
+bool popover_commit_class_input(CatalogPopoverState& st);
 void get_catalog_popover_size_for_state(
     const std::string& canonical_id,
     const CatalogPopoverState& st,

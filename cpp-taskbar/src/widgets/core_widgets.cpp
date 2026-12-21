@@ -1,4 +1,5 @@
 #include "widgets/core_widgets.h"
+#include "widgets/start_icon_glyphs.h"
 #include "core/i18n.h"
 
 #include <Windows.h>
@@ -69,34 +70,17 @@ void draw_arc_stroke(
 void CoreWidgetsRenderer::shutdown() {
     icon_cache_.shutdown();
     module_renderer_.reset();
-    clock_time_fmt_ = nullptr;
-    clock_date_fmt_ = nullptr;
+    clock_renderer_.reset();
     label_fmt_ = nullptr;
     bat_pct_fmt_ = nullptr;
+    search_hint_fmt_ = nullptr;
 }
 
 void CoreWidgetsRenderer::ensure_formats(IDWriteFactory* dw) {
     if (!dw) return;
-    if (!clock_time_fmt_) {
-        module_renderer_.init(dw);
-        // Exact SystemTrayGroup.tsx: text-[12.5px] font-semibold
-        dw->CreateTextFormat(L"Segoe UI Variable Text", nullptr, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-            DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 12.5f, L"en-US", clock_time_fmt_.put());
-        if (clock_time_fmt_) {
-            clock_time_fmt_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
-            clock_time_fmt_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-        }
-    }
-    if (!clock_date_fmt_) {
-        // Exact SystemTrayGroup.tsx: text-[10px] text-white/55
-        dw->CreateTextFormat(L"Segoe UI Variable Text", nullptr, DWRITE_FONT_WEIGHT_REGULAR,
-            DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 10.0f, L"en-US", clock_date_fmt_.put());
-        if (clock_date_fmt_) {
-            clock_date_fmt_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
-            clock_date_fmt_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-        }
-    }
+    clock_renderer_.init(dw);
     if (!label_fmt_) {
+        module_renderer_.init(dw);
         dw->CreateTextFormat(L"Segoe UI Variable Text", nullptr, DWRITE_FONT_WEIGHT_MEDIUM,
             DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 11.0f, L"en-US", label_fmt_.put());
         if (label_fmt_) {
@@ -118,64 +102,122 @@ void CoreWidgetsRenderer::ensure_formats(IDWriteFactory* dw) {
             bat_pct_fmt_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         }
     }
-}
-
-void CoreWidgetsRenderer::draw_start_glyph(
-    ID2D1DeviceContext* dc, const RectF& r, ID2D1Brush* /*accent*/, bool hovered, bool pressed, DockPosition pos
-) {
-    // Duotone Windows 11 4-pane logo with soft two-tone sky/azure panes and rounded micro-corners
-    float scale = pressed ? 0.95f : (hovered ? 1.07f : 1.0f);
-    float oy = hovered ? (pos == DockPosition::Bottom ? -2.0f : (pos == DockPosition::Top ? 2.0f : 0.0f)) : 0.0f;
-    float ox = hovered ? (pos == DockPosition::Left ? 2.0f : (pos == DockPosition::Right ? -2.0f : 0.0f)) : 0.0f;
-
-    D2D1_MATRIX_3X2_F prev;
-    dc->GetTransform(&prev);
-    dc->SetTransform(make_button_transform(r, scale, ox, oy) * prev);
-
-    float cx = r.x + r.width * 0.5f;
-    float cy = r.y + r.height * 0.5f;
-    float sq = 7.7f;
-    float g = 1.5f;
-    float half_g = g * 0.5f;
-
-    D2D1_GRADIENT_STOP stops_hi[2] = {
-        { 0.0f, rgba(125.0f / 255.0f, 211.0f / 255.0f, 252.0f / 255.0f, 0.98f) },
-        { 1.0f, rgba(56.0f / 255.0f, 189.0f / 255.0f, 248.0f / 255.0f, 0.96f) },
-    };
-    D2D1_GRADIENT_STOP stops_lo[2] = {
-        { 0.0f, rgba(56.0f / 255.0f, 189.0f / 255.0f, 248.0f / 255.0f, 0.78f) },
-        { 1.0f, rgba(14.0f / 255.0f, 165.0f / 255.0f, 233.0f / 255.0f, 0.74f) },
-    };
-    winrt::com_ptr<ID2D1GradientStopCollection> gsc_hi, gsc_lo;
-    winrt::com_ptr<ID2D1LinearGradientBrush> br_hi, br_lo;
-    if (SUCCEEDED(dc->CreateGradientStopCollection(stops_hi, 2, gsc_hi.put())) && gsc_hi) {
-        dc->CreateLinearGradientBrush(
-            D2D1::LinearGradientBrushProperties(D2D1::Point2F(cx - sq, cy - sq), D2D1::Point2F(cx + sq, cy + sq)),
-            gsc_hi.get(),
-            br_hi.put()
-        );
+    if (!search_hint_fmt_) {
+        dw->CreateTextFormat(L"Segoe UI Variable Text", nullptr, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 9.2f, L"en-US", search_hint_fmt_.put());
+        if (search_hint_fmt_) {
+            search_hint_fmt_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+            search_hint_fmt_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            search_hint_fmt_->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        }
     }
-    if (SUCCEEDED(dc->CreateGradientStopCollection(stops_lo, 2, gsc_lo.put())) && gsc_lo) {
-        dc->CreateLinearGradientBrush(
-            D2D1::LinearGradientBrushProperties(D2D1::Point2F(cx - sq, cy - sq), D2D1::Point2F(cx + sq, cy + sq)),
-            gsc_lo.get(),
-            br_lo.put()
-        );
-    }
-    if (br_hi && br_lo) {
-        dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx - sq - half_g, cy - sq - half_g, cx - half_g, cy - half_g), 1.6f, 1.6f), br_hi.get());
-        dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx + half_g, cy - sq - half_g, cx + sq + half_g, cy - half_g), 1.6f, 1.6f), br_lo.get());
-        dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx - sq - half_g, cy + half_g, cx - half_g, cy + sq + half_g), 1.6f, 1.6f), br_lo.get());
-        dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx + half_g, cy + half_g, cx + sq + half_g, cy + sq + half_g), 1.6f, 1.6f), br_hi.get());
-    }
-
-    dc->SetTransform(prev);
 }
 
 void CoreWidgetsRenderer::draw_search_glyph(
-    ID2D1DeviceContext* dc, const RectF& r, ID2D1Brush* ink, bool hovered, bool pressed, DockPosition pos, bool is_light, ID2D1StrokeStyle* round_stroke
+    ID2D1DeviceContext* dc,
+    const RectF& r,
+    ID2D1Brush* ink,
+    ID2D1Brush* sub_ink,
+    ID2D1Brush* accent,
+    SearchButtonStyle btn_style,
+    bool hovered,
+    bool pressed,
+    DockPosition pos,
+    bool is_light,
+    ID2D1StrokeStyle* round_stroke
 ) {
-    // Modern iOS duotone magnifying glass: optically centered lens + balanced handle
+    auto draw_lens = [&](float cx, float cy, float rad, float stroke_w, float handle_len) {
+        winrt::com_ptr<ID2D1SolidColorBrush> duo_fill;
+        D2D1_COLOR_F df = is_light ? rgba(15.0f / 255.0f, 23.0f / 255.0f, 42.0f / 255.0f, 0.12f)
+                                   : rgba(1.0f, 1.0f, 1.0f, 0.15f);
+        if (SUCCEEDED(dc->CreateSolidColorBrush(df, duo_fill.put())) && duo_fill) {
+            dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), rad, rad), duo_fill.get());
+        }
+        dc->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), rad, rad), ink, stroke_w);
+        const float d0 = rad * 0.71f;
+        dc->DrawLine(
+            D2D1::Point2F(cx + d0, cy + d0),
+            D2D1::Point2F(cx + d0 + handle_len, cy + d0 + handle_len),
+            ink,
+            stroke_w + 0.2f,
+            round_stroke
+        );
+    };
+
+    const bool can_pill = (pos == DockPosition::Bottom || pos == DockPosition::Top) && (r.width >= 54.0f);
+    if (can_pill && (btn_style == SearchButtonStyle::Pill || btn_style == SearchButtonStyle::Spotlight)) {
+        float scale = pressed ? 0.98f : 1.0f;
+        D2D1_MATRIX_3X2_F prev;
+        dc->GetTransform(&prev);
+        if (pressed) {
+            dc->SetTransform(make_button_transform(r, scale, 0.0f, 0.0f) * prev);
+        }
+
+        const float pill_h = std::clamp(r.height - 6.0f, 24.0f, 34.0f);
+        const float py = r.y + (r.height - pill_h) * 0.5f;
+        const D2D1_RECT_F pr = D2D1::RectF(r.x + 1.0f, py, r.x + r.width - 1.0f, py + pill_h);
+        const float rad = pill_h * 0.5f;
+
+        winrt::com_ptr<ID2D1SolidColorBrush> bg_br, bd_br;
+        D2D1_COLOR_F bg_col = is_light
+            ? rgba(15.0f / 255.0f, 23.0f / 255.0f, 42.0f / 255.0f, hovered ? 0.12f : 0.075f)
+            : rgba(1.0f, 1.0f, 1.0f, hovered ? 0.15f : 0.095f);
+        D2D1_COLOR_F bd_col = is_light
+            ? rgba(15.0f / 255.0f, 23.0f / 255.0f, 42.0f / 255.0f, hovered ? 0.20f : 0.12f)
+            : rgba(1.0f, 1.0f, 1.0f, hovered ? 0.24f : 0.14f);
+        if (SUCCEEDED(dc->CreateSolidColorBrush(bg_col, bg_br.put())) && bg_br) {
+            dc->FillRoundedRectangle(D2D1::RoundedRect(pr, rad, rad), bg_br.get());
+        }
+        if (SUCCEEDED(dc->CreateSolidColorBrush(bd_col, bd_br.put())) && bd_br) {
+            dc->DrawRoundedRectangle(D2D1::RoundedRect(pr, rad, rad), bd_br.get(), 1.0f);
+        }
+
+        dc->PushAxisAlignedClip(pr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+
+        const float cy = py + pill_h * 0.5f;
+        draw_lens(pr.left + 15.0f, cy - 1.0f, 4.35f, 1.45f, 2.7f);
+
+        float text_right = pr.right - 10.0f;
+        if (btn_style == SearchButtonStyle::Spotlight && pr.right - pr.left >= 124.0f) {
+            const float kw = 40.0f;
+            const float kh = std::min(18.0f, pill_h - 8.0f);
+            const D2D1_RECT_F kr = D2D1::RectF(pr.right - kw - 6.0f, cy - kh * 0.5f, pr.right - 6.0f, cy + kh * 0.5f);
+            winrt::com_ptr<ID2D1SolidColorBrush> kbg, kbd;
+            D2D1_COLOR_F kc = is_light ? rgba(15.0f / 255.0f, 23.0f / 255.0f, 42.0f / 255.0f, 0.08f) : rgba(1.0f, 1.0f, 1.0f, 0.10f);
+            D2D1_COLOR_F kbc = is_light ? rgba(15.0f / 255.0f, 23.0f / 255.0f, 42.0f / 255.0f, 0.14f) : rgba(1.0f, 1.0f, 1.0f, 0.14f);
+            if (SUCCEEDED(dc->CreateSolidColorBrush(kc, kbg.put())) && kbg) {
+                dc->FillRoundedRectangle(D2D1::RoundedRect(kr, 5.0f, 5.0f), kbg.get());
+            }
+            if (SUCCEEDED(dc->CreateSolidColorBrush(kbc, kbd.put())) && kbd) {
+                dc->DrawRoundedRectangle(D2D1::RoundedRect(kr, 5.0f, 5.0f), kbd.get(), 0.85f);
+            }
+            if (search_hint_fmt_ && sub_ink) {
+                const wchar_t* ktxt = L"Win+S";
+                dc->DrawTextW(ktxt, 5, search_hint_fmt_.get(), kr, sub_ink);
+            }
+            text_right = kr.left - 6.0f;
+        }
+
+        if (label_fmt_ && text_right > pr.left + 32.0f) {
+            const wchar_t* txt = (btn_style == SearchButtonStyle::Pill)
+                ? trw(L"Cari...", L"Search...")
+                : trw(L"Cari", L"Search");
+            ID2D1Brush* tbr = hovered ? ink : (sub_ink ? sub_ink : ink);
+            dc->DrawTextW(
+                txt,
+                static_cast<UINT32>(std::wcslen(txt)),
+                label_fmt_.get(),
+                D2D1::RectF(pr.left + 28.0f, pr.top, text_right, pr.bottom),
+                tbr
+            );
+        }
+
+        dc->PopAxisAlignedClip();
+        dc->SetTransform(prev);
+        return;
+    }
+
+    // Icon Only or Glass Circle
     float scale = pressed ? 0.95f : (hovered ? 1.07f : 1.0f);
     float oy = hovered ? (pos == DockPosition::Bottom ? -2.0f : (pos == DockPosition::Top ? 2.0f : 0.0f)) : 0.0f;
     float ox = hovered ? (pos == DockPosition::Left ? 2.0f : (pos == DockPosition::Right ? -2.0f : 0.0f)) : 0.0f;
@@ -184,26 +226,28 @@ void CoreWidgetsRenderer::draw_search_glyph(
     dc->GetTransform(&prev);
     dc->SetTransform(make_button_transform(r, scale, ox, oy) * prev);
 
-    float cx = r.x + r.width * 0.5f - 1.45f;
-    float cy = r.y + r.height * 0.5f - 1.45f;
-    float rad = 5.25f;
-
-    winrt::com_ptr<ID2D1SolidColorBrush> duo_fill;
-    D2D1_COLOR_F df = is_light ? rgba(15.0f / 255.0f, 23.0f / 255.0f, 42.0f / 255.0f, 0.12f)
-                               : rgba(1.0f, 1.0f, 1.0f, 0.15f);
-    if (SUCCEEDED(dc->CreateSolidColorBrush(df, duo_fill.put())) && duo_fill) {
-        dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), rad, rad), duo_fill.get());
+    if (btn_style == SearchButtonStyle::Circle) {
+        const float cx = r.x + r.width * 0.5f;
+        const float cy = r.y + r.height * 0.5f;
+        const float badge_r = std::clamp(std::min(r.width, r.height) * 0.39f, 11.0f, 18.0f);
+        winrt::com_ptr<ID2D1SolidColorBrush> cbg;
+        D2D1_COLOR_F fc = is_light
+            ? rgba(15.0f / 255.0f, 23.0f / 255.0f, 42.0f / 255.0f, hovered ? 0.12f : 0.07f)
+            : rgba(1.0f, 1.0f, 1.0f, hovered ? 0.16f : 0.09f);
+        if (SUCCEEDED(dc->CreateSolidColorBrush(fc, cbg.put())) && cbg) {
+            dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), badge_r, badge_r), cbg.get());
+        }
+        if (accent) {
+            dc->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), badge_r, badge_r), accent, hovered ? 1.55f : 1.25f);
+        }
+        draw_lens(cx - 1.25f, cy - 1.25f, 4.6f, 1.55f, 2.9f);
+        dc->SetTransform(prev);
+        return;
     }
 
-    dc->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), rad, rad), ink, 1.6f);
-    const float d0 = rad * 0.71f;
-    dc->DrawLine(
-        D2D1::Point2F(cx + d0, cy + d0),
-        D2D1::Point2F(cx + d0 + 3.35f, cy + d0 + 3.35f),
-        ink,
-        1.85f,
-        round_stroke
-    );
+    float cx = r.x + r.width * 0.5f - 1.45f;
+    float cy = r.y + r.height * 0.5f - 1.45f;
+    draw_lens(cx, cy, 5.25f, 1.6f, 3.35f);
 
     dc->SetTransform(prev);
 }
@@ -609,47 +653,6 @@ void CoreWidgetsRenderer::draw_bell_glyph(
     }
 }
 
-void CoreWidgetsRenderer::draw_clock_date(
-    ID2D1DeviceContext* dc, const RectF& r, ID2D1Brush* ink, ID2D1Brush* sub_ink, const NavbarConfig& cfg
-) {
-    if (!clock_time_fmt_ || !clock_date_fmt_) return;
-    SYSTEMTIME st{};
-    GetLocalTime(&st);
-
-    wchar_t time_buf[32]{};
-    if (cfg.clock_24h) {
-        std::swprintf(time_buf, 32, L"%02u:%02u", st.wHour, st.wMinute);
-    } else {
-        unsigned h12 = st.wHour % 12;
-        if (h12 == 0) h12 = 12;
-        std::swprintf(time_buf, 32, L"%u:%02u %ls", h12, st.wMinute, st.wHour >= 12 ? L"PM" : L"AM");
-    }
-
-    if (cfg.is_vertical()) {
-        clock_time_fmt_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-        dc->DrawTextW(time_buf, static_cast<UINT32>(wcslen(time_buf)), clock_time_fmt_.get(),
-            D2D1::RectF(r.x, r.y, r.x + r.width, r.y + r.height), ink);
-        clock_time_fmt_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
-        return;
-    }
-
-    static const wchar_t* kDaysEn[7] = { L"Sun", L"Mon", L"Tue", L"Wed", L"Thu", L"Fri", L"Sat" };
-    static const wchar_t* kDaysId[7] = { L"Min", L"Sen", L"Sel", L"Rab", L"Kam", L"Jum", L"Sab" };
-    static const wchar_t* kMonthsEn[12] = { L"Jan", L"Feb", L"Mar", L"Apr", L"May", L"Jun", L"Jul", L"Aug", L"Sep", L"Oct", L"Nov", L"Dec" };
-    static const wchar_t* kMonthsId[12] = { L"Jan", L"Feb", L"Mar", L"Apr", L"Mei", L"Jun", L"Jul", L"Agu", L"Sep", L"Okt", L"Nov", L"Des" };
-    const bool id_ui = is_id_ui();
-    const wchar_t* day_str = (id_ui ? kDaysId : kDaysEn)[st.wDayOfWeek % 7];
-    const wchar_t* mon_str = (id_ui ? kMonthsId : kMonthsEn)[(st.wMonth >= 1 && st.wMonth <= 12) ? (st.wMonth - 1) : 0];
-    wchar_t date_buf[32]{};
-    std::swprintf(date_buf, 32, L"%ls, %u %ls", day_str, st.wDay, mon_str);
-
-    float cy = r.y + r.height * 0.5f;
-    dc->DrawTextW(time_buf, static_cast<UINT32>(wcslen(time_buf)), clock_time_fmt_.get(),
-        D2D1::RectF(r.x, cy - 15.5f, r.x + r.width - 5.0f, cy + 1.0f), ink);
-    dc->DrawTextW(date_buf, static_cast<UINT32>(wcslen(date_buf)), clock_date_fmt_.get(),
-        D2D1::RectF(r.x, cy + 0.5f, r.x + r.width - 5.0f, cy + 14.5f), sub_ink);
-}
-
 void CoreWidgetsRenderer::render(
     ID2D1DeviceContext* dc,
     IDWriteFactory* dwrite_factory,
@@ -726,6 +729,62 @@ void CoreWidgetsRenderer::render(
 
     const bool is_vert = cfg.is_vertical();
     const bool is_unboxed = (cfg.icon_theme == "fluent" || cfg.icon_theme == "windows");
+
+    // 2b. Optional Group Separators (Hairline / Minimal Dot / Accent Dash)
+    if (cfg.group_separator_style != GroupSeparatorStyle::None && !layout.group_separator_positions.empty()) {
+        D2D1_COLOR_F line_col = lerp_c(rgba(1.0f, 1.0f, 1.0f, 0.18f), rgba(0.06f, 0.09f, 0.16f, 0.16f));
+        D2D1_COLOR_F dot_col = lerp_c(rgba(1.0f, 1.0f, 1.0f, 0.28f), rgba(0.06f, 0.09f, 0.16f, 0.24f));
+        winrt::com_ptr<ID2D1SolidColorBrush> sep_line_br, sep_dot_br, sep_acc_br;
+        dc->CreateSolidColorBrush(line_col, sep_line_br.put());
+        dc->CreateSolidColorBrush(dot_col, sep_dot_br.put());
+        dc->CreateSolidColorBrush(to_d2d(accent, 0.68f), sep_acc_br.put());
+
+        for (float pos_main : layout.group_separator_positions) {
+            if (!is_vert) {
+                const float cy = layout.body_h_css * 0.5f;
+                if (cfg.group_separator_style == GroupSeparatorStyle::Hairline && sep_line_br) {
+                    const float half_h = std::clamp(layout.body_h_css * 0.22f, 7.5f, 12.0f);
+                    dc->FillRoundedRectangle(
+                        D2D1::RoundedRect(D2D1::RectF(pos_main - 0.65f, cy - half_h, pos_main + 0.65f, cy + half_h), 0.65f, 0.65f),
+                        sep_line_br.get()
+                    );
+                } else if (cfg.group_separator_style == GroupSeparatorStyle::Dot && sep_dot_br) {
+                    dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(pos_main, cy), 2.1f, 2.1f), sep_dot_br.get());
+                } else if (cfg.group_separator_style == GroupSeparatorStyle::AccentPill && sep_acc_br) {
+                    const float half_h = std::clamp(layout.body_h_css * 0.17f, 6.0f, 9.0f);
+                    dc->FillRoundedRectangle(
+                        D2D1::RoundedRect(D2D1::RectF(pos_main - 2.6f, cy - half_h - 1.5f, pos_main + 2.6f, cy + half_h + 1.5f), 2.6f, 2.6f),
+                        accent_glow_br.get()
+                    );
+                    dc->FillRoundedRectangle(
+                        D2D1::RoundedRect(D2D1::RectF(pos_main - 1.15f, cy - half_h, pos_main + 1.15f, cy + half_h), 1.15f, 1.15f),
+                        sep_acc_br.get()
+                    );
+                }
+            } else {
+                const float cx = layout.body_w_css * 0.5f;
+                if (cfg.group_separator_style == GroupSeparatorStyle::Hairline && sep_line_br) {
+                    const float half_w = std::clamp(layout.body_w_css * 0.22f, 7.5f, 12.0f);
+                    dc->FillRoundedRectangle(
+                        D2D1::RoundedRect(D2D1::RectF(cx - half_w, pos_main - 0.65f, cx + half_w, pos_main + 0.65f), 0.65f, 0.65f),
+                        sep_line_br.get()
+                    );
+                } else if (cfg.group_separator_style == GroupSeparatorStyle::Dot && sep_dot_br) {
+                    dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, pos_main), 2.1f, 2.1f), sep_dot_br.get());
+                } else if (cfg.group_separator_style == GroupSeparatorStyle::AccentPill && sep_acc_br) {
+                    const float half_w = std::clamp(layout.body_w_css * 0.17f, 6.0f, 9.0f);
+                    dc->FillRoundedRectangle(
+                        D2D1::RoundedRect(D2D1::RectF(cx - half_w - 1.5f, pos_main - 2.6f, cx + half_w + 1.5f, pos_main + 2.6f), 2.6f, 2.6f),
+                        accent_glow_br.get()
+                    );
+                    dc->FillRoundedRectangle(
+                        D2D1::RoundedRect(D2D1::RectF(cx - half_w, pos_main - 1.15f, cx + half_w, pos_main + 1.15f), 1.15f, 1.15f),
+                        sep_acc_br.get()
+                    );
+                }
+            }
+        }
+    }
     const float max_icon_px = std::max(40.0f, (cfg.taskbar_height - 4.0f) * layout.content_scale);
     const float icon_px = std::clamp(cfg.icon_size * layout.content_scale, 18.0f, max_icon_px);
 
@@ -820,38 +879,134 @@ void CoreWidgetsRenderer::render(
         // Restore unscaled transform so the active bar / running dot stays crisp and anchored to the dock edge
         dc->SetTransform(prev);
 
-        // Running / Active indicator: exact PinnedAppsGroup.tsx:1171-1206 (14x3 glowing bar at bottom-[2px], or 4x4 dot at bottom-[3px])
+        // Running / Active indicator styles: Pill (Win11), Dot (macOS), GlowBar, Frame
         const float ind_dx = is_vert ? 0.0f : mag.offset_x;
         const float ind_dy = is_vert ? mag.offset_y : 0.0f;
-        if (app.is_active) {
-            if (!is_vert) {
-                float ix = item.rect_css.x + ind_dx + (item.rect_css.width - 14.0f) * 0.5f;
-                float iy = (cfg.position == DockPosition::Top)
-                    ? (item.rect_css.y + 2.0f)
-                    : (item.rect_css.y + item.rect_css.height - 5.0f);
-                dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(ix - 2.0f, iy - 1.5f, ix + 16.0f, iy + 4.5f), 3.0f, 3.0f), accent_glow_br.get());
-                dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(ix, iy, ix + 14.0f, iy + 3.0f), 1.5f, 1.5f), accent_br.get());
-            } else {
-                float ix = (cfg.position == DockPosition::Right)
-                    ? (item.rect_css.x + item.rect_css.width - 5.0f)
-                    : (item.rect_css.x + 2.0f);
-                float iy = item.rect_css.y + ind_dy + (item.rect_css.height - 14.0f) * 0.5f;
-                dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(ix - 1.5f, iy - 2.0f, ix + 4.5f, iy + 16.0f), 3.0f, 3.0f), accent_glow_br.get());
-                dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(ix, iy, ix + 3.0f, iy + 14.0f), 1.5f, 1.5f), accent_br.get());
+        if (cfg.app_indicator_style == AppIndicatorStyle::Frame) {
+            if (app.is_active && !is_drag_overlay) {
+                D2D1_RECT_F fr = D2D1::RectF(
+                    item.rect_css.x + ind_dx + 1.5f,
+                    item.rect_css.y + ind_dy + 1.5f,
+                    item.rect_css.x + ind_dx + item.rect_css.width - 1.5f,
+                    item.rect_css.y + ind_dy + item.rect_css.height - 1.5f
+                );
+                winrt::com_ptr<ID2D1SolidColorBrush> frame_fill;
+                if (SUCCEEDED(dc->CreateSolidColorBrush(to_d2d(accent, 0.14f), frame_fill.put())) && frame_fill) {
+                    dc->FillRoundedRectangle(D2D1::RoundedRect(fr, 11.0f, 11.0f), frame_fill.get());
+                }
+                dc->DrawRoundedRectangle(D2D1::RoundedRect(fr, 11.0f, 11.0f), accent_br.get(), 1.35f);
+            } else if (app.is_running) {
+                if (!is_vert) {
+                    float ix = item.rect_css.x + ind_dx + (item.rect_css.width - 6.0f) * 0.5f;
+                    float iy = (cfg.position == DockPosition::Top)
+                        ? (item.rect_css.y + 2.5f)
+                        : (item.rect_css.y + item.rect_css.height - 4.5f);
+                    dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(ix, iy, ix + 6.0f, iy + 2.0f), 1.0f, 1.0f), accent_br.get());
+                } else {
+                    float ix = (cfg.position == DockPosition::Right)
+                        ? (item.rect_css.x + item.rect_css.width - 4.5f)
+                        : (item.rect_css.x + 2.5f);
+                    float iy = item.rect_css.y + ind_dy + (item.rect_css.height - 6.0f) * 0.5f;
+                    dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(ix, iy, ix + 2.0f, iy + 6.0f), 1.0f, 1.0f), accent_br.get());
+                }
             }
-        } else if (app.is_running) {
-            if (!is_vert) {
-                float ix = item.rect_css.x + ind_dx + item.rect_css.width * 0.5f;
-                float iy = (cfg.position == DockPosition::Top)
-                    ? (item.rect_css.y + 5.0f)
-                    : (item.rect_css.y + item.rect_css.height - 5.0f);
-                dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(ix, iy), 2.0f, 2.0f), running_dot_br.get());
-            } else {
-                float ix = (cfg.position == DockPosition::Right)
-                    ? (item.rect_css.x + item.rect_css.width - 5.0f)
-                    : (item.rect_css.x + 5.0f);
-                float iy = item.rect_css.y + ind_dy + item.rect_css.height * 0.5f;
-                dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(ix, iy), 2.0f, 2.0f), running_dot_br.get());
+        } else if (cfg.app_indicator_style == AppIndicatorStyle::Dot) {
+            if (app.is_active) {
+                if (!is_vert) {
+                    float ix = item.rect_css.x + ind_dx + item.rect_css.width * 0.5f;
+                    float iy = (cfg.position == DockPosition::Top)
+                        ? (item.rect_css.y + 4.0f)
+                        : (item.rect_css.y + item.rect_css.height - 4.0f);
+                    dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(ix, iy), 4.2f, 4.2f), accent_glow_br.get());
+                    dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(ix, iy), 2.7f, 2.7f), accent_br.get());
+                } else {
+                    float ix = (cfg.position == DockPosition::Right)
+                        ? (item.rect_css.x + item.rect_css.width - 4.0f)
+                        : (item.rect_css.x + 4.0f);
+                    float iy = item.rect_css.y + ind_dy + item.rect_css.height * 0.5f;
+                    dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(ix, iy), 4.2f, 4.2f), accent_glow_br.get());
+                    dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(ix, iy), 2.7f, 2.7f), accent_br.get());
+                }
+            } else if (app.is_running) {
+                if (!is_vert) {
+                    float ix = item.rect_css.x + ind_dx + item.rect_css.width * 0.5f;
+                    float iy = (cfg.position == DockPosition::Top)
+                        ? (item.rect_css.y + 4.5f)
+                        : (item.rect_css.y + item.rect_css.height - 4.5f);
+                    dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(ix, iy), 2.0f, 2.0f), running_dot_br.get());
+                } else {
+                    float ix = (cfg.position == DockPosition::Right)
+                        ? (item.rect_css.x + item.rect_css.width - 4.5f)
+                        : (item.rect_css.x + 4.5f);
+                    float iy = item.rect_css.y + ind_dy + item.rect_css.height * 0.5f;
+                    dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(ix, iy), 2.0f, 2.0f), running_dot_br.get());
+                }
+            }
+        } else if (cfg.app_indicator_style == AppIndicatorStyle::GlowBar) {
+            if (app.is_active) {
+                const float bar_len = std::min(22.0f, std::max(14.0f, (is_vert ? item.rect_css.height : item.rect_css.width) * 0.58f));
+                if (!is_vert) {
+                    float ix = item.rect_css.x + ind_dx + (item.rect_css.width - bar_len) * 0.5f;
+                    float iy = (cfg.position == DockPosition::Top)
+                        ? (item.rect_css.y + 1.5f)
+                        : (item.rect_css.y + item.rect_css.height - 4.2f);
+                    dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(ix - 3.5f, iy - 2.0f, ix + bar_len + 3.5f, iy + 4.8f), 3.4f, 3.4f), accent_glow_br.get());
+                    dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(ix, iy, ix + bar_len, iy + 2.6f), 1.3f, 1.3f), accent_br.get());
+                } else {
+                    float ix = (cfg.position == DockPosition::Right)
+                        ? (item.rect_css.x + item.rect_css.width - 4.2f)
+                        : (item.rect_css.x + 1.5f);
+                    float iy = item.rect_css.y + ind_dy + (item.rect_css.height - bar_len) * 0.5f;
+                    dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(ix - 2.0f, iy - 3.5f, ix + 4.8f, iy + bar_len + 3.5f), 3.4f, 3.4f), accent_glow_br.get());
+                    dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(ix, iy, ix + 2.6f, iy + bar_len), 1.3f, 1.3f), accent_br.get());
+                }
+            } else if (app.is_running) {
+                if (!is_vert) {
+                    float ix = item.rect_css.x + ind_dx + (item.rect_css.width - 9.0f) * 0.5f;
+                    float iy = (cfg.position == DockPosition::Top)
+                        ? (item.rect_css.y + 2.0f)
+                        : (item.rect_css.y + item.rect_css.height - 4.2f);
+                    dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(ix, iy, ix + 9.0f, iy + 2.2f), 1.1f, 1.1f), running_dot_br.get());
+                } else {
+                    float ix = (cfg.position == DockPosition::Right)
+                        ? (item.rect_css.x + item.rect_css.width - 4.2f)
+                        : (item.rect_css.x + 2.0f);
+                    float iy = item.rect_css.y + ind_dy + (item.rect_css.height - 9.0f) * 0.5f;
+                    dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(ix, iy, ix + 2.2f, iy + 9.0f), 1.1f, 1.1f), running_dot_br.get());
+                }
+            }
+        } else {
+            // Default: Win11 Pill
+            if (app.is_active) {
+                if (!is_vert) {
+                    float ix = item.rect_css.x + ind_dx + (item.rect_css.width - 14.0f) * 0.5f;
+                    float iy = (cfg.position == DockPosition::Top)
+                        ? (item.rect_css.y + 2.0f)
+                        : (item.rect_css.y + item.rect_css.height - 5.0f);
+                    dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(ix - 2.0f, iy - 1.5f, ix + 16.0f, iy + 4.5f), 3.0f, 3.0f), accent_glow_br.get());
+                    dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(ix, iy, ix + 14.0f, iy + 3.0f), 1.5f, 1.5f), accent_br.get());
+                } else {
+                    float ix = (cfg.position == DockPosition::Right)
+                        ? (item.rect_css.x + item.rect_css.width - 5.0f)
+                        : (item.rect_css.x + 2.0f);
+                    float iy = item.rect_css.y + ind_dy + (item.rect_css.height - 14.0f) * 0.5f;
+                    dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(ix - 1.5f, iy - 2.0f, ix + 4.5f, iy + 16.0f), 3.0f, 3.0f), accent_glow_br.get());
+                    dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(ix, iy, ix + 3.0f, iy + 14.0f), 1.5f, 1.5f), accent_br.get());
+                }
+            } else if (app.is_running) {
+                if (!is_vert) {
+                    float ix = item.rect_css.x + ind_dx + item.rect_css.width * 0.5f;
+                    float iy = (cfg.position == DockPosition::Top)
+                        ? (item.rect_css.y + 5.0f)
+                        : (item.rect_css.y + item.rect_css.height - 5.0f);
+                    dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(ix, iy), 2.0f, 2.0f), running_dot_br.get());
+                } else {
+                    float ix = (cfg.position == DockPosition::Right)
+                        ? (item.rect_css.x + item.rect_css.width - 5.0f)
+                        : (item.rect_css.x + 5.0f);
+                    float iy = item.rect_css.y + ind_dy + item.rect_css.height * 0.5f;
+                    dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(ix, iy), 2.0f, 2.0f), running_dot_br.get());
+                }
             }
         }
     };
@@ -898,10 +1053,10 @@ void CoreWidgetsRenderer::render(
         ID2D1Brush* icon_br = hovered ? ink_br.get() : muted_ink_br.get();
         switch (item.kind) {
             case DockElementKind::StartButton:
-                draw_start_glyph(dc, item.rect_css, accent_br.get(), hovered, pressed, cfg.position);
+                draw_start_icon_glyph(dc, item.rect_css, icon_px, cfg.accent, accent_br.get(), ink_br.get(), muted_ink_br.get(), cfg.start_icon_style, hovered, pressed, cfg.position, pal.is_light, round_stroke.get());
                 break;
             case DockElementKind::SearchButton:
-                draw_search_glyph(dc, item.rect_css, icon_br, hovered, pressed, cfg.position, pal.is_light, round_stroke.get());
+                draw_search_glyph(dc, item.rect_css, icon_br, sub_br.get(), accent_br.get(), cfg.search_button_style, hovered, pressed, cfg.position, pal.is_light, round_stroke.get());
                 break;
             case DockElementKind::HiddenTrayButton:
                 draw_chevron_glyph(dc, item.rect_css, icon_br, cfg.position, pal.is_light, round_stroke.get());
@@ -919,7 +1074,7 @@ void CoreWidgetsRenderer::render(
                 draw_bell_glyph(dc, item.rect_css, icon_br, accent_br.get(), telemetry.unread_notifs, pal.is_light, round_stroke.get());
                 break;
             case DockElementKind::ClockDateButton:
-                draw_clock_date(dc, item.rect_css, ink_br.get(), sub_br.get(), cfg);
+                clock_renderer_.draw(dc, item.rect_css, ink_br.get(), sub_br.get(), accent_br.get(), cfg, hovered, pal.is_light, round_stroke.get());
                 break;
             default:
                 break;

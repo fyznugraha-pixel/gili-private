@@ -14,6 +14,7 @@ struct DockLayoutResult {
     float body_h_css = 48.0f;
     float content_scale = 1.0f;
     RectF control_center_pill_rect{};
+    std::vector<float> group_separator_positions;
     std::vector<DockHitItem> items;
 };
 

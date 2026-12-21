@@ -2408,8 +2408,10 @@ pub fn start_pinned_apps_watcher(app_handle: AppHandle) {
 }
 
 #[tauri::command]
-pub fn get_windows_pinned_apps() -> Vec<WindowsPinnedApp> {
-    get_taskbar_pinned_apps()
+pub async fn get_windows_pinned_apps() -> Vec<WindowsPinnedApp> {
+    tauri::async_runtime::spawn_blocking(get_taskbar_pinned_apps)
+        .await
+        .unwrap_or_default()
 }
 
 #[tauri::command]

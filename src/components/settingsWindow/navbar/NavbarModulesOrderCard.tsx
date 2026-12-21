@@ -51,17 +51,29 @@ const CORE_MODULE_META: Record<
     svg: React.ReactNode;
   }
 > = {
-  startSearch: {
-    titleId: "Start & Pencarian",
-    titleEn: "Start & Search",
-    descId: "Tombol Windows dan pencarian",
-    descEn: "Windows button and search",
+  start: {
+    titleId: "Menu Mulai",
+    titleEn: "Start Menu",
+    descId: "Tombol Windows Start",
+    descEn: "Windows Start button",
     svg: (
       <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
         <rect x="3" y="3" width="7" height="7" rx="1.5" />
         <rect x="14" y="3" width="7" height="7" rx="1.5" />
         <rect x="3" y="14" width="7" height="7" rx="1.5" />
         <rect x="14" y="14" width="7" height="7" rx="1.5" />
+      </svg>
+    ),
+  },
+  search: {
+    titleId: "Pencarian",
+    titleEn: "Search",
+    descId: "Tombol pencarian aplikasi & file",
+    descEn: "Search apps and files button",
+    svg: (
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+        <circle cx="11" cy="11" r="7" />
+        <line x1="21" y1="21" x2="16.65" y2="16.65" />
       </svg>
     ),
   },

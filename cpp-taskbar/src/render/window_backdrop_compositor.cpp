@@ -345,6 +345,7 @@ bool WindowBackdropCompositor::compose_strip(
 
     // 3. Paint overlapping windows back-to-front onto comp_dc_
     for (auto it = ctx.list.rbegin(); it != ctx.list.rend(); ++it) {
+        if (IsHungAppWindow(it->hwnd)) continue;
         RECT raw_rc{};
         if (!GetWindowRect(it->hwnd, &raw_rc)) continue;
         int ww = raw_rc.right - raw_rc.left;

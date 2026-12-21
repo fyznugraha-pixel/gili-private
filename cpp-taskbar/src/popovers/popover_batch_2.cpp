@@ -132,6 +132,81 @@ void calc_apply_key(CatalogPopoverState& st, const std::string& k) {
 
 } // namespace
 
+ModuleSnapshot popover_build_class_schedule_snapshot(const CatalogPopoverState& st) {
+    ModuleSnapshot snap = make_default_module_snapshot("jadwal_kelas");
+    snap.items.clear();
+    if (st.classes.empty()) {
+        snap.primary_text = tr("Jadwal kelas", "Class Schedule");
+        snap.secondary_text = tr("Kosong", "Empty");
+        snap.badge_text = "0";
+        snap.active = false;
+        return snap;
+    }
+    const auto& first = st.classes[0];
+    snap.primary_text = first.subject;
+    if (!first.time.empty() && !first.room.empty()) {
+        snap.secondary_text = first.time + " \xC2\xB7 " + first.room;
+    } else if (!first.time.empty()) {
+        snap.secondary_text = first.time;
+    } else if (!first.room.empty()) {
+        snap.secondary_text = first.room;
+    } else {
+        snap.secondary_text = tr("Hari ini", "Today");
+    }
+    snap.badge_text = std::to_string(st.classes.size());
+    snap.active = true;
+    for (size_t i = 0; i < st.classes.size(); ++i) {
+        const auto& c = st.classes[i];
+        std::string sub = c.time;
+        if (!c.room.empty()) {
+            sub += "|" + c.room;
+        }
+        snap.items.push_back({ "cls_" + std::to_string(i), c.subject, sub, false });
+    }
+    return snap;
+}
+
+float compute_class_schedule_popover_height(const CatalogPopoverState& st) {
+    if (st.class_adding) {
+        const size_t shown = std::min<size_t>(st.classes.size(), 3u);
+        const float hint = st.classes.size() > 3u ? 16.0f : 0.0f;
+        return 56.0f + static_cast<float>(shown) * 64.0f + hint + 166.0f + 14.0f;
+    }
+    if (st.classes.empty()) {
+        return 56.0f + 106.0f + 62.0f;
+    }
+    const size_t shown = std::min<size_t>(st.classes.size(), 4u);
+    const float hint = st.classes.size() > 4u ? 16.0f : 0.0f;
+    return 56.0f + static_cast<float>(shown) * 64.0f + hint + 56.0f;
+}
+
+bool popover_commit_class_input(CatalogPopoverState& st) {
+    auto trim = [](std::string s) {
+        size_t a = s.find_first_not_of(" \t\r\n");
+        if (a == std::string::npos) return std::string{};
+        size_t b = s.find_last_not_of(" \t\r\n");
+        return s.substr(a, b - a + 1);
+    };
+    std::string subj = trim(st.class_input_subject);
+    if (subj.empty()) {
+        st.class_active_field = 0;
+        st.class_caret_visible = true;
+        return false;
+    }
+    std::string tm = trim(st.class_input_time);
+    std::string rm = trim(st.class_input_room);
+    if (st.classes.size() >= 16) {
+        st.classes.pop_back();
+    }
+    st.classes.push_back({ tm, subj, rm });
+    st.class_adding = false;
+    st.class_active_field = 0;
+    st.class_input_subject.clear();
+    st.class_input_time.clear();
+    st.class_input_room.clear();
+    return true;
+}
+
 float draw_popover_batch_2(
     const std::string& mod_id,
     FlyoutDrawCtx& ctx,
@@ -555,9 +630,10 @@ float draw_popover_batch_2(
     if (mod_id == "jadwal_kelas") {
         D2D1_COLOR_F acc = flyout_rgb(0x14B8A6);
         const auto* live = popover_find_live(st, "jadwal_kelas");
-        std::vector<PopoverClassItem> shown;
-        if (live && !live->items.empty()) {
+        // Seed local store once if Rust/WebView pushed legacy class items and store is still empty
+        if (st.classes.empty() && live && !live->items.empty()) {
             for (const auto& it : live->items) {
+                if (it.title.empty()) continue;
                 std::string time_part = it.sub;
                 std::string room_part;
                 size_t sep = it.sub.find('|');
@@ -565,32 +641,175 @@ float draw_popover_batch_2(
                     time_part = it.sub.substr(0, sep);
                     room_part = it.sub.substr(sep + 1);
                 }
-                shown.push_back({ time_part, it.title, room_part });
-            }
-        } else {
-            shown = st.classes;
-        }
-        popover_draw_header(ctx, tr("Jadwal Kelas", "Class Schedule"), shown.empty() ? tr("Kosong", "Empty") : (std::to_string(shown.size()) + tr(" kelas", " classes")), acc);
-        if (shown.empty()) {
-            flyout_draw_card(ctx, D2D1::RectF(x0, 58.0f, x1, 184.0f), 14.0f);
-            flyout_draw_text(ctx, tr("Belum ada jadwal kelas", "No class schedule yet"), D2D1::RectF(x0 + 14.0f, 88.0f, x1 - 14.0f, 112.0f), 13.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, ctx.pal.text, DWRITE_TEXT_ALIGNMENT_CENTER);
-            flyout_draw_multiline_text(ctx, tr("Tambahkan jadwal kelas di Pengaturan Taskbar agar tampil otomatis di sini.", "Add your class schedule in Taskbar Settings to see upcoming classes here."), D2D1::RectF(x0 + 18.0f, 116.0f, x1 - 18.0f, 168.0f), 10.5f, DWRITE_FONT_WEIGHT_REGULAR, ctx.pal.text_muted, DWRITE_TEXT_ALIGNMENT_CENTER);
-        } else {
-            float y = 58.0f;
-            for (size_t i = 0; i < shown.size() && i < 3; ++i) {
-                flyout_draw_card(ctx, D2D1::RectF(x0, y, x1, y + 64.0f), 12.0f);
-                flyout_draw_text(ctx, shown[i].time.empty() ? tr("Hari ini", "Today") : shown[i].time, D2D1::RectF(x0 + 12.0f, y + 8.0f, x1 - 12.0f, y + 24.0f), 10.5f, DWRITE_FONT_WEIGHT_BOLD, i == 0 ? acc : ctx.pal.text_muted);
-                flyout_draw_text(ctx, shown[i].subject, D2D1::RectF(x0 + 12.0f, y + 24.0f, x1 - 12.0f, y + 42.0f), 12.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, ctx.pal.text);
-                flyout_draw_text(ctx, shown[i].room, D2D1::RectF(x0 + 12.0f, y + 42.0f, x1 - 12.0f, y + 58.0f), 10.5f, DWRITE_FONT_WEIGHT_REGULAR, ctx.pal.text_muted);
-                y += 70.0f;
+                st.classes.push_back({ time_part, it.title, room_part });
             }
         }
-        RectF cfg_r{ x0, ctx.height - 46.0f, w, 32.0f };
-        popover_draw_accent_btn(ctx, cfg_r, tr("Atur Jadwal Kelas", "Manage Class Schedule"), acc, ctx.hovered_id == "pop_cls_cfg", ctx.pressed_id == "pop_cls_cfg");
-        ctrls.push_back({ "pop_cls_cfg", cfg_r, false, false, [emit_act, close_fn]() {
-            emit_act({ "module:jadwal_kelas", "open_settings", "", "", 0.0, false, 0, 0 });
-            close_fn();
-        }, nullptr, nullptr });
+
+        popover_draw_header(
+            ctx,
+            tr("Jadwal Kelas", "Class Schedule"),
+            st.classes.empty() ? tr("Kosong", "Empty") : (std::to_string(st.classes.size()) + tr(" kelas", " classes")),
+            acc
+        );
+
+        auto commit_and_broadcast = [&st, emit_act, emit_snap]() {
+            ModuleSnapshot snap = popover_build_class_schedule_snapshot(st);
+            emit_snap(snap);
+            emit_act({ "module:jadwal_kelas", "classes_updated", "", "", 0.0, false, 0, 0 });
+        };
+
+        float y = 56.0f;
+        if (st.classes.empty() && !st.class_adding) {
+            flyout_draw_card(ctx, D2D1::RectF(x0, y, x1, y + 106.0f), 14.0f);
+            flyout_draw_text(
+                ctx,
+                tr("Belum ada jadwal kelas", "No class schedule yet"),
+                D2D1::RectF(x0 + 14.0f, y + 22.0f, x1 - 14.0f, y + 46.0f),
+                13.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, ctx.pal.text, DWRITE_TEXT_ALIGNMENT_CENTER
+            );
+            flyout_draw_multiline_text(
+                ctx,
+                tr("Klik tombol di bawah untuk menambahkan mata kuliah, jam, dan ruang kelas.", "Click below to add your subjects, class times, and rooms."),
+                D2D1::RectF(x0 + 18.0f, y + 50.0f, x1 - 18.0f, y + 96.0f),
+                10.5f, DWRITE_FONT_WEIGHT_REGULAR, ctx.pal.text_muted, DWRITE_TEXT_ALIGNMENT_CENTER
+            );
+            y += 114.0f;
+        } else {
+            const size_t max_rows = st.class_adding ? 3u : 4u;
+            const size_t max_first = st.classes.size() > max_rows ? st.classes.size() - max_rows : 0u;
+            st.class_scroll = std::clamp(st.class_scroll, 0, static_cast<int>(max_first));
+            const size_t first_row = static_cast<size_t>(st.class_scroll);
+            const size_t last_row = std::min(st.classes.size(), first_row + max_rows);
+            for (size_t i = first_row; i < last_row; ++i) {
+                const auto& cls = st.classes[i];
+                const float card_h = 56.0f;
+                flyout_draw_card(ctx, D2D1::RectF(x0, y, x1, y + card_h), 12.0f);
+                std::string time_lbl = cls.time.empty() ? tr("Hari ini", "Today") : cls.time;
+                if (!cls.room.empty()) time_lbl += " \xC2\xB7 " + cls.room;
+                flyout_draw_text(
+                    ctx,
+                    time_lbl,
+                    D2D1::RectF(x0 + 12.0f, y + 8.0f, x1 - 36.0f, y + 24.0f),
+                    10.5f, DWRITE_FONT_WEIGHT_BOLD, i == 0 ? acc : ctx.pal.text_muted
+                );
+                flyout_draw_text(
+                    ctx,
+                    cls.subject,
+                    D2D1::RectF(x0 + 12.0f, y + 26.0f, x1 - 36.0f, y + 46.0f),
+                    12.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, ctx.pal.text
+                );
+
+                // Delete class button (×)
+                RectF del_r{ x1 - 30.0f, y + (card_h - 22.0f) * 0.5f, 22.0f, 22.0f };
+                std::string del_id = "pop_cls_del_" + std::to_string(i);
+                bool del_hov = (ctx.hovered_id == del_id);
+                if (del_hov) {
+                    winrt::com_ptr<ID2D1SolidColorBrush> hb;
+                    if (SUCCEEDED(ctx.dc->CreateSolidColorBrush(flyout_rgb(0xEF4444, 0.22f), hb.put()))) {
+                        ctx.dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(del_r.x, del_r.y, del_r.x + del_r.width, del_r.y + del_r.height), 6.0f, 6.0f), hb.get());
+                    }
+                }
+                flyout_draw_text(
+                    ctx, "\xC3\x97",
+                    D2D1::RectF(del_r.x, del_r.y - 1.0f, del_r.x + del_r.width, del_r.y + del_r.height),
+                    14.0f, DWRITE_FONT_WEIGHT_BOLD, del_hov ? flyout_rgb(0xEF4444) : ctx.pal.text_muted, DWRITE_TEXT_ALIGNMENT_CENTER
+                );
+                size_t idx_copy = i;
+                ctrls.push_back({ del_id, del_r, false, false, [&st, idx_copy, commit_and_broadcast]() {
+                    if (idx_copy < st.classes.size()) {
+                        st.classes.erase(st.classes.begin() + static_cast<ptrdiff_t>(idx_copy));
+                        commit_and_broadcast();
+                    }
+                }, nullptr, nullptr });
+
+                y += card_h + 8.0f;
+            }
+            if (st.classes.size() > max_rows) {
+                const std::string range = std::to_string(first_row + 1) + "-" + std::to_string(last_row)
+                    + " / " + std::to_string(st.classes.size()) + "  \xC2\xB7  " + tr("scroll untuk melihat lainnya", "scroll for more");
+                flyout_draw_text(ctx, range, D2D1::RectF(x0, y - 2.0f, x1, y + 12.0f), 9.5f, DWRITE_FONT_WEIGHT_MEDIUM, ctx.pal.text_muted, DWRITE_TEXT_ALIGNMENT_CENTER);
+                y += 16.0f;
+            }
+        }
+
+        if (st.class_adding) {
+            // Inline 3-field add class form: Subject, Time, Room
+            const float form_h = 166.0f;
+            flyout_draw_card(ctx, D2D1::RectF(x0, y, x1, y + form_h), 13.0f);
+
+            auto draw_input_field = [&](int field_idx, const char* id, const char* label, const char* placeholder, const std::string& val, float fx, float fy, float fw) {
+                flyout_draw_text(ctx, label, D2D1::RectF(fx, fy, fx + fw, fy + 14.0f), 9.5f, DWRITE_FONT_WEIGHT_BOLD, ctx.pal.text_muted);
+                RectF br{ fx, fy + 15.0f, fw, 28.0f };
+                bool active = (st.class_active_field == field_idx);
+                bool hov = (ctx.hovered_id == id);
+                D2D1_RECT_F rc = D2D1::RectF(br.x, br.y, br.x + br.width, br.y + br.height);
+                winrt::com_ptr<ID2D1SolidColorBrush> bg, bd;
+                D2D1_COLOR_F bg_c = ctx.pal.is_light
+                    ? D2D1::ColorF(0, 0, 0, active ? 0.06f : (hov ? 0.045f : 0.03f))
+                    : D2D1::ColorF(1, 1, 1, active ? 0.11f : (hov ? 0.08f : 0.055f));
+                D2D1_COLOR_F bd_c = active ? acc : (ctx.pal.is_light ? D2D1::ColorF(0, 0, 0, 0.12f) : D2D1::ColorF(1, 1, 1, 0.12f));
+                if (SUCCEEDED(ctx.dc->CreateSolidColorBrush(bg_c, bg.put()))) {
+                    ctx.dc->FillRoundedRectangle(D2D1::RoundedRect(rc, 8.0f, 8.0f), bg.get());
+                }
+                if (SUCCEEDED(ctx.dc->CreateSolidColorBrush(bd_c, bd.put()))) {
+                    ctx.dc->DrawRoundedRectangle(D2D1::RoundedRect(rc, 8.0f, 8.0f), bd.get(), active ? 1.4f : 1.0f);
+                }
+                std::string shown_txt = val;
+                D2D1_COLOR_F txt_col = ctx.pal.text;
+                if (shown_txt.empty() && !active) {
+                    shown_txt = placeholder;
+                    txt_col = ctx.pal.text_muted;
+                } else if (active && st.class_caret_visible) {
+                    shown_txt += "|";
+                }
+                flyout_draw_text(
+                    ctx, shown_txt,
+                    D2D1::RectF(br.x + 8.0f, br.y + 4.0f, br.x + br.width - 8.0f, br.y + br.height - 4.0f),
+                    11.5f, DWRITE_FONT_WEIGHT_MEDIUM, txt_col
+                );
+                ctrls.push_back({ id, br, false, false, [&st, field_idx]() {
+                    st.class_active_field = field_idx;
+                    st.class_caret_visible = true;
+                }, nullptr, nullptr });
+            };
+
+            const float fx = x0 + 10.0f;
+            const float fw = w - 20.0f;
+            draw_input_field(0, "pop_cls_f_subj", tr("MATA KULIAH", "SUBJECT"), tr("cth. Basis Data", "e.g. Databases"), st.class_input_subject, fx, y + 10.0f, fw);
+            const float half_w = (fw - 8.0f) * 0.5f;
+            draw_input_field(1, "pop_cls_f_time", tr("JAM", "TIME"), tr("cth. 08:00", "e.g. 08:00"), st.class_input_time, fx, y + 60.0f, half_w);
+            draw_input_field(2, "pop_cls_f_room", tr("RUANG", "ROOM"), tr("cth. R.302", "e.g. Rm 302"), st.class_input_room, fx + half_w + 8.0f, y + 60.0f, half_w);
+
+            // Cancel + Save buttons
+            const float btn_y = y + 122.0f;
+            const float btn_w = (fw - 8.0f) * 0.5f;
+            RectF cancel_r{ fx, btn_y, btn_w, 32.0f };
+            D2D1_RECT_F cancel_rc = D2D1::RectF(cancel_r.x, cancel_r.y, cancel_r.x + cancel_r.width, cancel_r.y + cancel_r.height);
+            flyout_draw_row_bg(ctx, cancel_rc, 10.0f, false, ctx.hovered_id == "pop_cls_cancel");
+            flyout_draw_text(ctx, tr("Batal", "Cancel"), cancel_rc, 11.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, ctx.pal.text, DWRITE_TEXT_ALIGNMENT_CENTER);
+            ctrls.push_back({ "pop_cls_cancel", cancel_r, false, false, [&st]() {
+                st.class_adding = false;
+                st.class_input_subject.clear();
+                st.class_input_time.clear();
+                st.class_input_room.clear();
+            }, nullptr, nullptr });
+
+            RectF save_r{ fx + btn_w + 8.0f, btn_y, btn_w, 32.0f };
+            popover_draw_accent_btn(ctx, save_r, tr("Simpan", "Save"), acc, ctx.hovered_id == "pop_cls_save", ctx.pressed_id == "pop_cls_save");
+            ctrls.push_back({ "pop_cls_save", save_r, false, false, [&st, commit_and_broadcast]() {
+                if (popover_commit_class_input(st)) {
+                    commit_and_broadcast();
+                }
+            }, nullptr, nullptr });
+        } else {
+            RectF add_r{ x0, ctx.height - 46.0f, w, 32.0f };
+            popover_draw_accent_btn(ctx, add_r, tr("+ Tambah Jadwal Kelas", "+ Add Class Schedule"), acc, ctx.hovered_id == "pop_cls_add", ctx.pressed_id == "pop_cls_add");
+            ctrls.push_back({ "pop_cls_add", add_r, false, false, [&st]() {
+                st.class_adding = true;
+                st.class_active_field = 0;
+                st.class_caret_visible = true;
+            }, nullptr, nullptr });
+        }
         return 0.0f;
     }
 

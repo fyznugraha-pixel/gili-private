@@ -15,7 +15,7 @@ import {
   NavbarStyle,
   VALID_NAVBAR_ICON_THEMES,
 } from "../types/navbar";
-import { normalizeModules } from "./navbarConfigService";
+import { normalizeModules, normalizeNavbarConfig } from "./navbarConfigService";
 import { isValidHex, normalizeHex } from "../utils/colorUtils";
 
 const FORBIDDEN_MODULE_IDS = new Set(["__proto__", "constructor", "prototype"]);
@@ -52,6 +52,15 @@ export const NAVBAR_STYLE_KEYS = [
   "iconTheme",
   "magnify",
   "appLabels",
+  "startMenuStyle",
+  "startIconStyle",
+  "searchButtonStyle",
+  "searchFlyoutStyle",
+  "quickSettingsStyle",
+  "clockStyle",
+  "clock24h",
+  "appIndicatorStyle",
+  "groupSeparatorStyle",
 ] as const;
 
 export type NavbarStyleKey = (typeof NAVBAR_STYLE_KEYS)[number];
@@ -322,6 +331,20 @@ export function sanitizeNavbarStylePatch(
           : typeof fallbackConfig.appLabels === "boolean"
           ? fallbackConfig.appLabels
           : DEFAULT_NAVBAR_CONFIG.appLabels,
+      ...(() => {
+        const merged = normalizeNavbarConfig({ ...fallbackConfig, ...raw });
+        return {
+          startMenuStyle: merged.startMenuStyle,
+          startIconStyle: merged.startIconStyle,
+          searchButtonStyle: merged.searchButtonStyle,
+          searchFlyoutStyle: merged.searchFlyoutStyle,
+          quickSettingsStyle: merged.quickSettingsStyle,
+          clockStyle: merged.clockStyle,
+          clock24h: merged.clock24h,
+          appIndicatorStyle: merged.appIndicatorStyle,
+          groupSeparatorStyle: merged.groupSeparatorStyle,
+        };
+      })(),
     },
   };
 }

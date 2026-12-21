@@ -224,8 +224,8 @@ where
             .name("gili-display-topology-sync".to_string())
             .spawn(move || {
                 while rx.recv().is_ok() {
-                    // Coalesce burst of WM_DISPLAYCHANGE / SPI_SETWORKAREA notifications during hotplug
-                    let settle_deadline = Instant::now() + Duration::from_millis(90);
+                    // Coalesce burst of WM_DISPLAYCHANGE / SPI_SETWORKAREA notifications during HDMI hotplug
+                    let settle_deadline = Instant::now() + Duration::from_millis(250);
                     loop {
                         let remaining = settle_deadline.saturating_duration_since(Instant::now());
                         if remaining.is_zero() {

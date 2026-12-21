@@ -1,4 +1,5 @@
 #include "flyouts/flyout_window.h"
+#include "anim/easing.h"
 #include "core/crash_guard.h"
 #include "flyouts/flyout_os_scanner.h"
 #include "notch/notch_app_logos.h"
@@ -415,15 +416,29 @@ void NativeFlyoutWindow::destroy() {
     visible_ = false;
     closing_ = false;
     animating_ = false;
+    morph_active_ = false;
     win_key_down_in_wnd_ = false;
     win_key_interrupted_in_wnd_ = false;
     notify_visibility(false, "");
 }
 
 void NativeFlyoutWindow::apply_config(const NavbarConfig& cfg, const GlassSurfacePalette& glass_pal) {
+    const bool start_style_changed = (cfg_.start_menu_style != cfg.start_menu_style);
+    const bool search_style_changed = (cfg_.search_flyout_style != cfg.search_flyout_style);
+    const bool qs_style_changed = (cfg_.quick_settings_style != cfg.quick_settings_style);
+    const bool anchor_changed = (cfg_.position != cfg.position)
+        || (std::abs(cfg_.taskbar_height - cfg.taskbar_height) > 0.5f)
+        || (std::abs(cfg_.distance_from_edge - cfg.distance_from_edge) > 0.5f)
+        || (cfg_.shape != cfg.shape);
     cfg_ = cfg;
     glass_pal_ = glass_pal;
     if (visible_ && !closing_ && backdrop_visual_ && dcomp_ && dcomp_->is_ready()) {
+        if (anchor_changed
+            || (start_style_changed && active_target_ == FlyoutTarget::Start)
+            || (search_style_changed && active_target_ == FlyoutTarget::Search)
+            || (qs_style_changed && active_target_ == FlyoutTarget::QuickSettings)) {
+            sync_dynamic_flyout_size();
+        }
         apply_backdrop_brushes();
         render_content();
     }
@@ -685,11 +700,20 @@ void NativeFlyoutWindow::execute_selected_search_result() {
 }
 
 void NativeFlyoutWindow::switch_target_in_place(FlyoutTarget next_target) {
+    const RectF prev_rect = current_visual_screen_rect_css();
+    const bool was_visible = visible_ && !closing_;
     active_target_ = next_target;
     active_module_id_.clear();
     scroll_y_ = 0.0f;
     hovered_id_.clear();
     pressed_id_.clear();
+    dragging_slider_id_.clear();
+    dragging_slider_cb_ = nullptr;
+    if (hwnd_ && GetCapture() == hwnd_) ReleaseCapture();
+    start_state_.show_power_menu = false;
+    start_state_.confirm_power.clear();
+    start_state_.ctx_menu.visible = false;
+    search_state_.ctx_menu.visible = false;
     if (!piped_mode_) {
         populate_standalone_demo_data(next_target);
     }
@@ -697,20 +721,17 @@ void NativeFlyoutWindow::switch_target_in_place(FlyoutTarget next_target) {
     float dw = 400.0f;
     float dh = 420.0f;
     compute_current_target_size(next_target, "", dw, dh);
-    const float dpr = std::max(1.0f, active_mon_.dpi_scale);
-    RectF work_css{
-        static_cast<float>(active_mon_.work_area.left) / dpr,
-        static_cast<float>(active_mon_.work_area.top) / dpr,
-        static_cast<float>(active_mon_.work_area.width()) / dpr,
-        static_cast<float>(active_mon_.work_area.height()) / dpr,
-    };
-    placement_ = compute_flyout_placement(
-        cfg_.position, dw, dh, work_css,
-        has_last_trigger_ ? &last_trigger_css_ : nullptr, dpr
+    placement_ = compute_target_placement(
+        next_target, dw, dh, active_mon_,
+        has_last_trigger_ ? &last_trigger_css_ : nullptr
     );
-    SetWindowPos(hwnd_, HWND_TOPMOST, placement_.phys_x, placement_.phys_y, placement_.phys_w, placement_.phys_h, SWP_NOACTIVATE);
     ensure_surface_and_backdrop();
     render_content();
+    if (was_visible) {
+        start_morph_from(prev_rect, true);
+    } else {
+        SetWindowPos(hwnd_, HWND_TOPMOST, placement_.phys_x, placement_.phys_y, placement_.phys_w, placement_.phys_h, SWP_NOACTIVATE);
+    }
     if (next_target == FlyoutTarget::Search) {
         search_state_.caret_visible = true;
         SetTimer(hwnd_, kCaretBlinkTimerId, 530, nullptr);
@@ -730,7 +751,7 @@ void NativeFlyoutWindow::seed_start_pinned_from_dock(const std::vector<DockAppIt
         start_state_.username = query_windows_username();
     }
     if (!start_state_.pinned_apps.empty()) return;
-    start_state_.pinned_apps.reserve(std::min<size_t>(dock_apps.size(), 18));
+    start_state_.pinned_apps.reserve(std::min<size_t>(dock_apps.size(), 24));
     for (const auto& app : dock_apps) {
         if (!app.is_pinned) continue;
         start_state_.pinned_apps.push_back({
@@ -741,7 +762,7 @@ void NativeFlyoutWindow::seed_start_pinned_from_dock(const std::vector<DockAppIt
             app.arguments,
             app.icon_data_url
         });
-        if (start_state_.pinned_apps.size() >= 18) break;
+        if (start_state_.pinned_apps.size() >= 24) break;
     }
 }
 
@@ -895,8 +916,26 @@ void NativeFlyoutWindow::open(
     last_dismissed_target_ = FlyoutTarget::None;
     last_dismissed_module_id_.clear();
 
+    // Allow GPU morph when switching between two different flyouts even if kDismissPollTimerId just started closing
+    // on taskbar button mousedown (~60-150ms before DockWindow's WM_LBUTTONUP calls open()).
+    const double since_close_ms = (last_dismissed_qpc_ > 0)
+        ? (static_cast<double>(query_qpc() - last_dismissed_qpc_) / qpc_freq_ms_)
+        : 9999.0;
+    const bool recent_switch_dismiss = closing_ && visible_ && (since_close_ms >= 0.0 && since_close_ms < 250.0);
+    const bool morph_switch = visible_ && (!closing_ || recent_switch_dismiss)
+        && (active_target_ != target || active_module_id_ != module_id);
+    const RectF prev_rect = morph_switch ? current_visual_screen_rect_css() : RectF{};
+    if (recent_switch_dismiss) {
+        closing_ = false;
+        animating_ = false;
+    }
+
     active_target_ = target;
     active_module_id_ = module_id;
+    start_state_.show_power_menu = false;
+    start_state_.confirm_power.clear();
+    dragging_slider_cb_ = nullptr;
+    if (hwnd_ && GetCapture() == hwnd_) ReleaseCapture();
     if (target == FlyoutTarget::CatalogModule && canonicalize_catalog_module_id(module_id) == "kalender_mini") {
         popover_state_.mini_cal_year = 0;
         popover_state_.mini_cal_month = 0;
@@ -909,6 +948,11 @@ void NativeFlyoutWindow::open(
         popover_state_.countdown_view_month = popover_state_.countdown_month;
         popover_state_.countdown_editing_title = false;
         popover_state_.countdown_caret_visible = true;
+    }
+    if (target == FlyoutTarget::CatalogModule && canonicalize_catalog_module_id(module_id) == "jadwal_kelas") {
+        popover_state_.class_adding = false;
+        popover_state_.class_active_field = 0;
+        popover_state_.class_caret_visible = true;
     }
     start_state_.ctx_menu.visible = false;
     search_state_.ctx_menu.visible = false;
@@ -925,15 +969,7 @@ void NativeFlyoutWindow::open(
     float dw = 360.0f;
     float dh = 420.0f;
     compute_current_target_size(target, module_id, dw, dh);
-
-    const float dpr = std::max(1.0f, mon.dpi_scale);
-    RectF work_css{
-        static_cast<float>(mon.work_area.left) / dpr,
-        static_cast<float>(mon.work_area.top) / dpr,
-        static_cast<float>(mon.work_area.width()) / dpr,
-        static_cast<float>(mon.work_area.height()) / dpr,
-    };
-    placement_ = compute_flyout_placement(cfg_.position, dw, dh, work_css, trigger_screen_css, dpr);
+    placement_ = compute_target_placement(target, dw, dh, mon, trigger_screen_css);
 
     // Auto-adapt Liquid Glass flyout text to dark/light based on actual brightness behind the flyout
     if (cfg_.style == DockStyle::Liquid && glass_pal_.is_translucent) {
@@ -945,41 +981,65 @@ void NativeFlyoutWindow::open(
         }
     }
 
-    SetWindowPos(
-        hwnd_, HWND_TOPMOST,
-        placement_.phys_x, placement_.phys_y,
-        placement_.phys_w, placement_.phys_h,
-        SWP_NOACTIVATE
-    );
-
-    ensure_surface_and_backdrop();
-    render_content();
-
-    visible_ = true;
-    closing_ = false;
-    {
-        float post_w = placement_.log_w;
-        float post_h = placement_.log_h;
-        compute_current_target_size(target, module_id, post_w, post_h);
-        if (std::abs(post_w - placement_.log_w) > 0.5f || std::abs(post_h - placement_.log_h) > 0.5f) {
-            sync_dynamic_flyout_size();
-            render_content();
+    if (morph_switch) {
+        ensure_surface_and_backdrop();
+        render_content();
+        visible_ = true;
+        closing_ = false;
+        {
+            float post_w = placement_.log_w;
+            float post_h = placement_.log_h;
+            compute_current_target_size(target, module_id, post_w, post_h);
+            if (std::abs(post_w - placement_.log_w) > 0.5f || std::abs(post_h - placement_.log_h) > 0.5f) {
+                placement_ = compute_target_placement(target, post_w, post_h, mon, trigger_screen_css);
+                ensure_surface_and_backdrop();
+                render_content();
+            }
         }
+        start_morph_from(prev_rect, true);
+    } else {
+        morph_active_ = false;
+        SetWindowPos(
+            hwnd_, HWND_TOPMOST,
+            placement_.phys_x, placement_.phys_y,
+            placement_.phys_w, placement_.phys_h,
+            SWP_NOACTIVATE
+        );
+
+        ensure_surface_and_backdrop();
+        render_content();
+
+        visible_ = true;
+        closing_ = false;
+        {
+            float post_w = placement_.log_w;
+            float post_h = placement_.log_h;
+            compute_current_target_size(target, module_id, post_w, post_h);
+            if (std::abs(post_w - placement_.log_w) > 0.5f || std::abs(post_h - placement_.log_h) > 0.5f) {
+                placement_ = compute_target_placement(target, post_w, post_h, mon, trigger_screen_css);
+                SetWindowPos(hwnd_, HWND_TOPMOST, placement_.phys_x, placement_.phys_y, placement_.phys_w, placement_.phys_h, SWP_NOACTIVATE);
+                ensure_surface_and_backdrop();
+                render_content();
+            }
+        }
+        start_anim(false);
+        ShowWindow(hwnd_, SW_SHOW);
     }
     win_key_down_in_wnd_ = false;
     win_key_interrupted_in_wnd_ = false;
     mouse_was_down_ = ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0);
 
-    start_anim(false);
-    ShowWindow(hwnd_, SW_SHOW);
     force_foreground_focus(hwnd_);
     notify_visibility(true, flyout_target_name(target, module_id));
     SetTimer(hwnd_, kDismissPollTimerId, 32, nullptr);
     SetTimer(hwnd_, kFocusTickTimerId, 1000, nullptr);
     if (target == FlyoutTarget::Search
-        || (target == FlyoutTarget::CatalogModule && canonicalize_catalog_module_id(module_id) == "hitung_mundur")) {
+        || (target == FlyoutTarget::CatalogModule
+            && (canonicalize_catalog_module_id(module_id) == "hitung_mundur"
+                || canonicalize_catalog_module_id(module_id) == "jadwal_kelas"))) {
         search_state_.caret_visible = true;
         popover_state_.countdown_caret_visible = true;
+        popover_state_.class_caret_visible = true;
         SetTimer(hwnd_, kCaretBlinkTimerId, 530, nullptr);
     } else {
         KillTimer(hwnd_, kCaretBlinkTimerId);
@@ -990,6 +1050,13 @@ void NativeFlyoutWindow::close(bool animate) {
     if (!visible_ || closing_) return;
     win_key_down_in_wnd_ = false;
     win_key_interrupted_in_wnd_ = false;
+    dragging_slider_id_.clear();
+    dragging_slider_cb_ = nullptr;
+    if (hwnd_ && GetCapture() == hwnd_) ReleaseCapture();
+    start_state_.show_power_menu = false;
+    start_state_.confirm_power.clear();
+    start_state_.ctx_menu.visible = false;
+    search_state_.ctx_menu.visible = false;
     last_dismissed_target_ = active_target_;
     last_dismissed_module_id_ = active_module_id_;
     last_dismissed_qpc_ = query_qpc();
@@ -998,6 +1065,9 @@ void NativeFlyoutWindow::close(bool animate) {
     if (!animate) {
         finish_hide();
         return;
+    }
+    if (morph_active_) {
+        finish_morph();
     }
     closing_ = true;
     start_anim(true);
@@ -1023,6 +1093,7 @@ void NativeFlyoutWindow::finish_hide() {
     visible_ = false;
     closing_ = false;
     animating_ = false;
+    morph_active_ = false;
     win_key_down_in_wnd_ = false;
     win_key_interrupted_in_wnd_ = false;
     active_target_ = FlyoutTarget::None;
@@ -1193,6 +1264,12 @@ void NativeFlyoutWindow::compute_current_target_size(
 ) const {
     if (target == FlyoutTarget::CatalogModule) {
         get_catalog_popover_size_for_state(canonicalize_catalog_module_id(module_id), popover_state_, out_w, out_h);
+    } else if (target == FlyoutTarget::Start) {
+        compute_start_flyout_size(cfg_.start_menu_style, out_w, out_h);
+    } else if (target == FlyoutTarget::Search) {
+        compute_search_flyout_size(cfg_.search_flyout_style, search_state_, out_w, out_h);
+    } else if (target == FlyoutTarget::QuickSettings) {
+        compute_quick_settings_flyout_size(cfg_.quick_settings_style, qs_state_, out_w, out_h);
     } else if (target == FlyoutTarget::Tray) {
         compute_tray_flyout_size(tray_state_, out_w, out_h);
     } else if (target == FlyoutTarget::Volume) {
@@ -1202,32 +1279,75 @@ void NativeFlyoutWindow::compute_current_target_size(
     }
 }
 
+FlyoutPlacement NativeFlyoutWindow::compute_target_placement(
+    FlyoutTarget target,
+    float desired_w,
+    float desired_h,
+    const MonitorDescriptor& mon,
+    const RectF* trigger_screen_css
+) const {
+    const float dpr = std::max(1.0f, mon.dpi_scale);
+    float left = static_cast<float>(mon.work_area.left) / dpr;
+    float top = static_cast<float>(mon.work_area.top) / dpr;
+    float right = static_cast<float>(mon.work_area.right) / dpr;
+    float bottom = static_cast<float>(mon.work_area.bottom) / dpr;
+
+    const float mon_left = static_cast<float>(mon.bounds.left) / dpr;
+    const float mon_top = static_cast<float>(mon.bounds.top) / dpr;
+    const float mon_right = static_cast<float>(mon.bounds.right) / dpr;
+    const float mon_bottom = static_cast<float>(mon.bounds.bottom) / dpr;
+
+    // Reserve actual Gili Taskbar thickness + edge gap; compute_flyout_placement adds the 12px visual margin
+    const bool center_win11 = (target == FlyoutTarget::Start || target == FlyoutTarget::Search);
+    const float bar_thickness = std::clamp(cfg_.taskbar_height, 36.0f, 64.0f);
+    const float edge_offset = cfg_.is_edge_flush() ? 0.0f : std::max(0.0f, cfg_.distance_from_edge);
+    const float bar_extent = edge_offset + bar_thickness;
+
+    if (mon_right > mon_left && mon_bottom > mon_top) {
+        if (cfg_.position == DockPosition::Bottom) {
+            float dock_top = mon_bottom - bar_extent;
+            if (dock_top > top + 180.0f) bottom = std::min(bottom, dock_top);
+        } else if (cfg_.position == DockPosition::Top) {
+            float dock_bottom = mon_top + bar_extent;
+            if (bottom > dock_bottom + 180.0f) top = std::max(top, dock_bottom);
+        } else if (cfg_.position == DockPosition::Left) {
+            float dock_right = mon_left + bar_extent;
+            if (right > dock_right + 220.0f) left = std::max(left, dock_right);
+        } else if (cfg_.position == DockPosition::Right) {
+            float dock_left = mon_right - bar_extent;
+            if (dock_left > left + 220.0f) right = std::min(right, dock_left);
+        }
+    }
+
+    RectF work_css{ left, top, std::max(200.0f, right - left), std::max(160.0f, bottom - top) };
+
+    // Center Start & all Search flyout styles neatly adjacent to the taskbar
+    const RectF* effective_trigger = center_win11 ? nullptr : trigger_screen_css;
+    return compute_flyout_placement(cfg_.position, desired_w, desired_h, work_css, effective_trigger, dpr);
+}
+
 void NativeFlyoutWindow::sync_dynamic_flyout_size() {
     if (!hwnd_ || !visible_ || closing_ || active_target_ == FlyoutTarget::None) return;
     float dw = placement_.log_w;
     float dh = placement_.log_h;
     compute_current_target_size(active_target_, active_module_id_, dw, dh);
-    if (std::abs(dw - placement_.log_w) <= 0.5f && std::abs(dh - placement_.log_h) <= 0.5f) return;
 
-    const float dpr = std::max(1.0f, active_mon_.dpi_scale);
-    RectF work_css{
-        static_cast<float>(active_mon_.work_area.left) / dpr,
-        static_cast<float>(active_mon_.work_area.top) / dpr,
-        static_cast<float>(active_mon_.work_area.width()) / dpr,
-        static_cast<float>(active_mon_.work_area.height()) / dpr,
-    };
-    placement_ = compute_flyout_placement(
-        cfg_.position, dw, dh, work_css,
-        has_last_trigger_ ? &last_trigger_css_ : nullptr,
-        dpr
+    FlyoutPlacement next = compute_target_placement(
+        active_target_, dw, dh, active_mon_,
+        has_last_trigger_ ? &last_trigger_css_ : nullptr
     );
-    SetWindowPos(
-        hwnd_, HWND_TOPMOST,
-        placement_.phys_x, placement_.phys_y,
-        placement_.phys_w, placement_.phys_h,
-        SWP_NOACTIVATE
-    );
-    ensure_surface_and_backdrop();
+    const bool size_changed = (std::abs(next.log_w - placement_.log_w) > 0.5f
+        || std::abs(next.log_h - placement_.log_h) > 0.5f);
+    const bool pos_changed = (next.phys_x != placement_.phys_x || next.phys_y != placement_.phys_y);
+    if (!size_changed && !pos_changed) return;
+
+    const RectF prev_rect = current_visual_screen_rect_css();
+    placement_ = next;
+    if (size_changed) {
+        ensure_surface_and_backdrop();
+    }
+    render_content();
+    start_morph_from(prev_rect, false);
 }
 
 void NativeFlyoutWindow::render_content() {
@@ -1278,15 +1398,25 @@ void NativeFlyoutWindow::render_content() {
 
     controls_.clear();
     auto dispatch_act = [this](const FlyoutActionEvent& ev) {
-        // Apply immediate standalone Windows master volume when not piped
-        if (ev.target == "volume" && ev.action == "set_master_volume") {
-            set_live_windows_master_volume_standalone(static_cast<float>(ev.value), false, false);
-        } else if (ev.target == "volume" && ev.action == "set_master_mute") {
-            set_live_windows_master_volume_standalone(volume_state_.master_volume, true, ev.flag);
+        // Apply immediate standalone Windows master volume only when not piped (Rust handles WASAPI async when piped)
+        if (!piped_mode_) {
+            if ((ev.target == "volume" || ev.target == "quickSettings") && ev.action == "set_master_volume") {
+                set_live_windows_master_volume_standalone(static_cast<float>(ev.value), false, false);
+            } else if ((ev.target == "volume" || ev.target == "quickSettings") && ev.action == "set_master_mute") {
+                const float cur_vol = (ev.target == "quickSettings") ? qs_state_.master_volume : volume_state_.master_volume;
+                set_live_windows_master_volume_standalone(cur_vol, true, ev.flag);
+            }
         }
-        if (ev.target == "volume" && on_snapshot_ && active_target_ == FlyoutTarget::Volume
+        if ((ev.target == "volume" || ev.target == "quickSettings") && on_snapshot_
             && (ev.action == "set_master_volume" || ev.action == "set_master_mute"
                 || ev.action == "set_app_volume" || ev.action == "set_app_mute")) {
+            if (ev.target == "quickSettings") {
+                volume_state_.master_volume = qs_state_.master_volume;
+                volume_state_.master_muted = qs_state_.master_muted;
+            } else {
+                qs_state_.master_volume = volume_state_.master_volume;
+                qs_state_.master_muted = volume_state_.master_muted;
+            }
             popover_state_.master_volume = volume_state_.master_volume;
             popover_state_.master_muted = volume_state_.master_muted;
             popover_state_.audio_sessions = volume_state_.sessions;
@@ -1313,17 +1443,17 @@ void NativeFlyoutWindow::render_content() {
     } else if (active_target_ == FlyoutTarget::Volume) {
         max_scroll_y_ = draw_volume_flyout(ctx, volume_state_, controls_, dispatch_act, [this]() { switch_target_in_place(FlyoutTarget::QuickSettings); });
     } else if (active_target_ == FlyoutTarget::QuickSettings) {
-        max_scroll_y_ = draw_quick_settings_flyout(ctx, qs_state_, controls_, dispatch_act, [this]() { switch_target_in_place(FlyoutTarget::Volume); }, close_fn);
+        max_scroll_y_ = draw_quick_settings_flyout(ctx, qs_state_, cfg_.quick_settings_style, controls_, dispatch_act, [this]() { switch_target_in_place(FlyoutTarget::Volume); }, close_fn);
     } else if (active_target_ == FlyoutTarget::NotificationsCalendar) {
         max_scroll_y_ = draw_notif_calendar_flyout(ctx, nc_state_, controls_, dispatch_act, close_fn);
     } else if (active_target_ == FlyoutTarget::Start) {
         max_scroll_y_ = draw_start_flyout(
-            ctx, start_state_, controls_, dispatch_act,
+            ctx, start_state_, cfg_.start_menu_style, controls_, dispatch_act,
             [this](const std::string& tab, const std::string& q) { switch_to_search(tab, q); },
             close_fn
         );
     } else if (active_target_ == FlyoutTarget::Search) {
-        max_scroll_y_ = draw_search_flyout(ctx, search_state_, controls_, dispatch_act, close_fn);
+        max_scroll_y_ = draw_search_flyout(ctx, search_state_, cfg_.search_flyout_style, controls_, dispatch_act, close_fn);
     } else if (active_target_ == FlyoutTarget::CatalogModule) {
         const std::string active_cid = canonicalize_catalog_module_id(active_module_id_);
         popover_state_.active_module_view = "compact";
@@ -1334,8 +1464,12 @@ void NativeFlyoutWindow::render_content() {
             }
         }
         auto emit_snap = [this](const ModuleSnapshot& s) {
-            popover_state_.live_snapshots[canonicalize_catalog_module_id(s.id)] = s;
+            const std::string cid = canonicalize_catalog_module_id(s.id);
+            popover_state_.live_snapshots[cid] = s;
             if (on_snapshot_) on_snapshot_(s);
+            if ((cid == "jadwal_kelas" || cid == "hitung_mundur") && on_close_) {
+                on_close_();
+            }
         };
         max_scroll_y_ = draw_catalog_module_popover(
             active_module_id_, ctx, popover_state_, controls_, dispatch_act, emit_snap, close_fn
@@ -1360,6 +1494,8 @@ void NativeFlyoutWindow::render_content() {
 }
 
 void NativeFlyoutWindow::start_anim(bool is_exit) {
+    morph_active_ = false;
+    if (content_visual_) content_visual_.Opacity(1.0f);
     anim_start_qpc_ = query_qpc();
     animating_ = true;
     apply_anim_frame();
@@ -1367,6 +1503,149 @@ void NativeFlyoutWindow::start_anim(bool is_exit) {
         SetTimer(hwnd_, kAnimTimerId, 7, nullptr); // ~144Hz GPU transform updates
     }
     (void)is_exit;
+}
+
+RectF NativeFlyoutWindow::current_visual_screen_rect_css() const {
+    if (!morph_active_) {
+        return RectF{ placement_.log_x, placement_.log_y, placement_.log_w, placement_.log_h };
+    }
+    const float elapsed_ms = static_cast<float>(static_cast<double>(query_qpc() - morph_start_qpc_) / qpc_freq_ms_);
+    const float raw_t = std::clamp(elapsed_ms / std::max(1.0f, morph_duration_ms_), 0.0f, 1.0f);
+    const float e = ease_dock_out(raw_t);
+    auto lerpf = [](float a, float b, float t) { return a + (b - a) * t; };
+    return RectF{
+        lerpf(morph_from_css_.x, morph_to_css_.x, e),
+        lerpf(morph_from_css_.y, morph_to_css_.y, e),
+        lerpf(morph_from_css_.width, morph_to_css_.width, e),
+        lerpf(morph_from_css_.height, morph_to_css_.height, e)
+    };
+}
+
+void NativeFlyoutWindow::start_morph_from(const RectF& from_screen_css, bool fade_content) {
+    if (!hwnd_ || !root_visual_) return;
+    const RectF to{ placement_.log_x, placement_.log_y, placement_.log_w, placement_.log_h };
+
+    // Clamp excessive cross-monitor slide travel so the morph union HWND stays nimble
+    RectF from = from_screen_css;
+    if (from.width < 10.0f || from.height < 10.0f) {
+        from = to;
+    } else {
+        float dx = from.x - to.x;
+        float dy = from.y - to.y;
+        if (std::abs(dx) > 320.0f) from.x = to.x + std::clamp(dx, -260.0f, 260.0f);
+        if (std::abs(dy) > 260.0f) from.y = to.y + std::clamp(dy, -200.0f, 200.0f);
+    }
+
+    const bool same_rect = (std::abs(from.x - to.x) < 1.0f
+        && std::abs(from.y - to.y) < 1.0f
+        && std::abs(from.width - to.width) < 1.0f
+        && std::abs(from.height - to.height) < 1.0f);
+    if (same_rect && !fade_content) {
+        finish_morph();
+        return;
+    }
+
+    const float u_left = std::floor(std::min(from.x, to.x));
+    const float u_top = std::floor(std::min(from.y, to.y));
+    const float u_right = std::ceil(std::max(from.x + from.width, to.x + to.width));
+    const float u_bottom = std::ceil(std::max(from.y + from.height, to.y + to.height));
+
+    morph_from_css_ = from;
+    morph_to_css_ = to;
+    morph_union_css_ = RectF{ u_left, u_top, std::max(1.0f, u_right - u_left), std::max(1.0f, u_bottom - u_top) };
+    morph_fade_content_ = fade_content;
+    morph_duration_ms_ = cfg_.genie_animation ? 240.0f : 135.0f;
+    morph_start_qpc_ = query_qpc();
+    morph_active_ = true;
+    animating_ = false;
+
+    const float dpr = std::max(1.0f, placement_.dpr);
+    SetWindowPos(
+        hwnd_, HWND_TOPMOST,
+        static_cast<int>(std::round(morph_union_css_.x * dpr)),
+        static_cast<int>(std::round(morph_union_css_.y * dpr)),
+        std::max(1, static_cast<int>(std::round(morph_union_css_.width * dpr))),
+        std::max(1, static_cast<int>(std::round(morph_union_css_.height * dpr))),
+        SWP_NOACTIVATE
+    );
+    apply_morph_frame();
+    SetTimer(hwnd_, kAnimTimerId, 7, nullptr);
+}
+
+void NativeFlyoutWindow::apply_morph_frame() {
+    if (!root_visual_ || !morph_active_) return;
+    const float elapsed_ms = static_cast<float>(static_cast<double>(query_qpc() - morph_start_qpc_) / qpc_freq_ms_);
+    const float raw_t = std::clamp(elapsed_ms / std::max(1.0f, morph_duration_ms_), 0.0f, 1.0f);
+    const float e = ease_dock_out(raw_t);
+    auto lerpf = [](float a, float b, float t) { return a + (b - a) * t; };
+
+    const float cur_x = lerpf(morph_from_css_.x, morph_to_css_.x, e);
+    const float cur_y = lerpf(morph_from_css_.y, morph_to_css_.y, e);
+    const float cur_w = lerpf(morph_from_css_.width, morph_to_css_.width, e);
+    const float cur_h = lerpf(morph_from_css_.height, morph_to_css_.height, e);
+    morph_cur_css_ = RectF{ cur_x, cur_y, cur_w, cur_h };
+
+    const float dpr = std::max(1.0f, placement_.dpr);
+    const float sx = std::max(0.05f, cur_w / std::max(1.0f, morph_to_css_.width));
+    const float sy = std::max(0.05f, cur_h / std::max(1.0f, morph_to_css_.height));
+
+    root_visual_.CenterPoint(wfn::float3{ 0.0f, 0.0f, 0.0f });
+    root_visual_.Scale(wfn::float3{ sx, sy, 1.0f });
+    root_visual_.Offset(wfn::float3{
+        (cur_x - morph_union_css_.x) * dpr,
+        (cur_y - morph_union_css_.y) * dpr,
+        0.0f
+    });
+    root_visual_.Opacity(1.0f);
+
+    if (content_visual_) {
+        if (morph_fade_content_) {
+            float cf = std::clamp((raw_t - 0.08f) / 0.52f, 0.25f, 1.0f);
+            content_visual_.Opacity(cf);
+        } else {
+            content_visual_.Opacity(1.0f);
+        }
+    }
+
+    if (raw_t >= 1.0f) {
+        finish_morph();
+    }
+}
+
+void NativeFlyoutWindow::finish_morph() {
+    morph_active_ = false;
+    if (hwnd_ && !animating_) {
+        KillTimer(hwnd_, kAnimTimerId);
+    }
+    if (hwnd_) {
+        SetWindowPos(
+            hwnd_, HWND_TOPMOST,
+            placement_.phys_x, placement_.phys_y,
+            placement_.phys_w, placement_.phys_h,
+            SWP_NOACTIVATE
+        );
+    }
+    if (root_visual_) {
+        root_visual_.CenterPoint(wfn::float3{ 0.0f, 0.0f, 0.0f });
+        root_visual_.Scale(wfn::float3{ 1.0f, 1.0f, 1.0f });
+        root_visual_.Offset(wfn::float3{ 0.0f, 0.0f, 0.0f });
+        root_visual_.Opacity(1.0f);
+    }
+    if (content_visual_) {
+        content_visual_.Opacity(1.0f);
+    }
+}
+
+void NativeFlyoutWindow::client_to_content_css(LPARAM lp, float& out_x, float& out_y) const {
+    const float dpr = std::max(1.0f, placement_.dpr);
+    out_x = static_cast<float>(static_cast<short>(LOWORD(lp))) / dpr;
+    out_y = static_cast<float>(static_cast<short>(HIWORD(lp))) / dpr;
+    if (morph_active_) {
+        const float sx = std::max(0.05f, morph_cur_css_.width / std::max(1.0f, morph_to_css_.width));
+        const float sy = std::max(0.05f, morph_cur_css_.height / std::max(1.0f, morph_to_css_.height));
+        out_x = (out_x - (morph_cur_css_.x - morph_union_css_.x)) / sx;
+        out_y = (out_y - (morph_cur_css_.y - morph_union_css_.y)) / sy;
+    }
 }
 
 void NativeFlyoutWindow::apply_anim_frame() {
@@ -1408,7 +1687,11 @@ void NativeFlyoutWindow::update_hover(float css_x, float css_y) {
     std::string next = (idx >= 0) ? controls_[static_cast<size_t>(idx)].id : std::string();
     if (next != hovered_id_) {
         hovered_id_ = next;
-        if (active_target_ == FlyoutTarget::Search && next.rfind("search_res_", 0) == 0) {
+        // Only auto-preview hovered results in split-pane styles; Spotlight/Compact put action buttons in a bottom footer
+        // where crossing lower rows on the way down would hijack selected_index before clicking Open/Folder/Admin.
+        const bool has_side_preview = (cfg_.search_flyout_style == SearchFlyoutStyle::Panel
+            || cfg_.search_flyout_style == SearchFlyoutStyle::SpotlightSplit);
+        if (active_target_ == FlyoutTarget::Search && has_side_preview && next.rfind("search_res_", 0) == 0) {
             try {
                 search_state_.selected_index = std::stoi(next.substr(11));
             } catch (...) {
@@ -1438,9 +1721,15 @@ LRESULT CALLBACK NativeFlyoutWindow::wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LP
 LRESULT NativeFlyoutWindow::handle_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
         case WM_TIMER:
-            if (wp == kAnimTimerId && animating_) {
-                apply_anim_frame();
-                return 0;
+            if (wp == kAnimTimerId) {
+                if (morph_active_) {
+                    apply_morph_frame();
+                    return 0;
+                }
+                if (animating_) {
+                    apply_anim_frame();
+                    return 0;
+                }
             }
             if (wp == kBackdropRefreshTimerId && visible_ && !closing_ && glass_pal_.use_native_blur) {
                 blur_phase_ = 1 - blur_phase_;
@@ -1462,6 +1751,13 @@ LRESULT NativeFlyoutWindow::handle_message(HWND hwnd, UINT msg, WPARAM wp, LPARA
                     && canonicalize_catalog_module_id(active_module_id_) == "hitung_mundur"
                     && popover_state_.countdown_editing_title) {
                     popover_state_.countdown_caret_visible = !popover_state_.countdown_caret_visible;
+                    render_content();
+                    return 0;
+                }
+                if (active_target_ == FlyoutTarget::CatalogModule
+                    && canonicalize_catalog_module_id(active_module_id_) == "jadwal_kelas"
+                    && popover_state_.class_adding) {
+                    popover_state_.class_caret_visible = !popover_state_.class_caret_visible;
                     render_content();
                     return 0;
                 }
@@ -1523,18 +1819,22 @@ LRESULT NativeFlyoutWindow::handle_message(HWND hwnd, UINT msg, WPARAM wp, LPARA
                 }
             } else if (active_target_ == FlyoutTarget::Search) {
                 if (ch == 0x08) {
+                    search_state_.ctx_menu.visible = false;
                     pop_utf8_codepoint(search_state_.query);
                     search_state_.selected_index = 0;
                     search_state_.caret_visible = true;
                     scroll_y_ = 0.0f;
+                    sync_dynamic_flyout_size();
                     render_content();
                     return 0;
                 }
                 if (ch >= 0x20 && ch != 0x7F && search_state_.query.size() < 120) {
+                    search_state_.ctx_menu.visible = false;
                     search_state_.query += utf16_char_to_utf8(ch);
                     search_state_.selected_index = 0;
                     search_state_.caret_visible = true;
                     scroll_y_ = 0.0f;
+                    sync_dynamic_flyout_size();
                     render_content();
                     return 0;
                 }
@@ -1589,6 +1889,45 @@ LRESULT NativeFlyoutWindow::handle_message(HWND hwnd, UINT msg, WPARAM wp, LPARA
                     ModuleSnapshot cs = popover_build_countdown_snapshot(popover_state_);
                     popover_state_.live_snapshots["hitung_mundur"] = cs;
                     if (on_snapshot_) on_snapshot_(cs);
+                    render_content();
+                    return 0;
+                }
+            } else if (active_target_ == FlyoutTarget::CatalogModule
+                && canonicalize_catalog_module_id(active_module_id_) == "jadwal_kelas"
+                && popover_state_.class_adding) {
+                std::string* target_field = &popover_state_.class_input_subject;
+                size_t max_len = 40;
+                if (popover_state_.class_active_field == 1) {
+                    target_field = &popover_state_.class_input_time;
+                    max_len = 22;
+                } else if (popover_state_.class_active_field == 2) {
+                    target_field = &popover_state_.class_input_room;
+                    max_len = 22;
+                }
+                if (ch == '\r') {
+                    if (popover_state_.class_active_field < 2) {
+                        ++popover_state_.class_active_field;
+                        popover_state_.class_caret_visible = true;
+                        render_content();
+                    } else if (popover_commit_class_input(popover_state_)) {
+                        ModuleSnapshot cs = popover_build_class_schedule_snapshot(popover_state_);
+                        popover_state_.live_snapshots["jadwal_kelas"] = cs;
+                        if (on_snapshot_) on_snapshot_(cs);
+                        if (on_close_) on_close_();
+                        sync_dynamic_flyout_size();
+                        render_content();
+                    } else {
+                        render_content();
+                    }
+                    return 0;
+                } else if (ch == 0x08) {
+                    pop_utf8_codepoint(*target_field);
+                    popover_state_.class_caret_visible = true;
+                    render_content();
+                    return 0;
+                } else if (ch >= 0x20 && ch != 0x7F && target_field->size() < max_len) {
+                    *target_field += utf16_char_to_utf8(ch);
+                    popover_state_.class_caret_visible = true;
                     render_content();
                     return 0;
                 }
@@ -1654,6 +1993,14 @@ LRESULT NativeFlyoutWindow::handle_message(HWND hwnd, UINT msg, WPARAM wp, LPARA
                     render_content();
                     return 0;
                 }
+                if (active_target_ == FlyoutTarget::CatalogModule
+                    && canonicalize_catalog_module_id(active_module_id_) == "jadwal_kelas"
+                    && popover_state_.class_adding) {
+                    popover_state_.class_adding = false;
+                    sync_dynamic_flyout_size();
+                    render_content();
+                    return 0;
+                }
                 if (active_target_ == FlyoutTarget::Start && start_state_.show_power_menu) {
                     start_state_.show_power_menu = false;
                     start_state_.confirm_power.clear();
@@ -1661,6 +2008,41 @@ LRESULT NativeFlyoutWindow::handle_message(HWND hwnd, UINT msg, WPARAM wp, LPARA
                     return 0;
                 }
                 close(true);
+                return 0;
+            }
+            if (wp == VK_TAB
+                && active_target_ == FlyoutTarget::CatalogModule
+                && canonicalize_catalog_module_id(active_module_id_) == "jadwal_kelas"
+                && popover_state_.class_adding) {
+                bool shift = ((GetKeyState(VK_SHIFT) & 0x8000) != 0);
+                popover_state_.class_active_field = (popover_state_.class_active_field + (shift ? 2 : 1)) % 3;
+                popover_state_.class_caret_visible = true;
+                render_content();
+                return 0;
+            }
+            if (active_target_ == FlyoutTarget::CatalogModule
+                && canonicalize_catalog_module_id(active_module_id_) == "jadwal_kelas"
+                && popover_state_.class_adding
+                && ((GetKeyState(VK_CONTROL) & 0x8000) != 0) && wp == 'V') {
+                std::string clip = read_clipboard_utf8(hwnd);
+                for (char& c : clip) {
+                    if (c == '\r' || c == '\n' || c == '\t') c = ' ';
+                }
+                if (!clip.empty()) {
+                    std::string* field = &popover_state_.class_input_subject;
+                    size_t max_len = 40;
+                    if (popover_state_.class_active_field == 1) {
+                        field = &popover_state_.class_input_time;
+                        max_len = 22;
+                    } else if (popover_state_.class_active_field == 2) {
+                        field = &popover_state_.class_input_room;
+                        max_len = 22;
+                    }
+                    *field += clip;
+                    truncate_utf8_bytes(*field, max_len);
+                    popover_state_.class_caret_visible = true;
+                    render_content();
+                }
                 return 0;
             }
             if (active_target_ == FlyoutTarget::Start) {
@@ -1678,41 +2060,55 @@ LRESULT NativeFlyoutWindow::handle_message(HWND hwnd, UINT msg, WPARAM wp, LPARA
                 if (ctrl && wp == 'V') {
                     std::string clip = read_clipboard_utf8(hwnd);
                     if (!clip.empty()) {
+                        search_state_.ctx_menu.visible = false;
                         search_state_.query += clip;
                         truncate_utf8_bytes(search_state_.query, 120);
                         search_state_.selected_index = 0;
                         search_state_.caret_visible = true;
                         scroll_y_ = 0.0f;
+                        sync_dynamic_flyout_size();
                         render_content();
                     }
                     return 0;
                 }
                 if (wp == VK_DOWN || wp == VK_UP) {
+                    if (search_state_.query.empty() && search_state_.active_tab == "all") {
+                        return 0;
+                    }
+                    search_state_.ctx_menu.visible = false;
                     auto res = build_search_results(search_state_);
                     if (!res.empty()) {
                         int n = static_cast<int>(res.size());
                         if (wp == VK_DOWN) search_state_.selected_index = (search_state_.selected_index + 1) % n;
                         else search_state_.selected_index = (search_state_.selected_index - 1 + n) % n;
                         // Keep selected row visible inside the search list scroll viewport
-                        const float row_h = 48.0f;
+                        const float row_h = (cfg_.search_flyout_style == SearchFlyoutStyle::Panel) ? 50.0f : 48.0f;
+                        const float row_gap = 6.0f;
                         const bool show_sections = (search_state_.active_tab == "all");
-                        float item_top = 2.0f;
+                        float item_top = 4.0f;
                         std::string prev_kind;
                         for (int i = 0; i <= search_state_.selected_index; ++i) {
                             const auto& e = res[static_cast<size_t>(i)];
                             if (show_sections && e.kind != prev_kind) {
-                                if (!prev_kind.empty()) item_top += 8.0f;
-                                item_top += 22.0f;
+                                if (!prev_kind.empty()) item_top += 10.0f;
+                                item_top += 24.0f;
                                 prev_kind = e.kind;
                             }
                             if (i < search_state_.selected_index) {
-                                item_top += row_h + 4.0f;
+                                item_top += row_h + row_gap;
                             }
                         }
-                        const float view_h = std::max(80.0f, placement_.log_h - 120.0f);
-                        const float item_bot = item_top + row_h + 4.0f;
-                        if (item_top < scroll_y_) {
-                            scroll_y_ = std::max(0.0f, item_top - 2.0f);
+                        const float chrome_h = (cfg_.search_flyout_style == SearchFlyoutStyle::Spotlight)
+                            ? 174.0f
+                            : (cfg_.search_flyout_style == SearchFlyoutStyle::Compact
+                                ? 170.0f
+                                : (cfg_.search_flyout_style == SearchFlyoutStyle::SpotlightSplit ? 138.0f : 142.0f));
+                        const float view_h = std::max(80.0f, placement_.log_h - chrome_h);
+                        const float item_bot = item_top + row_h + row_gap;
+                        if (search_state_.selected_index == 0) {
+                            scroll_y_ = 0.0f;
+                        } else if (item_top < scroll_y_) {
+                            scroll_y_ = std::max(0.0f, item_top - 4.0f);
                         } else if (item_bot > scroll_y_ + view_h) {
                             scroll_y_ = std::max(0.0f, item_bot - view_h);
                         }
@@ -1731,21 +2127,21 @@ LRESULT NativeFlyoutWindow::handle_message(HWND hwnd, UINT msg, WPARAM wp, LPARA
                 if (wp == VK_RIGHT || wp == VK_UP) {
                     volume_state_.master_volume = std::clamp(volume_state_.master_volume + 0.05f, 0.0f, 1.0f);
                     volume_state_.master_muted = false;
-                    set_live_windows_master_volume_standalone(volume_state_.master_volume, false, false);
+                    if (!piped_mode_) set_live_windows_master_volume_standalone(volume_state_.master_volume, false, false);
                     if (on_action_) on_action_({ "volume", "set_master_volume", "", "", volume_state_.master_volume, false, 0, 0 });
                     render_content();
                     return 0;
                 }
                 if (wp == VK_LEFT || wp == VK_DOWN) {
                     volume_state_.master_volume = std::clamp(volume_state_.master_volume - 0.05f, 0.0f, 1.0f);
-                    set_live_windows_master_volume_standalone(volume_state_.master_volume, false, false);
+                    if (!piped_mode_) set_live_windows_master_volume_standalone(volume_state_.master_volume, false, false);
                     if (on_action_) on_action_({ "volume", "set_master_volume", "", "", volume_state_.master_volume, false, 0, 0 });
                     render_content();
                     return 0;
                 }
                 if (wp == 'M') {
                     volume_state_.master_muted = !volume_state_.master_muted;
-                    set_live_windows_master_volume_standalone(volume_state_.master_volume, true, volume_state_.master_muted);
+                    if (!piped_mode_) set_live_windows_master_volume_standalone(volume_state_.master_volume, true, volume_state_.master_muted);
                     if (on_action_) on_action_({ "volume", "set_master_mute", "", "", 0.0, volume_state_.master_muted, 0, 0 });
                     render_content();
                     return 0;
@@ -1779,10 +2175,12 @@ LRESULT NativeFlyoutWindow::handle_message(HWND hwnd, UINT msg, WPARAM wp, LPARA
             break;
 
         case WM_MOUSEMOVE: {
-            float mx = static_cast<float>(static_cast<short>(LOWORD(lp))) / placement_.dpr;
-            float my = static_cast<float>(static_cast<short>(HIWORD(lp))) / placement_.dpr;
+            float mx = 0.0f, my = 0.0f;
+            client_to_content_css(lp, mx, my);
             if (!dragging_slider_id_.empty() && dragging_slider_cb_) {
-                float norm = std::clamp((mx - dragging_slider_rect_.x) / std::max(1.0f, dragging_slider_rect_.width), 0.0f, 1.0f);
+                float norm = dragging_slider_vertical_
+                    ? std::clamp(1.0f - (my - dragging_slider_rect_.y) / std::max(1.0f, dragging_slider_rect_.height), 0.0f, 1.0f)
+                    : std::clamp((mx - dragging_slider_rect_.x) / std::max(1.0f, dragging_slider_rect_.width), 0.0f, 1.0f);
                 dragging_slider_cb_(norm);
                 render_content();
                 return 0;
@@ -1801,8 +2199,8 @@ LRESULT NativeFlyoutWindow::handle_message(HWND hwnd, UINT msg, WPARAM wp, LPARA
             return 0;
 
         case WM_LBUTTONDOWN: {
-            float mx = static_cast<float>(static_cast<short>(LOWORD(lp))) / placement_.dpr;
-            float my = static_cast<float>(static_cast<short>(HIWORD(lp))) / placement_.dpr;
+            float mx = 0.0f, my = 0.0f;
+            client_to_content_css(lp, mx, my);
             int idx = hit_test_control(mx, my);
             if (idx >= 0) {
                 const auto& ctrl = controls_[static_cast<size_t>(idx)];
@@ -1810,9 +2208,12 @@ LRESULT NativeFlyoutWindow::handle_message(HWND hwnd, UINT msg, WPARAM wp, LPARA
                 if (ctrl.is_slider && ctrl.on_drag) {
                     dragging_slider_id_ = ctrl.id;
                     dragging_slider_rect_ = ctrl.rect;
+                    dragging_slider_vertical_ = ctrl.is_vertical_slider;
                     dragging_slider_cb_ = ctrl.on_drag;
                     SetCapture(hwnd);
-                    float norm = std::clamp((mx - ctrl.rect.x) / std::max(1.0f, ctrl.rect.width), 0.0f, 1.0f);
+                    float norm = ctrl.is_vertical_slider
+                        ? std::clamp(1.0f - (my - ctrl.rect.y) / std::max(1.0f, ctrl.rect.height), 0.0f, 1.0f)
+                        : std::clamp((mx - ctrl.rect.x) / std::max(1.0f, ctrl.rect.width), 0.0f, 1.0f);
                     dragging_slider_cb_(norm);
                 }
                 render_content();
@@ -1836,8 +2237,8 @@ LRESULT NativeFlyoutWindow::handle_message(HWND hwnd, UINT msg, WPARAM wp, LPARA
             return 0;
 
         case WM_LBUTTONUP: {
-            float mx = static_cast<float>(static_cast<short>(LOWORD(lp))) / placement_.dpr;
-            float my = static_cast<float>(static_cast<short>(HIWORD(lp))) / placement_.dpr;
+            float mx = 0.0f, my = 0.0f;
+            client_to_content_css(lp, mx, my);
             if (!dragging_slider_id_.empty()) {
                 dragging_slider_id_.clear();
                 dragging_slider_cb_ = nullptr;
@@ -1861,8 +2262,8 @@ LRESULT NativeFlyoutWindow::handle_message(HWND hwnd, UINT msg, WPARAM wp, LPARA
         }
 
         case WM_RBUTTONUP: {
-            float mx = static_cast<float>(static_cast<short>(LOWORD(lp))) / placement_.dpr;
-            float my = static_cast<float>(static_cast<short>(HIWORD(lp))) / placement_.dpr;
+            float mx = 0.0f, my = 0.0f;
+            client_to_content_css(lp, mx, my);
             int idx = hit_test_control(mx, my);
             if (idx >= 0 && controls_[static_cast<size_t>(idx)].on_right_click) {
                 auto cb = controls_[static_cast<size_t>(idx)].on_right_click;
@@ -1905,6 +2306,13 @@ LRESULT NativeFlyoutWindow::handle_message(HWND hwnd, UINT msg, WPARAM wp, LPARA
                     }
                 }
                 sync_dynamic_flyout_size();
+                render_content();
+                return 0;
+            }
+            if (active_target_ == FlyoutTarget::CatalogModule
+                && canonicalize_catalog_module_id(active_module_id_) == "jadwal_kelas"
+                && delta != 0) {
+                popover_state_.class_scroll = std::max(0, popover_state_.class_scroll + (delta < 0 ? 1 : -1));
                 render_content();
                 return 0;
             }

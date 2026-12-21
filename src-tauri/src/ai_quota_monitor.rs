@@ -1395,33 +1395,48 @@ pub fn uninstall_hook_internal(provider: &str) -> Result<AiQuotaSnapshot, String
 }
 
 #[tauri::command]
-pub fn get_ai_quota_snapshot(force_refresh: Option<bool>) -> AiQuotaSnapshot {
-    get_ai_quota_snapshot_internal(force_refresh.unwrap_or(false))
+pub async fn get_ai_quota_snapshot(force_refresh: Option<bool>) -> AiQuotaSnapshot {
+    let force = force_refresh.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || get_ai_quota_snapshot_internal(force))
+        .await
+        .unwrap_or_else(|_| get_ai_quota_snapshot_internal(false))
 }
 
 #[tauri::command]
-pub fn install_ai_quota_hook(provider: String) -> Result<AiQuotaSnapshot, String> {
-    let snap = install_hook_internal(&provider)?;
-    crate::taskbar_sidecar_modules::merge_and_push_module_snapshots(&[
-        build_taskbar_module_snapshot(false),
-    ]);
-    Ok(snap)
+pub async fn install_ai_quota_hook(provider: String) -> Result<AiQuotaSnapshot, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let snap = install_hook_internal(&provider)?;
+        crate::taskbar_sidecar_modules::merge_and_push_module_snapshots(&[
+            build_taskbar_module_snapshot(false),
+        ]);
+        Ok(snap)
+    })
+    .await
+    .map_err(|e| format!("Hook install task failed: {e}"))?
 }
 
 #[tauri::command]
-pub fn uninstall_ai_quota_hook(provider: String) -> Result<AiQuotaSnapshot, String> {
-    let snap = uninstall_hook_internal(&provider)?;
-    crate::taskbar_sidecar_modules::merge_and_push_module_snapshots(&[
-        build_taskbar_module_snapshot(false),
-    ]);
-    Ok(snap)
+pub async fn uninstall_ai_quota_hook(provider: String) -> Result<AiQuotaSnapshot, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let snap = uninstall_hook_internal(&provider)?;
+        crate::taskbar_sidecar_modules::merge_and_push_module_snapshots(&[
+            build_taskbar_module_snapshot(false),
+        ]);
+        Ok(snap)
+    })
+    .await
+    .map_err(|e| format!("Hook uninstall task failed: {e}"))?
 }
 
 #[tauri::command]
-pub fn set_ai_quota_provider_visible(provider: String, enabled: bool) -> AiQuotaSnapshot {
-    let snap = set_provider_visible_internal(&provider, enabled);
-    let mod_snap = build_taskbar_module_snapshot(false);
-    crate::taskbar_sidecar_modules::merge_and_push_module_snapshots(&[mod_snap]);
-    crate::taskbar_sidecar::send_flyout_data("module:kuota_ai", &json!({ "aiQuota": snap }));
-    snap
+pub async fn set_ai_quota_provider_visible(provider: String, enabled: bool) -> AiQuotaSnapshot {
+    tauri::async_runtime::spawn_blocking(move || {
+        let snap = set_provider_visible_internal(&provider, enabled);
+        let mod_snap = build_taskbar_module_snapshot(false);
+        crate::taskbar_sidecar_modules::merge_and_push_module_snapshots(&[mod_snap]);
+        crate::taskbar_sidecar::send_flyout_data("module:kuota_ai", &json!({ "aiQuota": snap }));
+        snap
+    })
+    .await
+    .unwrap_or_else(|_| get_ai_quota_snapshot_internal(false))
 }

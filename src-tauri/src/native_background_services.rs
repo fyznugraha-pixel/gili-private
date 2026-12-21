@@ -1095,6 +1095,10 @@ fn sync_prayer_and_check_alerts(
         ]
     })]);
 
+    if !crate::native_settings_sync::is_notch_tab_enabled("prayer_reminder") {
+        return;
+    }
+
     let all_rem_enabled = pr_store
         .get("allRemindersEnabled")
         .and_then(|v| v.as_bool())

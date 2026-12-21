@@ -2042,12 +2042,12 @@ pub fn toggle_navbar(app: tauri::AppHandle, enabled: bool) {
     } else {
         hide_navbar_window(&app);
         if crate::taskbar_sidecar::is_cpp_sidecar_mode() {
-            if let Some(mut cfg) = crate::native_settings_sync::get_setting("opt_navbar_config") {
-                if let Some(obj) = cfg.as_object_mut() {
-                    obj.insert("enabled".to_string(), serde_json::json!(false));
-                }
-                crate::taskbar_sidecar::push_taskbar_sidecar_config(cfg);
+            let mut cfg = crate::native_settings_sync::get_setting("opt_navbar_config")
+                .unwrap_or_else(|| serde_json::json!({}));
+            if let Some(obj) = cfg.as_object_mut() {
+                obj.insert("enabled".to_string(), serde_json::json!(false));
             }
+            crate::taskbar_sidecar::push_taskbar_sidecar_config(cfg);
         }
         crate::taskbar_manager::set_taskbar_visible(true);
     }
@@ -2708,8 +2708,12 @@ pub fn get_desktop_luminance(window: tauri::WebviewWindow) -> f32 {
 }
 
 #[tauri::command]
-pub fn capture_window_thumbnail(hwnd: isize) -> Result<String, String> {
-    crate::window_preview::capture_window_thumbnail(hwnd)
+pub async fn capture_window_thumbnail(hwnd: isize) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::window_preview::capture_window_thumbnail(hwnd)
+    })
+    .await
+    .map_err(|e| format!("Thumbnail capture task failed: {e}"))?
 }
 
 #[tauri::command]

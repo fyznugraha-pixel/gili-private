@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <unordered_map>
 #include <vector>
 
@@ -256,34 +257,52 @@ void NotchSmtcMonitor::worker_loop() {
     std::string last_raw_artist;
     SmtcMediaSnapshot prev_sent{};
 
-    std::mutex art_async_mu;
-    std::unordered_map<std::string, std::string> art_async_results;
-    std::unordered_map<std::string, bool> art_async_inflight;
-    std::string art_pending_key, art_pending_title, art_pending_artist;
-    bool art_has_pending = false;
-    HANDLE art_wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    std::thread art_thread([&]() {
-        while (!stop_flag_.load(std::memory_order_acquire)) {
-            if (art_wake) WaitForSingleObject(art_wake, INFINITE);
-            if (stop_flag_.load(std::memory_order_acquire)) break;
+    struct ArtShared {
+        std::atomic<bool> stop{ false };
+        std::mutex mu;
+        std::unordered_map<std::string, std::string> results;
+        std::unordered_map<std::string, bool> inflight;
+        std::string pending_key, pending_title, pending_artist;
+        bool has_pending = false;
+        HANDLE wake = nullptr;
+        HANDLE done = nullptr;
+        HANDLE parent_wake = nullptr;
+        std::mutex parent_wake_mu;
+        ~ArtShared() {
+            if (wake) CloseHandle(wake);
+            if (done) CloseHandle(done);
+        }
+    };
+    auto art_shared = std::make_shared<ArtShared>();
+    art_shared->wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    art_shared->done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    art_shared->parent_wake = wake_event_;
+
+    std::thread art_thread([art_shared]() {
+        while (!art_shared->stop.load(std::memory_order_acquire)) {
+            if (art_shared->wake) WaitForSingleObject(art_shared->wake, INFINITE);
+            if (art_shared->stop.load(std::memory_order_acquire)) break;
             std::string k, t, a;
             {
-                std::lock_guard<std::mutex> lk(art_async_mu);
-                if (!art_has_pending) continue;
-                k = std::move(art_pending_key);
-                t = std::move(art_pending_title);
-                a = std::move(art_pending_artist);
-                art_has_pending = false;
+                std::lock_guard<std::mutex> lk(art_shared->mu);
+                if (!art_shared->has_pending) continue;
+                k = std::move(art_shared->pending_key);
+                t = std::move(art_shared->pending_title);
+                a = std::move(art_shared->pending_artist);
+                art_shared->has_pending = false;
             }
-            std::string url = fetch_studio_artwork_data_url(t, a, stop_flag_);
+            std::string url = fetch_studio_artwork_data_url(t, a, art_shared->stop);
+            if (art_shared->stop.load(std::memory_order_acquire)) break;
             {
-                std::lock_guard<std::mutex> lk(art_async_mu);
-                art_async_inflight.erase(k);
-                art_async_results[k] = std::move(url);
-                if (art_async_results.size() > 32) art_async_results.clear();
+                std::lock_guard<std::mutex> lk(art_shared->mu);
+                art_shared->inflight.erase(k);
+                art_shared->results[k] = std::move(url);
+                if (art_shared->results.size() > 32) art_shared->results.clear();
             }
-            if (wake_event_) SetEvent(wake_event_);
+            std::lock_guard<std::mutex> pw(art_shared->parent_wake_mu);
+            if (art_shared->parent_wake) SetEvent(art_shared->parent_wake);
         }
+        if (art_shared->done) SetEvent(art_shared->done);
     });
 
     while (!stop_flag_.load(std::memory_order_acquire)) {
@@ -411,8 +430,8 @@ void NotchSmtcMonitor::worker_loop() {
                                 }
                             }
                             if (cached_art_url.empty()) {
-                                std::lock_guard<std::mutex> lk(art_async_mu);
-                                if (auto it = art_async_results.find(art_key); it != art_async_results.end() && !it->second.empty()) {
+                                std::lock_guard<std::mutex> lk(art_shared->mu);
+                                if (auto it = art_shared->results.find(art_key); it != art_shared->results.end() && !it->second.empty()) {
                                     cached_art_url = it->second;
                                     if (art_cache.size() >= 32) art_cache.clear();
                                     art_cache[art_key] = cached_art_url;
@@ -429,14 +448,14 @@ void NotchSmtcMonitor::worker_loop() {
                                     // Give SMTC 1 extra poll (~400ms) for delayed thumbnails, then fetch studio art asynchronously
                                     if (art_empty_polls >= 2 && !studio_lookup_tried) {
                                         studio_lookup_tried = true;
-                                        std::lock_guard<std::mutex> lk(art_async_mu);
-                                        if (!art_async_inflight[art_key]) {
-                                            art_async_inflight[art_key] = true;
-                                            art_pending_key = art_key;
-                                            art_pending_title = next.title;
-                                            art_pending_artist = next.artist;
-                                            art_has_pending = true;
-                                            if (art_wake) SetEvent(art_wake);
+                                        std::lock_guard<std::mutex> lk(art_shared->mu);
+                                        if (!art_shared->inflight[art_key]) {
+                                            art_shared->inflight[art_key] = true;
+                                            art_shared->pending_key = art_key;
+                                            art_shared->pending_title = next.title;
+                                            art_shared->pending_artist = next.artist;
+                                            art_shared->has_pending = true;
+                                            if (art_shared->wake) SetEvent(art_shared->wake);
                                         }
                                     }
                                 }
@@ -478,9 +497,20 @@ void NotchSmtcMonitor::worker_loop() {
         }
     }
 
-    if (art_wake) SetEvent(art_wake);
-    if (art_thread.joinable()) art_thread.join();
-    if (art_wake) CloseHandle(art_wake);
+    art_shared->stop.store(true, std::memory_order_release);
+    {
+        std::lock_guard<std::mutex> pw(art_shared->parent_wake_mu);
+        art_shared->parent_wake = nullptr;
+    }
+    if (art_shared->wake) SetEvent(art_shared->wake);
+    if (art_thread.joinable()) {
+        // Bound wait so an in-flight synchronous WinHTTP artwork fetch can never freeze Quit for 15-30s
+        if (art_shared->done && WaitForSingleObject(art_shared->done, 150) == WAIT_OBJECT_0) {
+            art_thread.join();
+        } else {
+            art_thread.detach();
+        }
+    }
 
     winrt::uninit_apartment();
 }

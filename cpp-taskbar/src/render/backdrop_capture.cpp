@@ -1,12 +1,67 @@
 #include "render/backdrop_capture.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
+#include <mutex>
 
 namespace gili {
 
+struct SharedDxgiOutput {
+    ID3D11Device* device = nullptr;
+    RectI output_bounds{};
+    winrt::com_ptr<IDXGIOutputDuplication> duplication;
+    winrt::com_ptr<ID3D11Texture2D> desktop_tex;
+    int desktop_w = 0;
+    int desktop_h = 0;
+    DXGI_FORMAT desktop_fmt = DXGI_FORMAT_UNKNOWN;
+    bool has_desktop_frame = false;
+    uint64_t frame_seq = 0;
+    std::vector<RECT> last_dirty_rects;
+    bool last_had_move_rects = false;
+    bool dead = false;
+};
+
 namespace {
+
+std::mutex g_dxgi_pool_mu;
+std::vector<std::weak_ptr<SharedDxgiOutput>> g_dxgi_pool;
+std::atomic<ULONGLONG> g_dxgi_cooldown_until_ms{ 0 };
+
+void bump_dxgi_cooldown(UINT cooldown_ms) {
+    if (cooldown_ms == 0) return;
+    const ULONGLONG target = GetTickCount64() + static_cast<ULONGLONG>(cooldown_ms);
+    ULONGLONG cur = g_dxgi_cooldown_until_ms.load(std::memory_order_acquire);
+    while (cur < target && !g_dxgi_cooldown_until_ms.compare_exchange_weak(cur, target, std::memory_order_acq_rel)) {
+    }
+}
+
+std::shared_ptr<SharedDxgiOutput> find_shared_dxgi(ID3D11Device* dev, const RectI& bounds) {
+    std::lock_guard<std::mutex> lk(g_dxgi_pool_mu);
+    std::shared_ptr<SharedDxgiOutput> found;
+    for (auto it = g_dxgi_pool.begin(); it != g_dxgi_pool.end();) {
+        auto sp = it->lock();
+        if (!sp || sp->dead || !sp->duplication) {
+            it = g_dxgi_pool.erase(it);
+            continue;
+        }
+        if (!found && sp->device == dev
+            && sp->output_bounds.left == bounds.left
+            && sp->output_bounds.top == bounds.top
+            && sp->output_bounds.right == bounds.right
+            && sp->output_bounds.bottom == bounds.bottom) {
+            found = sp;
+        }
+        ++it;
+    }
+    return found;
+}
+
+void register_shared_dxgi(const std::shared_ptr<SharedDxgiOutput>& sp) {
+    std::lock_guard<std::mutex> lk(g_dxgi_pool_mu);
+    g_dxgi_pool.push_back(sp);
+}
 
 uint64_t fast_bgra_hash(const uint8_t* bgra, int width, int height) {
     uint64_t h = 14695981039346656037ULL;
@@ -27,13 +82,65 @@ uint64_t fast_bgra_hash(const uint8_t* bgra, int width, int height) {
 
 } // namespace
 
+void BackdropCapture::invalidate_all_shared_dxgi(UINT cooldown_ms) {
+    bump_dxgi_cooldown(cooldown_ms);
+    std::vector<std::shared_ptr<SharedDxgiOutput>> to_release;
+    {
+        std::lock_guard<std::mutex> lk(g_dxgi_pool_mu);
+        for (auto& wp : g_dxgi_pool) {
+            if (auto sp = wp.lock()) {
+                sp->dead = true;
+                to_release.push_back(std::move(sp));
+            }
+        }
+        g_dxgi_pool.clear();
+    }
+    for (auto& sp : to_release) {
+        sp->duplication = nullptr;
+        sp->desktop_tex = nullptr;
+        sp->has_desktop_frame = false;
+    }
+}
+
+bool BackdropCapture::is_dxgi_in_cooldown() {
+    const ULONGLONG until = g_dxgi_cooldown_until_ms.load(std::memory_order_acquire);
+    return until != 0 && GetTickCount64() < until;
+}
+
 BackdropCapture::~BackdropCapture() {
     shutdown();
 }
 
-bool BackdropCapture::initialize(ID3D11Device* d3d_device, const RectI& monitor_bounds) {
-    shutdown();
-    if (!d3d_device) return false;
+bool BackdropCapture::is_ready() const {
+    if (shared_dupl_) {
+        return !shared_dupl_->dead && shared_dupl_->duplication != nullptr;
+    }
+    return gdi_fallback_ready_;
+}
+
+bool BackdropCapture::is_using_gdi_fallback() const {
+    return shared_dupl_ == nullptr && gdi_fallback_ready_;
+}
+
+bool BackdropCapture::try_init_dxgi(
+    ID3D11Device* d3d_device,
+    const RectI& monitor_bounds,
+    bool& out_can_fallback,
+    bool& out_transient
+) {
+    out_can_fallback = false;
+    out_transient = false;
+    if (!d3d_device || is_dxgi_in_cooldown()) return false;
+
+    // Share one IDXGIOutputDuplication per (device, monitor) so Taskbar and Notch both get
+    // zero-copy GPU desktop frames instead of the second caller failing DuplicateOutput into GDI fallback.
+    if (auto existing = find_shared_dxgi(d3d_device, monitor_bounds)) {
+        shared_dupl_ = std::move(existing);
+        output_bounds_ = shared_dupl_->output_bounds;
+        last_seen_seq_ = 0;
+        last_hr_ = S_OK;
+        return true;
+    }
 
     winrt::com_ptr<IDXGIDevice> dxgi_dev;
     HRESULT hr = d3d_device->QueryInterface(IID_PPV_ARGS(dxgi_dev.put()));
@@ -49,7 +156,30 @@ bool BackdropCapture::initialize(ID3D11Device* d3d_device, const RectI& monitor_
         return false;
     }
 
+    // The adapter owned by the long-lived device belongs to a stale DXGI factory after display hotplug and
+    // does not list newly attached outputs. Re-resolve the same GPU (by LUID) from a fresh factory.
+    {
+        DXGI_ADAPTER_DESC cur_desc{};
+        winrt::com_ptr<IDXGIFactory1> fresh_factory;
+        if (SUCCEEDED(adapter->GetDesc(&cur_desc))
+            && SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(fresh_factory.put()))) && fresh_factory) {
+            for (UINT ai = 0; ; ++ai) {
+                winrt::com_ptr<IDXGIAdapter1> cand;
+                if (fresh_factory->EnumAdapters1(ai, cand.put()) == DXGI_ERROR_NOT_FOUND) break;
+                if (!cand) continue;
+                DXGI_ADAPTER_DESC1 cd{};
+                if (SUCCEEDED(cand->GetDesc1(&cd))
+                    && cd.AdapterLuid.LowPart == cur_desc.AdapterLuid.LowPart
+                    && cd.AdapterLuid.HighPart == cur_desc.AdapterLuid.HighPart) {
+                    adapter = cand.as<IDXGIAdapter>();
+                    break;
+                }
+            }
+        }
+    }
+
     winrt::com_ptr<IDXGIOutput> matched_output;
+    RectI matched_bounds{};
     for (UINT i = 0; ; ++i) {
         winrt::com_ptr<IDXGIOutput> out;
         if (adapter->EnumOutputs(i, out.put()) == DXGI_ERROR_NOT_FOUND) break;
@@ -61,7 +191,7 @@ bool BackdropCapture::initialize(ID3D11Device* d3d_device, const RectI& monitor_
                 && desc.DesktopCoordinates.right == monitor_bounds.right
                 && desc.DesktopCoordinates.bottom == monitor_bounds.bottom) {
                 matched_output = out;
-                output_bounds_ = RectI{
+                matched_bounds = RectI{
                     desc.DesktopCoordinates.left,
                     desc.DesktopCoordinates.top,
                     desc.DesktopCoordinates.right,
@@ -73,11 +203,12 @@ bool BackdropCapture::initialize(ID3D11Device* d3d_device, const RectI& monitor_
     }
 
     // If this monitor is attached to a different GPU adapter (Optimus / multi-GPU),
-    // never duplicate the wrong monitor — fall back cleanly to GDI BitBlt for exact coordinates.
+    // never duplicate the wrong monitor - fall back cleanly to GDI BitBlt for exact coordinates.
     if (!matched_output) {
         last_hr_ = DXGI_ERROR_NOT_FOUND;
-        gdi_fallback_ready_ = true;
-        return true;
+        out_can_fallback = true;
+        out_transient = true;
+        return false;
     }
 
     winrt::com_ptr<IDXGIOutput1> out1;
@@ -87,14 +218,49 @@ bool BackdropCapture::initialize(ID3D11Device* d3d_device, const RectI& monitor_
         return false;
     }
 
-    hr = out1->DuplicateOutput(d3d_device, duplication_.put());
+    winrt::com_ptr<IDXGIOutputDuplication> dupl;
+    hr = out1->DuplicateOutput(d3d_device, dupl.put());
     last_hr_ = hr;
-    if (SUCCEEDED(hr) && duplication_ != nullptr) {
+    if (SUCCEEDED(hr) && dupl != nullptr) {
+        output_bounds_ = matched_bounds;
+        auto sp = std::make_shared<SharedDxgiOutput>();
+        sp->device = d3d_device;
+        sp->output_bounds = output_bounds_;
+        sp->duplication = std::move(dupl);
+        register_shared_dxgi(sp);
+        shared_dupl_ = std::move(sp);
+        last_seen_seq_ = 0;
         return true;
     }
 
-    // Automatic BitBlt strip fallback when DXGI duplication is blocked (e.g. hybrid GPU / E_ACCESSDENIED)
+    out_can_fallback = true;
+    out_transient = (hr == E_ACCESSDENIED || hr == DXGI_ERROR_NOT_CURRENTLY_AVAILABLE
+        || hr == DXGI_ERROR_SESSION_DISCONNECTED || hr == DXGI_ERROR_ACCESS_LOST
+        || hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET);
+    return false;
+}
+
+bool BackdropCapture::initialize(ID3D11Device* d3d_device, const RectI& monitor_bounds) {
+    shutdown();
+    requested_bounds_ = monitor_bounds;
+    dxgi_retry_pending_ = false;
+    dxgi_retry_attempts_ = 0;
+    if (!d3d_device || is_dxgi_in_cooldown()) return false;
+
+    bool can_fallback = false;
+    bool transient = false;
+    if (try_init_dxgi(d3d_device, monitor_bounds, can_fallback, transient)) {
+        return true;
+    }
+    if (!can_fallback) {
+        return false;
+    }
     gdi_fallback_ready_ = true;
+    if (transient) {
+        dxgi_retry_pending_ = true;
+        dxgi_retry_attempts_ = 1;
+        next_dxgi_retry_ms_ = GetTickCount64() + 2000;
+    }
     return true;
 }
 
@@ -202,13 +368,16 @@ void BackdropCapture::shutdown() {
     luma_staging_tex_[1] = nullptr;
     luma_write_idx_ = 0;
     luma_primed_ = false;
-    duplication_ = nullptr;
+    shared_dupl_.reset();
+    last_seen_seq_ = 0;
     crop_screen_x_ = 0;
     crop_screen_y_ = 0;
     crop_w_ = 0;
     crop_h_ = 0;
     crop_fmt_ = DXGI_FORMAT_UNKNOWN;
     has_frame_ = false;
+    dxgi_retry_pending_ = false;
+    dxgi_retry_attempts_ = 0;
 }
 
 bool BackdropCapture::ensure_crop_texture(ID3D11Device* d3d_device, int w, int h, DXGI_FORMAT fmt) {
@@ -261,111 +430,199 @@ bool BackdropCapture::acquire_region(
 ) {
     out_changed = false;
     if (!d3d_device || width_px <= 0 || height_px <= 0) return false;
-    if (!duplication_) {
+    if (shared_dupl_ && (shared_dupl_->dead || !shared_dupl_->duplication
+        || shared_dupl_->device != d3d_device)) {
+        // Another consumer already lost this duplication; drop our reference so the caller re-initializes
+        shutdown();
+        return false;
+    }
+    if (is_dxgi_in_cooldown()) return false;
+    if (!shared_dupl_ && gdi_fallback_ready_ && dxgi_retry_pending_
+        && GetTickCount64() >= next_dxgi_retry_ms_) {
+        // Probe DXGI without tearing down the active GDI DIB so failed retries don't force BitBlt bursts
+        bool can_fallback = false;
+        bool transient = false;
+        if (try_init_dxgi(d3d_device, requested_bounds_, can_fallback, transient)) {
+            free_gdi_dib();
+            gdi_pixels_.clear();
+            gdi_fallback_ready_ = false;
+            has_gdi_frame_ = false;
+            last_gdi_hash_ = 0;
+            dxgi_retry_pending_ = false;
+            dxgi_retry_attempts_ = 0;
+        } else {
+            static constexpr int kMaxDxgiRetries = 4;
+            if (transient && dxgi_retry_attempts_ < kMaxDxgiRetries) {
+                const ULONGLONG delay_ms = 2000ULL << dxgi_retry_attempts_; // 4s, 8s, 16s
+                ++dxgi_retry_attempts_;
+                next_dxgi_retry_ms_ = GetTickCount64() + delay_ms;
+            } else {
+                dxgi_retry_pending_ = false;
+            }
+        }
+    }
+    if (!shared_dupl_) {
         if (gdi_fallback_ready_) {
             return acquire_region_gdi(screen_x, screen_y, width_px, height_px, out_changed);
         }
         return false;
     }
 
-    // First capture waits up to 35ms so initial desktop frame arrives immediately; subsequent polls are non-blocking (0ms)
-    UINT timeout_ms = has_frame_ ? 0u : 35u;
+    // Keep first capture timeout short (8ms) so HDMI mode switches never stall the UI thread
+    UINT timeout_ms = shared_dupl_->has_desktop_frame ? 0u : 8u;
     DXGI_OUTDUPL_FRAME_INFO frame_info{};
     winrt::com_ptr<IDXGIResource> desktop_res;
-    HRESULT hr = duplication_->AcquireNextFrame(timeout_ms, &frame_info, desktop_res.put());
+    HRESULT hr = shared_dupl_->duplication->AcquireNextFrame(timeout_ms, &frame_info, desktop_res.put());
 
-    if (hr == DXGI_ERROR_WAIT_TIMEOUT) {
-        return has_frame_ && crop_srv_ != nullptr;
-    }
-    if (hr == DXGI_ERROR_ACCESS_LOST || hr == DXGI_ERROR_INVALID_CALL) {
+    if (hr == DXGI_ERROR_ACCESS_LOST || hr == DXGI_ERROR_INVALID_CALL
+        || hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET
+        || hr == DXGI_ERROR_SESSION_DISCONNECTED) {
         last_hr_ = hr;
+        shared_dupl_->dead = true;
+        shared_dupl_->duplication = nullptr;
+        shared_dupl_->desktop_tex = nullptr;
+        shared_dupl_->has_desktop_frame = false;
+        bump_dxgi_cooldown(250);
         shutdown();
         return false;
     }
-    if (FAILED(hr) || !desktop_res) {
-        last_hr_ = hr;
-        return has_frame_ && crop_srv_ != nullptr;
-    }
 
-    winrt::com_ptr<ID3D11Texture2D> desktop_tex;
-    bool copied = false;
-    if (SUCCEEDED(desktop_res->QueryInterface(IID_PPV_ARGS(desktop_tex.put()))) && desktop_tex) {
-        D3D11_TEXTURE2D_DESC desc{};
-        desktop_tex->GetDesc(&desc);
+    if (SUCCEEDED(hr) && desktop_res) {
+        winrt::com_ptr<ID3D11Texture2D> desktop_tex;
+        if (SUCCEEDED(desktop_res->QueryInterface(IID_PPV_ARGS(desktop_tex.put()))) && desktop_tex) {
+            const bool pixel_update = (frame_info.LastPresentTime.QuadPart != 0) || !shared_dupl_->has_desktop_frame;
+            if (pixel_update) {
+                D3D11_TEXTURE2D_DESC desc{};
+                desktop_tex->GetDesc(&desc);
+                const int dw = static_cast<int>(desc.Width);
+                const int dh = static_cast<int>(desc.Height);
+                if (!shared_dupl_->desktop_tex || shared_dupl_->desktop_w != dw
+                    || shared_dupl_->desktop_h != dh || shared_dupl_->desktop_fmt != desc.Format) {
+                    D3D11_TEXTURE2D_DESC copy_desc{};
+                    copy_desc.Width = desc.Width;
+                    copy_desc.Height = desc.Height;
+                    copy_desc.MipLevels = 1;
+                    copy_desc.ArraySize = 1;
+                    copy_desc.Format = desc.Format;
+                    copy_desc.SampleDesc.Count = 1;
+                    copy_desc.Usage = D3D11_USAGE_DEFAULT;
+                    copy_desc.BindFlags = 0;
+                    shared_dupl_->desktop_tex = nullptr;
+                    if (SUCCEEDED(d3d_device->CreateTexture2D(&copy_desc, nullptr, shared_dupl_->desktop_tex.put()))
+                        && shared_dupl_->desktop_tex) {
+                        shared_dupl_->desktop_w = dw;
+                        shared_dupl_->desktop_h = dh;
+                        shared_dupl_->desktop_fmt = desc.Format;
+                    }
+                }
 
-        int rel_x = std::clamp(screen_x - output_bounds_.left, 0, static_cast<int>(desc.Width) - 1);
-        int rel_y = std::clamp(screen_y - output_bounds_.top, 0, static_cast<int>(desc.Height) - 1);
-        int copy_w = std::clamp(width_px, 1, static_cast<int>(desc.Width) - rel_x);
-        int copy_h = std::clamp(height_px, 1, static_cast<int>(desc.Height) - rel_y);
-        const int actual_screen_x = output_bounds_.left + rel_x;
-        const int actual_screen_y = output_bounds_.top + rel_y;
-
-        bool need_copy = true;
-        if (has_frame_ && crop_srv_ && crop_screen_x_ == actual_screen_x && crop_screen_y_ == actual_screen_y
-            && crop_w_ == copy_w && crop_h_ == copy_h) {
-            if (frame_info.LastPresentTime.QuadPart == 0) {
-                // Mouse-pointer-only update; desktop pixels behind the dock did not change.
-                need_copy = false;
-            } else if (frame_info.TotalMetadataBufferSize > 0 && frame_info.TotalMetadataBufferSize <= 65536) {
-                std::vector<uint8_t> meta(frame_info.TotalMetadataBufferSize);
-                UINT move_bytes = 0;
-                HRESULT mhr = duplication_->GetFrameMoveRects(
-                    static_cast<UINT>(meta.size()),
-                    reinterpret_cast<DXGI_OUTDUPL_MOVE_RECT*>(meta.data()),
-                    &move_bytes
-                );
-                if (SUCCEEDED(mhr) && move_bytes == 0) {
-                    UINT dirty_bytes = 0;
-                    HRESULT dhr = duplication_->GetFrameDirtyRects(
+                shared_dupl_->last_dirty_rects.clear();
+                shared_dupl_->last_had_move_rects = true;
+                if (shared_dupl_->has_desktop_frame && frame_info.TotalMetadataBufferSize > 0
+                    && frame_info.TotalMetadataBufferSize <= 65536) {
+                    std::vector<uint8_t> meta(frame_info.TotalMetadataBufferSize);
+                    UINT move_bytes = 0;
+                    HRESULT mhr = shared_dupl_->duplication->GetFrameMoveRects(
                         static_cast<UINT>(meta.size()),
-                        reinterpret_cast<RECT*>(meta.data()),
-                        &dirty_bytes
+                        reinterpret_cast<DXGI_OUTDUPL_MOVE_RECT*>(meta.data()),
+                        &move_bytes
                     );
-                    if (SUCCEEDED(dhr) && dirty_bytes >= sizeof(RECT)) {
-                        const size_t count = dirty_bytes / sizeof(RECT);
-                        const auto* rects = reinterpret_cast<const RECT*>(meta.data());
-                        const int r_right = rel_x + copy_w;
-                        const int r_bottom = rel_y + copy_h;
-                        bool overlaps = false;
-                        for (size_t i = 0; i < count; ++i) {
-                            if (rects[i].right > rel_x && rects[i].left < r_right
-                                && rects[i].bottom > rel_y && rects[i].top < r_bottom) {
-                                overlaps = true;
-                                break;
-                            }
+                    if (SUCCEEDED(mhr) && move_bytes == 0) {
+                        UINT dirty_bytes = 0;
+                        HRESULT dhr = shared_dupl_->duplication->GetFrameDirtyRects(
+                            static_cast<UINT>(meta.size()),
+                            reinterpret_cast<RECT*>(meta.data()),
+                            &dirty_bytes
+                        );
+                        if (SUCCEEDED(dhr) && dirty_bytes >= sizeof(RECT)) {
+                            const size_t count = dirty_bytes / sizeof(RECT);
+                            const auto* rects = reinterpret_cast<const RECT*>(meta.data());
+                            shared_dupl_->last_dirty_rects.assign(rects, rects + count);
+                            shared_dupl_->last_had_move_rects = false;
                         }
-                        if (!overlaps) {
-                            need_copy = false;
-                        }
+                    }
+                }
+
+                if (shared_dupl_->desktop_tex) {
+                    winrt::com_ptr<ID3D11DeviceContext> ctx;
+                    d3d_device->GetImmediateContext(ctx.put());
+                    if (ctx) {
+                        ctx->CopyResource(shared_dupl_->desktop_tex.get(), desktop_tex.get());
+                        shared_dupl_->has_desktop_frame = true;
+                        ++shared_dupl_->frame_seq;
+                        last_hr_ = S_OK;
                     }
                 }
             }
         }
+        shared_dupl_->duplication->ReleaseFrame();
+    } else if (hr != DXGI_ERROR_WAIT_TIMEOUT) {
+        last_hr_ = hr;
+    }
 
-        if (need_copy && ensure_crop_texture(d3d_device, copy_w, copy_h, desc.Format)) {
-            winrt::com_ptr<ID3D11DeviceContext> ctx;
-            d3d_device->GetImmediateContext(ctx.put());
-            if (ctx) {
-                D3D11_BOX box{};
-                box.left = static_cast<UINT>(rel_x);
-                box.top = static_cast<UINT>(rel_y);
-                box.front = 0;
-                box.right = static_cast<UINT>(rel_x + copy_w);
-                box.bottom = static_cast<UINT>(rel_y + copy_h);
-                box.back = 1;
-                ctx->CopySubresourceRegion(crop_tex_.get(), 0, 0, 0, 0, desktop_tex.get(), 0, &box);
-                crop_screen_x_ = actual_screen_x;
-                crop_screen_y_ = actual_screen_y;
-                copied = true;
-                has_frame_ = true;
-                out_changed = true;
-                last_hr_ = S_OK;
+    if (!shared_dupl_->has_desktop_frame || !shared_dupl_->desktop_tex
+        || shared_dupl_->desktop_w <= 0 || shared_dupl_->desktop_h <= 0) {
+        return has_frame_ && crop_srv_ != nullptr;
+    }
+
+    const int rel_x = std::clamp(screen_x - output_bounds_.left, 0, shared_dupl_->desktop_w - 1);
+    const int rel_y = std::clamp(screen_y - output_bounds_.top, 0, shared_dupl_->desktop_h - 1);
+    const int copy_w = std::clamp(width_px, 1, shared_dupl_->desktop_w - rel_x);
+    const int copy_h = std::clamp(height_px, 1, shared_dupl_->desktop_h - rel_y);
+    const int actual_screen_x = output_bounds_.left + rel_x;
+    const int actual_screen_y = output_bounds_.top + rel_y;
+
+    const bool rect_changed = !has_frame_ || !crop_srv_
+        || crop_screen_x_ != actual_screen_x || crop_screen_y_ != actual_screen_y
+        || crop_w_ != copy_w || crop_h_ != copy_h;
+    const bool seq_changed = (last_seen_seq_ != shared_dupl_->frame_seq);
+
+    if (!rect_changed && !seq_changed) {
+        return true;
+    }
+
+    bool need_copy = true;
+    if (!rect_changed && shared_dupl_->frame_seq == last_seen_seq_ + 1
+        && !shared_dupl_->last_had_move_rects && !shared_dupl_->last_dirty_rects.empty()) {
+        const int r_right = rel_x + copy_w;
+        const int r_bottom = rel_y + copy_h;
+        bool overlaps = false;
+        for (const RECT& rc : shared_dupl_->last_dirty_rects) {
+            if (rc.right > rel_x && rc.left < r_right && rc.bottom > rel_y && rc.top < r_bottom) {
+                overlaps = true;
+                break;
             }
+        }
+        if (!overlaps) {
+            need_copy = false;
         }
     }
 
-    duplication_->ReleaseFrame();
-    return copied || (has_frame_ && crop_srv_ != nullptr);
+    last_seen_seq_ = shared_dupl_->frame_seq;
+    if (!need_copy) {
+        return true;
+    }
+
+    if (ensure_crop_texture(d3d_device, copy_w, copy_h, shared_dupl_->desktop_fmt)) {
+        winrt::com_ptr<ID3D11DeviceContext> ctx;
+        d3d_device->GetImmediateContext(ctx.put());
+        if (ctx) {
+            D3D11_BOX box{};
+            box.left = static_cast<UINT>(rel_x);
+            box.top = static_cast<UINT>(rel_y);
+            box.front = 0;
+            box.right = static_cast<UINT>(rel_x + copy_w);
+            box.bottom = static_cast<UINT>(rel_y + copy_h);
+            box.back = 1;
+            ctx->CopySubresourceRegion(crop_tex_.get(), 0, 0, 0, 0, shared_dupl_->desktop_tex.get(), 0, &box);
+            crop_screen_x_ = actual_screen_x;
+            crop_screen_y_ = actual_screen_y;
+            has_frame_ = true;
+            out_changed = true;
+            last_hr_ = S_OK;
+        }
+    }
+    return has_frame_ && crop_srv_ != nullptr;
 }
 
 float BackdropCapture::sample_average_luma(ID3D11Device* d3d_device) {

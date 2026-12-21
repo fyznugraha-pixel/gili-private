@@ -4786,29 +4786,33 @@ fn restore_previous_foreground_window() {
 }
 
 #[tauri::command]
-fn request_notification_access() -> bool {
-    #[cfg(windows)]
-    {
-        use windows::UI::Notifications::Management::{UserNotificationListener, UserNotificationListenerAccessStatus};
-        if let Ok(listener) = UserNotificationListener::Current() {
-            if let Ok(status) = listener.GetAccessStatus() {
-                if status == UserNotificationListenerAccessStatus::Allowed {
-                    notification_watcher::notify_access_changed();
-                    return true;
-                }
-            }
-            if let Ok(async_op) = listener.RequestAccessAsync() {
-                if let Ok(status) = async_op.get() {
-                    let allowed = status == UserNotificationListenerAccessStatus::Allowed;
-                    if allowed {
+async fn request_notification_access() -> bool {
+    tauri::async_runtime::spawn_blocking(|| {
+        #[cfg(windows)]
+        {
+            use windows::UI::Notifications::Management::{UserNotificationListener, UserNotificationListenerAccessStatus};
+            if let Ok(listener) = UserNotificationListener::Current() {
+                if let Ok(status) = listener.GetAccessStatus() {
+                    if status == UserNotificationListenerAccessStatus::Allowed {
                         notification_watcher::notify_access_changed();
+                        return true;
                     }
-                    return allowed;
+                }
+                if let Ok(async_op) = listener.RequestAccessAsync() {
+                    if let Ok(status) = async_op.get() {
+                        let allowed = status == UserNotificationListenerAccessStatus::Allowed;
+                        if allowed {
+                            notification_watcher::notify_access_changed();
+                        }
+                        return allowed;
+                    }
                 }
             }
         }
-    }
-    false
+        false
+    })
+    .await
+    .unwrap_or(false)
 }
 
 fn detect_browser_web_source(current_title: &str, current_artist: &str) -> Option<String> {
@@ -5346,11 +5350,22 @@ fn trigger_notch_action(app: tauri::AppHandle, action: String) {
     }
 }
 
+static EXIT_CLEANUP_ONCE: std::sync::Once = std::sync::Once::new();
+
 fn cleanup_shell_state_on_exit() {
-    native_settings_sync::flush_settings_to_disk();
-    native_audio::stop_adzan();
-    taskbar_sidecar::cleanup_sidecar_on_exit();
-    restore_shell_state_lockfree();
+    // Concurrent callers (console ctrl handler vs RunEvent::Exit) block here until the first one finishes,
+    // so process::exit never runs before the taskbar and settings are restored.
+    EXIT_CLEANUP_ONCE.call_once(|| {
+        // Remove global WH_KEYBOARD_LL hook first so Windows input never lags during teardown
+        taskbar_hotkey::cleanup_taskbar_hotkey_layer();
+        native_audio::stop_adzan();
+        desktop_widgets_bridge::shutdown_desktop_widgets_on_exit();
+        taskbar_sidecar::cleanup_sidecar_on_exit();
+        // Flush after the UI runtime stopped so late popover/notch saves are included
+        taskbar_sidecar_notch::flush_notch_config_store_now();
+        native_settings_sync::flush_settings_to_disk();
+        restore_shell_state_lockfree();
+    });
 }
 
 // Safe to call inside a fatal SEH handler where joining the crashed UI thread could deadlock.
@@ -5667,6 +5682,7 @@ pub fn run() {
             taskbar_sidecar::push_taskbar_sidecar_window_state,
             taskbar_sidecar::push_taskbar_sidecar_apps,
             native_settings_sync::flush_all_settings,
+            native_settings_sync::get_navbar_config_snapshot,
             taskbar_sidecar::push_taskbar_sidecar_telemetry,
             taskbar_sidecar::push_taskbar_sidecar_modules,
             taskbar_sidecar::push_taskbar_sidecar_audio_spectrum,
@@ -5838,7 +5854,12 @@ pub fn run() {
                             taskbar_manager::set_taskbar_visible(true);
                         }
                         "quit" => {
-                            desktop_widgets_bridge::shutdown_desktop_widgets_on_exit();
+                            // Hard-exit watchdog guarantees gili.exe never lingers or hangs Windows on Quit
+                            std::thread::spawn(|| {
+                                std::thread::sleep(std::time::Duration::from_millis(3500));
+                                restore_shell_state_lockfree();
+                                std::process::exit(0);
+                            });
                             standby_window::destroy_standby_on_exit(app);
                             cleanup_shell_state_on_exit();
                             app.exit(0);
@@ -7552,6 +7573,7 @@ pub fn run() {
                 }
                 tauri::RunEvent::Exit => {
                     cleanup_shell_state_on_exit();
+                    std::process::exit(0);
                 }
                 _ => {}
             }

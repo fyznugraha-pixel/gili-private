@@ -1,4 +1,5 @@
 #include "flyouts/flyout_search.h"
+#include "flyouts/flyout_search_styles.h"
 #include "core/i18n.h"
 
 #include <algorithm>
@@ -59,7 +60,7 @@ bool is_featured_search_app(const std::string& name_low) {
     return false;
 }
 
-const char* search_kind_section_label(const std::string& kind) {
+const char* search_kind_section_label_local(const std::string& kind) {
     if (kind == "app") return tr("APLIKASI", "APPS");
     if (kind == "file") return tr("BERKAS", "FILES");
     if (kind == "setting") return tr("PENGATURAN", "SETTINGS");
@@ -107,6 +108,211 @@ void draw_result_icon(FlyoutDrawCtx& ctx, const SearchResultEntry& e, const D2D1
 }
 
 } // namespace
+
+bool is_search_flyout_floating_spotlight(SearchFlyoutStyle style) {
+    return style == SearchFlyoutStyle::Spotlight || style == SearchFlyoutStyle::SpotlightSplit;
+}
+
+void compute_search_flyout_size(
+    SearchFlyoutStyle style,
+    const SearchFlyoutState& state,
+    float& out_w,
+    float& out_h
+) {
+    const bool idle = state.query.empty() && state.active_tab == "all";
+    switch (style) {
+        case SearchFlyoutStyle::Spotlight:
+            out_w = 640.0f;
+            out_h = idle ? 424.0f : 476.0f;
+            return;
+        case SearchFlyoutStyle::SpotlightSplit:
+            out_w = 740.0f;
+            out_h = idle ? 404.0f : 496.0f;
+            return;
+        case SearchFlyoutStyle::Compact:
+            out_w = 500.0f;
+            out_h = 540.0f;
+            return;
+        case SearchFlyoutStyle::Panel:
+        default:
+            out_w = 740.0f;
+            out_h = 700.0f;
+            return;
+    }
+}
+
+void search_draw_result_icon(FlyoutDrawCtx& ctx, const SearchResultEntry& e, const D2D1_RECT_F& r) {
+    draw_result_icon(ctx, e, r);
+}
+
+const char* search_kind_section_label(const std::string& kind) {
+    return search_kind_section_label_local(kind);
+}
+
+D2D1_COLOR_F search_file_kind_color(const FlyoutPalette& pal, const std::string& kind) {
+    return file_kind_color(pal, kind);
+}
+
+std::vector<const StartAppItem*> search_collect_featured_apps(const SearchFlyoutState& state, size_t max_count) {
+    std::vector<const StartAppItem*> featured;
+    featured.reserve(max_count);
+    std::vector<std::string> seen_feat;
+    seen_feat.reserve(max_count);
+    auto try_add_feat = [&](const StartAppItem& cand) {
+        std::string low = to_lower_ascii(cand.name);
+        if (low.empty() || std::find(seen_feat.begin(), seen_feat.end(), low) != seen_feat.end()) return;
+        seen_feat.push_back(low);
+        featured.push_back(&cand);
+    };
+    for (const auto& app : state.all_apps) {
+        if (featured.size() >= max_count) break;
+        if (is_featured_search_app(to_lower_ascii(app.name))) {
+            try_add_feat(app);
+        }
+    }
+    for (const auto& app : state.all_apps) {
+        if (featured.size() >= max_count) break;
+        try_add_feat(app);
+    }
+    return featured;
+}
+
+void search_record_history_and_execute(
+    SearchFlyoutState& state,
+    const SearchResultEntry& e,
+    const std::function<void(const FlyoutActionEvent&)>& emit_action,
+    const std::function<void()>& close_flyout
+) {
+    if (!state.query.empty()) {
+        state.history.erase(std::remove(state.history.begin(), state.history.end(), state.query), state.history.end());
+        state.history.insert(state.history.begin(), state.query);
+        if (state.history.size() > 6) state.history.resize(6);
+    }
+    if (e.kind == "app") {
+        emit_action({ "search", "launch_app", e.id, e.target, 0.0, false, 0, 0 });
+    } else if (e.kind == "file") {
+        emit_action({ "search", "open_file", e.id, e.target, 0.0, false, 0, 0 });
+    } else if (e.kind == "setting") {
+        emit_action({ "search", "open_setting", e.id, e.target, 0.0, false, 0, 0 });
+    } else {
+        emit_action({ "search", "open_web", e.id, e.target, 0.0, false, 0, 0 });
+    }
+    close_flyout();
+}
+
+void search_draw_preview_pane(
+    FlyoutDrawCtx& ctx,
+    SearchFlyoutState& state,
+    const std::vector<SearchResultEntry>& results,
+    float prev_x,
+    float body_top,
+    float prev_w,
+    float list_h,
+    std::vector<FlyoutHitControl>& out_controls,
+    const std::function<void(const FlyoutActionEvent&)>& emit_action,
+    const std::function<void()>& close_flyout
+) {
+    if (!results.empty()) {
+        const auto& sel = results[static_cast<size_t>(state.selected_index)];
+        const bool is_app = (sel.kind == "app");
+        const bool is_file = (sel.kind == "file");
+        const float card_h = is_app ? 290.0f : (is_file ? 250.0f : 194.0f);
+        const float card_y = body_top + std::max(8.0f, (list_h - card_h) * 0.35f);
+        const D2D1_RECT_F card_r = D2D1::RectF(prev_x, card_y, prev_x + prev_w, card_y + card_h);
+        flyout_draw_card(ctx, card_r, 16.0f);
+
+        const float isz = 52.0f;
+        const float ix = prev_x + (prev_w - isz) * 0.5f;
+        const float iy = card_y + 22.0f;
+        draw_result_icon(ctx, sel, D2D1::RectF(ix, iy, ix + isz, iy + isz));
+
+        flyout_draw_text(ctx, sel.title, D2D1::RectF(prev_x + 16.0f, iy + isz + 12.0f, prev_x + prev_w - 16.0f, iy + isz + 32.0f), 13.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, ctx.pal.text, DWRITE_TEXT_ALIGNMENT_CENTER);
+        std::string detail = sel.subtitle.empty() ? sel.target : sel.subtitle;
+        flyout_draw_text(ctx, detail, D2D1::RectF(prev_x + 16.0f, iy + isz + 32.0f, prev_x + prev_w - 16.0f, iy + isz + 48.0f), 10.5f, DWRITE_FONT_WEIGHT_REGULAR, ctx.pal.text_muted, DWRITE_TEXT_ALIGNMENT_CENTER);
+
+        const float open_y = iy + isz + 64.0f;
+        RectF open_r{ prev_x + 18.0f, open_y, prev_w - 36.0f, 36.0f };
+        bool open_hov = (ctx.hovered_id == "search_preview_open");
+        D2D1_COLOR_F btn_bg = ctx.pal.accent;
+        if (open_hov) btn_bg.a = 0.90f;
+        winrt::com_ptr<ID2D1SolidColorBrush> br_btn;
+        if (SUCCEEDED(ctx.dc->CreateSolidColorBrush(btn_bg, br_btn.put())) && br_btn) {
+            ctx.dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(open_r.x, open_r.y, open_r.x + open_r.width, open_r.y + open_r.height), 10.0f, 10.0f), br_btn.get());
+        }
+        flyout_draw_text(ctx, tr("Buka", "Open"), D2D1::RectF(open_r.x, open_r.y, open_r.x + open_r.width - 14.0f, open_r.y + open_r.height), 12.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, ctx.pal.accent_text, DWRITE_TEXT_ALIGNMENT_CENTER);
+        flyout_draw_external_link_icon(ctx, open_r.x + open_r.width * 0.5f + 22.0f, open_r.y + open_r.height * 0.5f, 11.0f, ctx.pal.accent_text);
+
+        out_controls.push_back({
+            "search_preview_open",
+            open_r,
+            false,
+            false,
+            [&state, emit_action, close_flyout, sel]() {
+                search_record_history_and_execute(state, sel, emit_action, close_flyout);
+            },
+            nullptr,
+            nullptr,
+        });
+
+        if (is_app || is_file) {
+            const float sep_y = open_y + 50.0f;
+            flyout_draw_separator(ctx, prev_x + 16.0f, prev_x + prev_w - 16.0f, sep_y);
+            float ay = sep_y + 10.0f;
+            std::string loc_p = !sel.location_path.empty() ? sel.location_path : sel.target;
+
+            if (is_app) {
+                RectF adm_r{ prev_x + 12.0f, ay, prev_w - 24.0f, 36.0f };
+                if (ctx.hovered_id == "search_prev_admin") {
+                    flyout_draw_row_bg(ctx, D2D1::RectF(adm_r.x, adm_r.y, adm_r.x + adm_r.width, adm_r.y + adm_r.height), 9.0f, false, true);
+                }
+                flyout_draw_shield_icon(ctx, adm_r.x + 16.0f, adm_r.y + 18.0f, 15.0f, ctx.pal.text);
+                flyout_draw_text(ctx, tr("Jalankan sebagai admin", "Run as administrator"), D2D1::RectF(adm_r.x + 36.0f, adm_r.y, adm_r.x + adm_r.width - 8.0f, adm_r.y + 36.0f), 11.5f, DWRITE_FONT_WEIGHT_MEDIUM, ctx.pal.text);
+                out_controls.push_back({
+                    "search_prev_admin",
+                    adm_r,
+                    false,
+                    false,
+                    [emit_action, close_flyout, sel, loc_p]() {
+                        emit_action({ "search", "run_as_admin", sel.id, loc_p, 0.0, false, 0, 0 });
+                        close_flyout();
+                    },
+                    nullptr,
+                    nullptr,
+                });
+                ay += 40.0f;
+            }
+
+            RectF loc_r{ prev_x + 12.0f, ay, prev_w - 24.0f, 36.0f };
+            if (ctx.hovered_id == "search_prev_loc") {
+                flyout_draw_row_bg(ctx, D2D1::RectF(loc_r.x, loc_r.y, loc_r.x + loc_r.width, loc_r.y + loc_r.height), 9.0f, false, true);
+            }
+            flyout_draw_file_icon(ctx, loc_r.x + 16.0f, loc_r.y + 18.0f, 14.0f, "folder", ctx.pal.text);
+            flyout_draw_text(ctx, tr("Buka lokasi file", "Open file location"), D2D1::RectF(loc_r.x + 36.0f, loc_r.y, loc_r.x + loc_r.width - 8.0f, loc_r.y + 36.0f), 11.5f, DWRITE_FONT_WEIGHT_MEDIUM, ctx.pal.text);
+            out_controls.push_back({
+                "search_prev_loc",
+                loc_r,
+                false,
+                false,
+                [emit_action, close_flyout, sel, loc_p]() {
+                    emit_action({ "search", "open_file_location", sel.id, loc_p, 0.0, false, 0, 0 });
+                    close_flyout();
+                },
+                nullptr,
+                nullptr,
+            });
+        }
+    } else {
+        flyout_draw_text(
+            ctx,
+            tr("Pilih item untuk melihat detailnya.", "Select an item to view details."),
+            D2D1::RectF(prev_x, body_top + list_h * 0.45f, prev_x + prev_w, body_top + list_h * 0.45f + 24.0f),
+            11.0f,
+            DWRITE_FONT_WEIGHT_REGULAR,
+            ctx.pal.text_muted,
+            DWRITE_TEXT_ALIGNMENT_CENTER
+        );
+    }
+}
 
 std::vector<SearchResultEntry> build_search_results(const SearchFlyoutState& state) {
     std::vector<SearchResultEntry> results;
@@ -204,17 +410,27 @@ std::vector<SearchResultEntry> build_search_results(const SearchFlyoutState& sta
 float draw_search_flyout(
     FlyoutDrawCtx& ctx,
     SearchFlyoutState& state,
+    SearchFlyoutStyle style,
     std::vector<FlyoutHitControl>& out_controls,
     const std::function<void(const FlyoutActionEvent&)>& emit_action,
     const std::function<void()>& close_flyout
 ) {
-    const float pad = 18.0f;
+    if (style == SearchFlyoutStyle::Spotlight) {
+        return draw_search_spotlight_layout(ctx, state, out_controls, emit_action, close_flyout);
+    }
+    if (style == SearchFlyoutStyle::SpotlightSplit) {
+        return draw_search_spotlight_split_layout(ctx, state, out_controls, emit_action, close_flyout);
+    }
+    if (style == SearchFlyoutStyle::Compact) {
+        return draw_search_compact_layout(ctx, state, out_controls, emit_action, close_flyout);
+    }
+    const float pad = 22.0f;
     const float x0 = pad;
     const float x1 = ctx.width - pad;
     const float w_inner = x1 - x0;
 
     // 1. Focused Search Input Pill
-    const D2D1_RECT_F input_r = D2D1::RectF(x0, 16.0f, x1, 54.0f);
+    const D2D1_RECT_F input_r = D2D1::RectF(x0, 20.0f, x1, 60.0f);
     const bool has_clear = !state.query.empty();
     flyout_draw_text_input(
         ctx,
@@ -256,7 +472,7 @@ float draw_search_flyout(
         { "web", "Web", 58.0f },
     };
     float tx = x0;
-    const float ty = 64.0f;
+    const float ty = 72.0f;
     const float th = 28.0f;
     for (int i = 0; i < 5; ++i) {
         const auto& tb = tabs[i];
@@ -297,15 +513,15 @@ float draw_search_flyout(
         tx += tb.w + 8.0f;
     }
 
-    const float body_top = 104.0f;
-    const float body_bottom = ctx.height - 16.0f;
-    flyout_draw_separator(ctx, x0, x1, 98.0f);
+    const float body_top = 122.0f;
+    const float body_bottom = ctx.height - 20.0f;
+    flyout_draw_separator(ctx, x0, x1, 112.0f);
 
-    // 3. Mode A: Default Overview (empty query + "all" tab) — Apps primary on left, Files & History on right
+    // 3. Mode A: Default Overview (empty query + "all" tab)
     if (state.query.empty() && state.active_tab == "all") {
-        const float left_w = std::floor(w_inner * 0.58f);
-        const float sep_x = x0 + left_w + 10.0f;
-        const float right_x = sep_x + 12.0f;
+        const float left_w = std::floor(w_inner * 0.56f);
+        const float sep_x = x0 + left_w + 14.0f;
+        const float right_x = sep_x + 14.0f;
         const float right_w = x1 - right_x;
 
         // Vertical divider
@@ -315,34 +531,15 @@ float draw_search_flyout(
         }
 
         // Left (Primary): Featured Apps 3x3 Grid
-        float ay = body_top + 4.0f;
+        float ay = body_top + 2.0f;
         flyout_draw_text(ctx, tr("APLIKASI", "APPS"), D2D1::RectF(x0 + 2.0f, ay, x0 + left_w, ay + 18.0f), 10.0f, DWRITE_FONT_WEIGHT_BOLD, ctx.pal.text_muted);
         ay += 26.0f;
 
-        std::vector<const StartAppItem*> featured;
-        featured.reserve(9);
-        std::vector<std::string> seen_feat;
-        seen_feat.reserve(9);
-        auto try_add_feat = [&](const StartAppItem& cand) {
-            std::string low = to_lower_ascii(cand.name);
-            if (low.empty() || std::find(seen_feat.begin(), seen_feat.end(), low) != seen_feat.end()) return;
-            seen_feat.push_back(low);
-            featured.push_back(&cand);
-        };
-        for (const auto& app : state.all_apps) {
-            if (featured.size() >= 9) break;
-            if (is_featured_search_app(to_lower_ascii(app.name))) {
-                try_add_feat(app);
-            }
-        }
-        for (const auto& app : state.all_apps) {
-            if (featured.size() >= 9) break;
-            try_add_feat(app);
-        }
+        auto featured = search_collect_featured_apps(state, 9);
 
-        const float gap = 10.0f;
+        const float gap = 12.0f;
         const float tile_w = (left_w - gap * 2.0f) / 3.0f;
-        const float tile_h = 96.0f;
+        const float tile_h = 98.0f;
         for (size_t i = 0; i < featured.size(); ++i) {
             const auto& app = *featured[i];
             int row = static_cast<int>(i / 3);
@@ -397,22 +594,23 @@ float draw_search_flyout(
         }
 
         // Right (Secondary): Recent Files first, then Search History
-        float ry = body_top + 4.0f;
+        float ry = body_top + 2.0f;
         flyout_draw_text(ctx, tr("BERKAS TERBARU", "RECENT FILES"), D2D1::RectF(right_x + 2.0f, ry, x1, ry + 18.0f), 10.0f, DWRITE_FONT_WEIGHT_BOLD, ctx.pal.text_muted);
         ry += 24.0f;
         size_t rlim = std::min<size_t>(state.recent_files.size(), 5);
         for (size_t i = 0; i < rlim; ++i) {
-            if (ry + 42.0f > body_bottom - 90.0f) break;
+            if (ry + 44.0f > body_bottom - 104.0f) break;
             const auto& f = state.recent_files[i];
-            RectF fr{ right_x, ry, right_w, 42.0f };
+            RectF fr{ right_x, ry, right_w, 44.0f };
             std::string cid = "search_rec_" + std::to_string(i);
             if (ctx.hovered_id == cid) {
-                flyout_draw_row_bg(ctx, D2D1::RectF(fr.x, fr.y, fr.x + fr.width, fr.y + fr.height), 9.0f, false, true);
+                flyout_draw_row_bg(ctx, D2D1::RectF(fr.x, fr.y, fr.x + fr.width, fr.y + fr.height), 10.0f, false, true);
             }
-            flyout_draw_chip(ctx, D2D1::RectF(fr.x + 6.0f, fr.y + 7.0f, fr.x + 34.0f, fr.y + 35.0f), 7.0f, false, false);
-            flyout_draw_file_icon(ctx, fr.x + 20.0f, fr.y + 21.0f, 14.5f, f.kind, file_kind_color(ctx.pal, f.kind));
-            flyout_draw_text(ctx, f.name, D2D1::RectF(fr.x + 42.0f, fr.y + 5.0f, fr.x + fr.width - 8.0f, fr.y + 21.0f), 11.5f, DWRITE_FONT_WEIGHT_MEDIUM, ctx.pal.text);
-            flyout_draw_text(ctx, f.folder.empty() ? f.relative_time : f.folder, D2D1::RectF(fr.x + 42.0f, fr.y + 21.0f, fr.x + fr.width - 8.0f, fr.y + 36.0f), 10.0f, DWRITE_FONT_WEIGHT_REGULAR, ctx.pal.text_muted);
+            const float fcy = fr.y + fr.height * 0.5f;
+            flyout_draw_chip(ctx, D2D1::RectF(fr.x + 7.0f, fcy - 14.0f, fr.x + 35.0f, fcy + 14.0f), 7.0f, false, false);
+            flyout_draw_file_icon(ctx, fr.x + 21.0f, fcy, 14.5f, f.kind, file_kind_color(ctx.pal, f.kind));
+            flyout_draw_text(ctx, f.name, D2D1::RectF(fr.x + 44.0f, fcy - 15.0f, fr.x + fr.width - 8.0f, fcy + 1.0f), 11.5f, DWRITE_FONT_WEIGHT_MEDIUM, ctx.pal.text);
+            flyout_draw_text(ctx, f.folder.empty() ? f.relative_time : f.folder, D2D1::RectF(fr.x + 44.0f, fcy + 1.0f, fr.x + fr.width - 8.0f, fcy + 15.0f), 10.0f, DWRITE_FONT_WEIGHT_REGULAR, ctx.pal.text_muted);
             out_controls.push_back({
                 cid,
                 fr,
@@ -425,11 +623,11 @@ float draw_search_flyout(
                 nullptr,
                 nullptr,
             });
-            ry += 44.0f;
+            ry += 48.0f;
         }
 
-        ry += 10.0f;
-        if (ry + 50.0f <= body_bottom) {
+        ry += 14.0f;
+        if (ry + 54.0f <= body_bottom) {
             flyout_draw_text(ctx, tr("RIWAYAT PENCARIAN", "SEARCH HISTORY"), D2D1::RectF(right_x + 2.0f, ry, x1, ry + 18.0f), 10.0f, DWRITE_FONT_WEIGHT_BOLD, ctx.pal.text_muted);
             ry += 24.0f;
             if (state.history.empty()) {
@@ -437,15 +635,15 @@ float draw_search_flyout(
             } else {
                 size_t hlim = std::min<size_t>(state.history.size(), 3);
                 for (size_t i = 0; i < hlim; ++i) {
-                    if (ry + 30.0f > body_bottom) break;
+                    if (ry + 32.0f > body_bottom) break;
                     const std::string& hq = state.history[i];
-                    RectF hr{ right_x, ry, right_w, 30.0f };
+                    RectF hr{ right_x, ry, right_w, 32.0f };
                     std::string cid = "search_hist_" + std::to_string(i);
                     if (ctx.hovered_id == cid) {
                         flyout_draw_row_bg(ctx, D2D1::RectF(hr.x, hr.y, hr.x + hr.width, hr.y + hr.height), 9.0f, false, true);
                     }
-                    flyout_draw_clock_icon(ctx, hr.x + 16.0f, hr.y + 15.0f, 13.0f, ctx.pal.text_muted);
-                    flyout_draw_text(ctx, hq, D2D1::RectF(hr.x + 34.0f, hr.y, hr.x + hr.width - 8.0f, hr.y + hr.height), 11.5f, DWRITE_FONT_WEIGHT_REGULAR, ctx.pal.text);
+                    flyout_draw_clock_icon(ctx, hr.x + 16.0f, hr.y + 16.0f, 13.0f, ctx.pal.text_muted);
+                    flyout_draw_text(ctx, hq, D2D1::RectF(hr.x + 36.0f, hr.y, hr.x + hr.width - 8.0f, hr.y + hr.height), 11.5f, DWRITE_FONT_WEIGHT_REGULAR, ctx.pal.text);
                     out_controls.push_back({
                         cid,
                         hr,
@@ -458,7 +656,7 @@ float draw_search_flyout(
                         nullptr,
                         nullptr,
                     });
-                    ry += 32.0f;
+                    ry += 35.0f;
                 }
             }
         }
@@ -474,9 +672,9 @@ float draw_search_flyout(
         state.selected_index = 0;
     }
 
-    const float list_w = std::floor(w_inner * 0.58f);
-    const float sep_x = x0 + list_w + 10.0f;
-    const float prev_x = sep_x + 12.0f;
+    const float list_w = std::floor(w_inner * 0.56f);
+    const float sep_x = x0 + list_w + 14.0f;
+    const float prev_x = sep_x + 14.0f;
     const float prev_w = x1 - prev_x;
 
     winrt::com_ptr<ID2D1SolidColorBrush> sep_br;
@@ -485,21 +683,7 @@ float draw_search_flyout(
     }
 
     auto execute_entry = [&state, emit_action, close_flyout](const SearchResultEntry& e) {
-        if (!state.query.empty()) {
-            state.history.erase(std::remove(state.history.begin(), state.history.end(), state.query), state.history.end());
-            state.history.insert(state.history.begin(), state.query);
-            if (state.history.size() > 6) state.history.resize(6);
-        }
-        if (e.kind == "app") {
-            emit_action({ "search", "launch_app", e.id, e.target, 0.0, false, 0, 0 });
-        } else if (e.kind == "file") {
-            emit_action({ "search", "open_file", e.id, e.target, 0.0, false, 0, 0 });
-        } else if (e.kind == "setting") {
-            emit_action({ "search", "open_setting", e.id, e.target, 0.0, false, 0, 0 });
-        } else {
-            emit_action({ "search", "open_web", e.id, e.target, 0.0, false, 0, 0 });
-        }
-        close_flyout();
+        search_record_history_and_execute(state, e, emit_action, close_flyout);
     };
 
     // Left scrollable list
@@ -509,7 +693,7 @@ float draw_search_flyout(
     if (results.empty()) {
         flyout_draw_text(
             ctx,
-            "Tidak ada hasil yang cocok.",
+            tr("Tidak ada hasil yang cocok.", "No matching results."),
             D2D1::RectF(x0, body_top + 60.0f, x0 + list_w, body_top + 90.0f),
             12.0f,
             DWRITE_FONT_WEIGHT_REGULAR,
@@ -517,30 +701,31 @@ float draw_search_flyout(
             DWRITE_TEXT_ALIGNMENT_CENTER
         );
     } else {
-        const float row_h = 48.0f;
+        const float row_h = 50.0f;
+        const float row_gap = 6.0f;
         const bool show_sections = (state.active_tab == "all");
         std::string prev_kind;
-        float cy = body_top + 2.0f - ctx.scroll_y;
+        float cy = body_top + 4.0f - ctx.scroll_y;
         for (size_t i = 0; i < results.size(); ++i) {
             const auto& e = results[i];
             if (show_sections && e.kind != prev_kind) {
                 if (!prev_kind.empty()) {
-                    cy += 8.0f;
+                    cy += 10.0f;
                 }
-                if (cy + 18.0f >= body_top - 4.0f && cy <= body_bottom + 4.0f) {
+                if (cy + 18.0f >= body_top && cy <= body_bottom) {
                     flyout_draw_text(
                         ctx,
                         search_kind_section_label(e.kind),
-                        D2D1::RectF(x0 + 6.0f, cy, x0 + list_w - 6.0f, cy + 18.0f),
+                        D2D1::RectF(x0 + 4.0f, cy, x0 + list_w - 4.0f, cy + 18.0f),
                         10.0f,
                         DWRITE_FONT_WEIGHT_BOLD,
                         ctx.pal.text_muted
                     );
                 }
-                cy += 22.0f;
+                cy += 24.0f;
                 prev_kind = e.kind;
             }
-            if (cy + row_h >= body_top - 4.0f && cy <= body_bottom + 4.0f) {
+            if (cy + row_h >= body_top && cy <= body_bottom) {
                 RectF rr{ x0, cy, list_w, row_h };
                 std::string cid = "search_res_" + std::to_string(i);
                 bool sel = (static_cast<int>(i) == state.selected_index);
@@ -548,143 +733,48 @@ float draw_search_flyout(
                 if (sel || hov) {
                     flyout_draw_row_bg(ctx, D2D1::RectF(rr.x, rr.y, rr.x + rr.width, rr.y + rr.height), 11.0f, sel, hov);
                 }
-                draw_result_icon(ctx, e, D2D1::RectF(rr.x + 10.0f, rr.y + 10.0f, rr.x + 38.0f, rr.y + 38.0f));
-                flyout_draw_text(ctx, e.title, D2D1::RectF(rr.x + 48.0f, rr.y + 7.0f, rr.x + rr.width - 10.0f, rr.y + 24.0f), 12.0f, DWRITE_FONT_WEIGHT_MEDIUM, ctx.pal.text);
-                flyout_draw_text(ctx, e.subtitle, D2D1::RectF(rr.x + 48.0f, rr.y + 24.0f, rr.x + rr.width - 10.0f, rr.y + 40.0f), 10.5f, DWRITE_FONT_WEIGHT_REGULAR, ctx.pal.text_muted);
+                const float rcy = rr.y + row_h * 0.5f;
+                draw_result_icon(ctx, e, D2D1::RectF(rr.x + 12.0f, rcy - 14.0f, rr.x + 40.0f, rcy + 14.0f));
+                flyout_draw_text(ctx, e.title, D2D1::RectF(rr.x + 52.0f, rcy - 17.0f, rr.x + rr.width - 12.0f, rcy + 1.0f), 12.5f, DWRITE_FONT_WEIGHT_MEDIUM, ctx.pal.text);
+                flyout_draw_text(ctx, e.subtitle, D2D1::RectF(rr.x + 52.0f, rcy + 1.0f, rr.x + rr.width - 12.0f, rcy + 16.0f), 10.5f, DWRITE_FONT_WEIGHT_REGULAR, ctx.pal.text_muted);
 
-                int idx_copy = static_cast<int>(i);
-                out_controls.push_back({
-                    cid,
-                    rr,
-                    false,
-                    true,
-                    [&state, execute_entry, e, idx_copy]() {
-                        state.ctx_menu.visible = false;
-                        state.selected_index = idx_copy;
-                        execute_entry(e);
-                    },
-                    [&state, rr, e, idx_copy]() {
-                        if (e.kind != "app" && e.kind != "file") return;
-                        state.selected_index = idx_copy;
-                        state.ctx_menu.visible = true;
-                        state.ctx_menu.anchor_x = rr.x + rr.width * 0.45f;
-                        state.ctx_menu.anchor_y = rr.y + rr.height * 0.80f;
-                        state.ctx_menu.kind = e.kind;
-                        state.ctx_menu.id = e.id;
-                        state.ctx_menu.title = e.title;
-                        state.ctx_menu.launch_path = e.target;
-                        state.ctx_menu.target_path = !e.location_path.empty() ? e.location_path : e.target;
-                    },
-                    nullptr,
-                });
+                float hit_top = std::max(rr.y, body_top);
+                float hit_bot = std::min(rr.y + rr.height, body_bottom);
+                if (hit_bot > hit_top) {
+                    int idx_copy = static_cast<int>(i);
+                    out_controls.push_back({
+                        cid,
+                        RectF{ rr.x, hit_top, rr.width, hit_bot - hit_top },
+                        false,
+                        true,
+                        [&state, execute_entry, e, idx_copy]() {
+                            state.ctx_menu.visible = false;
+                            state.selected_index = idx_copy;
+                            execute_entry(e);
+                        },
+                        [&state, rr, e, idx_copy]() {
+                            if (e.kind != "app" && e.kind != "file") return;
+                            state.selected_index = idx_copy;
+                            state.ctx_menu.visible = true;
+                            state.ctx_menu.anchor_x = rr.x + rr.width * 0.45f;
+                            state.ctx_menu.anchor_y = rr.y + rr.height * 0.80f;
+                            state.ctx_menu.kind = e.kind;
+                            state.ctx_menu.id = e.id;
+                            state.ctx_menu.title = e.title;
+                            state.ctx_menu.launch_path = e.target;
+                            state.ctx_menu.target_path = !e.location_path.empty() ? e.location_path : e.target;
+                        },
+                        nullptr,
+                    });
+                }
             }
-            cy += row_h + 4.0f;
+            cy += row_h + row_gap;
         }
         max_scroll = std::max(0.0f, (cy + ctx.scroll_y) - body_top - list_h);
     }
     ctx.dc->PopAxisAlignedClip();
 
-    // Right preview pane (Windows 11 style: card + Open button + quick actions like Run as administrator)
-    if (!results.empty()) {
-        const auto& sel = results[static_cast<size_t>(state.selected_index)];
-        const bool is_app = (sel.kind == "app");
-        const bool is_file = (sel.kind == "file");
-        const float card_h = is_app ? 296.0f : (is_file ? 256.0f : 216.0f);
-        const float card_y = body_top + std::max(4.0f, (list_h - card_h) * 0.25f);
-        const D2D1_RECT_F card_r = D2D1::RectF(prev_x, card_y, prev_x + prev_w, card_y + card_h);
-        flyout_draw_card(ctx, card_r, 16.0f);
-
-        const float isz = 52.0f;
-        const float ix = prev_x + (prev_w - isz) * 0.5f;
-        const float iy = card_y + 20.0f;
-        draw_result_icon(ctx, sel, D2D1::RectF(ix, iy, ix + isz, iy + isz));
-
-        flyout_draw_text(ctx, sel.title, D2D1::RectF(prev_x + 14.0f, iy + isz + 12.0f, prev_x + prev_w - 14.0f, iy + isz + 32.0f), 13.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, ctx.pal.text, DWRITE_TEXT_ALIGNMENT_CENTER);
-        std::string detail = sel.subtitle.empty() ? sel.target : sel.subtitle;
-        flyout_draw_text(ctx, detail, D2D1::RectF(prev_x + 14.0f, iy + isz + 32.0f, prev_x + prev_w - 14.0f, iy + isz + 52.0f), 10.5f, DWRITE_FONT_WEIGHT_REGULAR, ctx.pal.text_muted, DWRITE_TEXT_ALIGNMENT_CENTER);
-
-        const float open_y = iy + isz + 62.0f;
-        RectF open_r{ prev_x + 16.0f, open_y, prev_w - 32.0f, 34.0f };
-        bool open_hov = (ctx.hovered_id == "search_preview_open");
-        D2D1_COLOR_F btn_bg = ctx.pal.accent;
-        if (open_hov) btn_bg.a = 0.90f;
-        winrt::com_ptr<ID2D1SolidColorBrush> br_btn;
-        if (SUCCEEDED(ctx.dc->CreateSolidColorBrush(btn_bg, br_btn.put())) && br_btn) {
-            ctx.dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(open_r.x, open_r.y, open_r.x + open_r.width, open_r.y + open_r.height), 10.0f, 10.0f), br_btn.get());
-        }
-        flyout_draw_text(ctx, tr("Buka", "Open"), D2D1::RectF(open_r.x, open_r.y, open_r.x + open_r.width - 14.0f, open_r.y + open_r.height), 12.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, ctx.pal.accent_text, DWRITE_TEXT_ALIGNMENT_CENTER);
-        flyout_draw_external_link_icon(ctx, open_r.x + open_r.width * 0.5f + 22.0f, open_r.y + open_r.height * 0.5f, 11.0f, ctx.pal.accent_text);
-
-        out_controls.push_back({
-            "search_preview_open",
-            open_r,
-            false,
-            false,
-            [execute_entry, sel]() {
-                execute_entry(sel);
-            },
-            nullptr,
-            nullptr,
-        });
-
-        // Inline Windows 11-style quick action rows under Open
-        if (is_app || is_file) {
-            float ay = open_y + 44.0f;
-            flyout_draw_separator(ctx, prev_x + 14.0f, prev_x + prev_w - 14.0f, ay - 5.0f);
-            std::string loc_p = !sel.location_path.empty() ? sel.location_path : sel.target;
-
-            if (is_app) {
-                RectF adm_r{ prev_x + 10.0f, ay, prev_w - 20.0f, 34.0f };
-                if (ctx.hovered_id == "search_prev_admin") {
-                    flyout_draw_row_bg(ctx, D2D1::RectF(adm_r.x, adm_r.y, adm_r.x + adm_r.width, adm_r.y + adm_r.height), 8.0f, false, true);
-                }
-                flyout_draw_shield_icon(ctx, adm_r.x + 16.0f, adm_r.y + 17.0f, 15.0f, ctx.pal.text);
-                flyout_draw_text(ctx, tr("Jalankan sebagai admin", "Run as administrator"), D2D1::RectF(adm_r.x + 34.0f, adm_r.y, adm_r.x + adm_r.width - 6.0f, adm_r.y + 34.0f), 11.5f, DWRITE_FONT_WEIGHT_MEDIUM, ctx.pal.text);
-                out_controls.push_back({
-                    "search_prev_admin",
-                    adm_r,
-                    false,
-                    false,
-                    [emit_action, close_flyout, sel, loc_p]() {
-                        emit_action({ "search", "run_as_admin", sel.id, loc_p, 0.0, false, 0, 0 });
-                        close_flyout();
-                    },
-                    nullptr,
-                    nullptr,
-                });
-                ay += 36.0f;
-            }
-
-            RectF loc_r{ prev_x + 10.0f, ay, prev_w - 20.0f, 34.0f };
-            if (ctx.hovered_id == "search_prev_loc") {
-                flyout_draw_row_bg(ctx, D2D1::RectF(loc_r.x, loc_r.y, loc_r.x + loc_r.width, loc_r.y + loc_r.height), 8.0f, false, true);
-            }
-            flyout_draw_file_icon(ctx, loc_r.x + 16.0f, loc_r.y + 17.0f, 14.0f, "folder", ctx.pal.text);
-            flyout_draw_text(ctx, tr("Buka lokasi file", "Open file location"), D2D1::RectF(loc_r.x + 34.0f, loc_r.y, loc_r.x + loc_r.width - 6.0f, loc_r.y + 34.0f), 11.5f, DWRITE_FONT_WEIGHT_MEDIUM, ctx.pal.text);
-            out_controls.push_back({
-                "search_prev_loc",
-                loc_r,
-                false,
-                false,
-                [emit_action, close_flyout, sel, loc_p]() {
-                    emit_action({ "search", "open_file_location", sel.id, loc_p, 0.0, false, 0, 0 });
-                    close_flyout();
-                },
-                nullptr,
-                nullptr,
-            });
-        }
-    } else {
-        flyout_draw_text(
-            ctx,
-            tr("Pilih item untuk melihat detailnya.", "Select an item to view details."),
-            D2D1::RectF(prev_x, body_top + list_h * 0.45f, prev_x + prev_w, body_top + list_h * 0.45f + 24.0f),
-            11.0f,
-            DWRITE_FONT_WEIGHT_REGULAR,
-            ctx.pal.text_muted,
-            DWRITE_TEXT_ALIGNMENT_CENTER
-        );
-    }
+    search_draw_preview_pane(ctx, state, results, prev_x, body_top, prev_w, list_h, out_controls, emit_action, close_flyout);
 
     draw_flyout_item_context_menu(ctx, state.ctx_menu, "search", out_controls, emit_action, close_flyout);
 

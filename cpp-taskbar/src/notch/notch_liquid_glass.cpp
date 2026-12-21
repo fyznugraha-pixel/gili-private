@@ -125,6 +125,7 @@ void NotchLiquidGlassBackdrop::on_monitor_changed(const MonitorDescriptor& mon) 
     blur_src_w_ = 0;
     blur_src_h_ = 0;
     last_bw_ = -1.0f;
+    exclude_ready_at_ms_ = std::max(exclude_ready_at_ms_, GetTickCount64() + 350);
 }
 
 void NotchLiquidGlassBackdrop::deactivate(HWND hwnd) {
@@ -271,6 +272,10 @@ bool NotchLiquidGlassBackdrop::capture_and_prepare_blur(
         capture_safe_active_ = false;
         win_compositor_.shutdown();
     }
+    if (BackdropCapture::is_dxgi_in_cooldown()) {
+        out_recommended_timer_ms = 200;
+        return false;
+    }
     if (!capture_.is_ready()) {
         capture_.initialize(shared.d3d_device(), mon_.bounds);
     }
@@ -293,16 +298,20 @@ bool NotchLiquidGlassBackdrop::capture_and_prepare_blur(
     if (changed) {
         gdi_valid_ = false;
     }
+    const int need_l = prefer_full_canvas ? full_l : cap_left;
+    const int need_t = prefer_full_canvas ? full_t : cap_top;
+    const int need_r = prefer_full_canvas ? (full_l + full_w) : cap_right;
+    const int need_b = prefer_full_canvas ? (full_t + full_h) : cap_bottom;
     const bool dxgi_covers = acquired && (capture_.is_using_gdi_fallback()
-        || (capture_.frame_screen_x() <= cap_left
-            && capture_.frame_screen_y() <= cap_top
-            && capture_.frame_screen_x() + capture_.frame_width() >= cap_right
-            && capture_.frame_screen_y() + capture_.frame_height() >= cap_bottom));
+        || (capture_.frame_screen_x() <= need_l
+            && capture_.frame_screen_y() <= need_t
+            && capture_.frame_screen_x() + capture_.frame_width() >= need_r
+            && capture_.frame_screen_y() + capture_.frame_height() >= need_b));
 
     if (dxgi_covers) {
-        if (!changed && !force_blur_refresh && blur_covers(cap_left, cap_top, cap_right, cap_bottom)) {
-            const UINT active_ms = capture_.is_using_gdi_fallback() ? 33u : 20u;
-            const UINT idle_ms = 220u;
+        const UINT active_ms = capture_.is_using_gdi_fallback() ? 16u : 8u;
+        const UINT idle_ms = capture_.is_using_gdi_fallback() ? 140u : 50u;
+        if (!changed && !force_blur_refresh && blur_covers(need_l, need_t, need_r, need_b)) {
             out_recommended_timer_ms = (now_ms - last_backdrop_change_ms_ >= 450) ? idle_ms : active_ms;
             return true;
         }
@@ -335,8 +344,7 @@ bool NotchLiquidGlassBackdrop::capture_and_prepare_blur(
             ++blur_revision_;
             if (changed) last_backdrop_change_ms_ = now_ms;
             out_pixels_changed = true;
-            const UINT active_ms = capture_.is_using_gdi_fallback() ? 33u : 20u;
-            out_recommended_timer_ms = changed ? active_ms : 220u;
+            out_recommended_timer_ms = changed ? active_ms : idle_ms;
             return true;
         }
     }
@@ -344,15 +352,15 @@ bool NotchLiquidGlassBackdrop::capture_and_prepare_blur(
     // Either Notch expanded on a static desktop (DXGI WAIT_TIMEOUT) or DXGI lost access momentarily:
     // grab ONE clean full-canvas BitBlt strip (WDA_EXCLUDEFROMCAPTURE is active) so spring morph runs at 120fps.
     const bool gdi_covers = gdi_valid_
-        && gdi_x_ <= cap_left && gdi_y_ <= cap_top
-        && (gdi_x_ + gdi_w_) >= cap_right
-        && (gdi_y_ + gdi_h_) >= cap_bottom;
+        && gdi_x_ <= need_l && gdi_y_ <= need_t
+        && (gdi_x_ + gdi_w_) >= need_r
+        && (gdi_y_ + gdi_h_) >= need_b;
     bool gdi_just_grabbed = false;
     if (!gdi_covers || !acquired || changed) {
         gdi_just_grabbed = grab_gdi_strip(full_l, full_t, full_w, full_h);
     }
     if (gdi_valid_) {
-        if (!gdi_just_grabbed && !force_blur_refresh && blur_covers(cap_left, cap_top, cap_right, cap_bottom)) {
+        if (!gdi_just_grabbed && !force_blur_refresh && blur_covers(need_l, need_t, need_r, need_b)) {
             out_pixels_changed = false;
             out_recommended_timer_ms = 220u;
             return true;
@@ -568,8 +576,9 @@ ID2D1Bitmap1* NotchLiquidGlassBackdrop::render_bitmap(
         } else if (want_live_record_safe) {
             out_recommended_timer_ms = (now_ms - last_backdrop_change_ms_ >= 450) ? 280u : 50u;
         } else {
-            const UINT active_ms = capture_.is_using_gdi_fallback() ? 33u : 20u;
-            out_recommended_timer_ms = (now_ms - last_backdrop_change_ms_ >= 450) ? 220u : active_ms;
+            const UINT active_ms = capture_.is_using_gdi_fallback() ? 16u : 8u;
+            const UINT idle_ms = capture_.is_using_gdi_fallback() ? 140u : 50u;
+            out_recommended_timer_ms = (now_ms - last_backdrop_change_ms_ >= 450) ? idle_ms : active_ms;
         }
     }
 

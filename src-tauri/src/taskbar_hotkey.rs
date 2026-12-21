@@ -69,6 +69,7 @@ enum HotkeyDispatchJob {
         delay_ms: u64,
     },
     EmergencyKillSwitch,
+    NotifyOsdActivity,
 }
 
 fn flyout_win_guard_signal() -> &'static (Mutex<bool>, Condvar) {
@@ -300,6 +301,9 @@ fn ensure_hotkey_dispatcher() -> &'static SyncSender<HotkeyDispatchJob> {
                         HotkeyDispatchJob::EmergencyKillSwitch => {
                             trigger_emergency_kill_switch(HOTKEY_APP_HANDLE.get());
                             KILL_SWITCH_IN_FLIGHT.store(false, Ordering::SeqCst);
+                        }
+                        HotkeyDispatchJob::NotifyOsdActivity => {
+                            crate::native_osd::notify_osd_activity();
                         }
                     }
                 }
@@ -694,7 +698,9 @@ unsafe extern "system" fn low_level_keyboard_proc(
             VK_VOLUME_MUTE_CODE | VK_VOLUME_DOWN_CODE | VK_VOLUME_UP_CODE
         )
     {
-        crate::native_osd::notify_osd_activity();
+        crate::native_osd::extend_osd_burst_lockfree();
+        // Offload OSD wakeup off WH_KEYBOARD_LL so mutex/thread creation never stalls keyboard input
+        enqueue_hotkey_job(HotkeyDispatchJob::NotifyOsdActivity);
     }
     let win_mask_now = WIN_KEY_MASK.load(Ordering::SeqCst);
     let win_down_now = win_mask_now != 0;

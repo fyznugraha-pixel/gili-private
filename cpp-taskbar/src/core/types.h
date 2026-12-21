@@ -42,6 +42,84 @@ enum class AutoHideMode {
     MaxSize,
 };
 
+enum class StartMenuStyle {
+    Classic,
+    Launchpad,
+    DualPane,
+    Compact,
+};
+
+enum class StartIconStyle {
+    Windows11,
+    Monochrome,
+    Classic,
+    Win7Orb,
+    WinRetro,
+    WinAccent,
+    WinOutline,
+    AuroraTile,
+    WinBloom,
+    WinPearl,
+    WinMetro,
+    Grid,
+};
+
+enum class SearchButtonStyle {
+    Icon,
+    Pill,
+    Spotlight,
+    Circle,
+};
+
+enum class SearchFlyoutStyle {
+    Panel,
+    Spotlight,
+    SpotlightSplit,
+    Compact,
+};
+
+enum class QuickSettingsStyle {
+    Classic,
+    Bento,
+    Compact,
+    Deck,
+};
+
+enum class ClockDisplayStyle {
+    Stacked,
+    Inline,
+    ClockOnly,
+    Pill,
+    AnalogDigital,
+    WithSeconds,
+    SplitBadge,
+    AnalogOnly,
+    FlipTiles,
+    DayPill,
+    Editorial,
+    MonoCode,
+};
+
+inline bool clock_style_uses_seconds(ClockDisplayStyle style) {
+    return style == ClockDisplayStyle::WithSeconds
+        || style == ClockDisplayStyle::AnalogOnly
+        || style == ClockDisplayStyle::MonoCode;
+}
+
+enum class AppIndicatorStyle {
+    Pill,
+    Dot,
+    GlowBar,
+    Frame,
+};
+
+enum class GroupSeparatorStyle {
+    None,
+    Hairline,
+    Dot,
+    AccentPill,
+};
+
 enum class IconSpacing {
     Tight,
     Normal,
@@ -119,8 +197,13 @@ struct NavbarConfig {
     AutoHideMode auto_hide_mode = AutoHideMode::Normal;
     bool genie_animation = true;
     bool use_gili_start = false;
+    StartMenuStyle start_menu_style = StartMenuStyle::Classic;
+    StartIconStyle start_icon_style = StartIconStyle::Windows11;
+    SearchButtonStyle search_button_style = SearchButtonStyle::Icon;
     bool use_gili_search = false;
+    SearchFlyoutStyle search_flyout_style = SearchFlyoutStyle::Panel;
     bool use_gili_quick_settings = false;
+    QuickSettingsStyle quick_settings_style = QuickSettingsStyle::Classic;
     bool use_gili_volume_output = false;
     bool use_gili_notifications_calendar = false;
     bool use_gili_tray = false;
@@ -128,6 +211,9 @@ struct NavbarConfig {
     bool magnify = true;
     bool app_labels = false;
     bool clock_24h = true;
+    ClockDisplayStyle clock_style = ClockDisplayStyle::Stacked;
+    AppIndicatorStyle app_indicator_style = AppIndicatorStyle::Pill;
+    GroupSeparatorStyle group_separator_style = GroupSeparatorStyle::None;
     bool optical_refraction = true; // HLSL Liquid Glass silky center blur + curved rim refraction (active only in Liquid style)
     std::string language = "en";
 

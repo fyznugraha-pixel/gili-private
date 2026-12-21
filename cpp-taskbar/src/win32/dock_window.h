@@ -6,6 +6,7 @@
 #include "core/types.h"
 #include "ipc/protocol.h"
 #include "layout/dock_layout.h"
+#include "layout/dock_morph.h"
 #include "render/backdrop_capture.h"
 #include "render/dcomp_host.h"
 #include "render/window_backdrop_compositor.h"
@@ -107,7 +108,16 @@ private:
     std::vector<DockAppItem> apps_;
     SystemTrayTelemetry telemetry_{};
     std::unordered_map<std::string, ModuleSnapshot> module_snapshots_;
+    DockLayoutResult target_layout_{};
     DockLayoutResult layout_{};
+    DockLayoutMorph layout_morph_{};
+    float stable_canvas_w_css_ = 0.0f;
+    float stable_canvas_h_css_ = 0.0f;
+    float morph_inset_x_css_ = 0.0f;
+    float morph_inset_y_css_ = 0.0f;
+    bool has_initial_layout_ = false;
+    DockPosition last_morph_pos_ = DockPosition::Bottom;
+    DockShape last_morph_shape_ = DockShape::Floating;
     DockInteractionRenderState interaction_{};
 
     int win_screen_x_ = 0;
@@ -122,6 +132,7 @@ private:
     float surface_h_css_ = 48.0f;
     DockSurfaceMetrics last_metrics_{};
     int last_clock_minute_ = -1;
+    int last_clock_second_ = -1;
     ULONGLONG last_backdrop_change_ms_ = 0;
     ULONGLONG last_luma_sample_ms_ = 0;
     ULONGLONG screenshot_freeze_until_ms_ = 0;
@@ -178,7 +189,8 @@ private:
     float app_hover_cursor_main_ = 0.0f;
 
     void recompute_layout();
-    void recompute_geometry_and_render();
+    void update_stable_canvas_and_inset(float cur_w, float cur_h, float req_w, float req_h, bool force_reset);
+    void recompute_geometry_and_render(bool defer_appbar_sync = false);
     void update_appbar_reservation();
     void remove_appbar_reservation();
     void update_window_hit_region(bool force = false);

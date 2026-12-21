@@ -64,9 +64,38 @@ struct QuickSettingsFlyoutState {
     std::vector<QuickBtDevice> bt_devices;
 };
 
+void compute_quick_settings_flyout_size(
+    QuickSettingsStyle style,
+    const QuickSettingsFlyoutState& state,
+    float& out_w,
+    float& out_h
+);
+
+// Shared helpers for modular Quick Settings layout renderers
+void qs_draw_compact_media_card(
+    FlyoutDrawCtx& ctx,
+    QuickSettingsFlyoutState& state,
+    float x0,
+    float y,
+    float width,
+    std::vector<FlyoutHitControl>& out_controls,
+    const std::function<void(const FlyoutActionEvent&)>& emit_action
+);
+
+void qs_draw_footer_bar(
+    FlyoutDrawCtx& ctx,
+    QuickSettingsFlyoutState& state,
+    float x0,
+    float x1,
+    std::vector<FlyoutHitControl>& out_controls,
+    const std::function<void(const FlyoutActionEvent&)>& emit_action,
+    const std::function<void()>& close_flyout
+);
+
 float draw_quick_settings_flyout(
     FlyoutDrawCtx& ctx,
     QuickSettingsFlyoutState& state,
+    QuickSettingsStyle style,
     std::vector<FlyoutHitControl>& out_controls,
     const std::function<void(const FlyoutActionEvent&)>& emit_action,
     const std::function<void()>& on_switch_to_volume,

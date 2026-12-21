@@ -212,7 +212,9 @@ LocalCalendarLabels current_local_calendar_labels() {
 }
 
 bool is_builtin_dock_module_id(const std::string& id) {
-    return id == "startSearch"
+    return id == "start"
+        || id == "search"
+        || id == "startSearch"
         || id == "pinnedApps"
         || id == "runningApps"
         || id == "hiddenTray"

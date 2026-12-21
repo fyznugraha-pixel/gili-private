@@ -482,7 +482,7 @@ pub fn handle_flyout_request_data(app: AppHandle, target: String) {
             }
             "start" => {
                 let username = std::env::var("USERNAME").unwrap_or_else(|_| "Windows User".into());
-                let pinned = crate::windows_pinned_apps::get_windows_pinned_apps();
+                let pinned = crate::windows_pinned_apps::get_taskbar_pinned_apps();
                 let all_apps = crate::windows_start_search::get_start_menu_apps().await;
                 let recent = crate::windows_start_search::get_recent_files(Some(6)).await;
 
@@ -1450,7 +1450,7 @@ pub fn handle_flyout_action(app: AppHandle, val: Value) {
                 let mut lnk_path = String::new();
                 let mut target_path = extra.clone();
                 let mut arguments = String::new();
-                if let Some(pin) = crate::windows_pinned_apps::get_windows_pinned_apps()
+                if let Some(pin) = crate::windows_pinned_apps::get_taskbar_pinned_apps()
                     .into_iter()
                     .find(|p| (!id.is_empty() && p.id == id) || (!extra.is_empty() && (p.lnk_path.eq_ignore_ascii_case(&extra) || p.target_path.eq_ignore_ascii_case(&extra))))
                 {

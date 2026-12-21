@@ -1,4 +1,5 @@
 #include "flyouts/flyout_quick_settings.h"
+#include "flyouts/flyout_quick_settings_styles.h"
 #include "core/i18n.h"
 #include "widgets/module_visuals.h"
 #include "widgets/module_visuals_media.h"
@@ -181,9 +182,155 @@ float draw_submenu_view(
 
 } // namespace
 
+void compute_quick_settings_flyout_size(
+    QuickSettingsStyle style,
+    const QuickSettingsFlyoutState& state,
+    float& out_w,
+    float& out_h
+) {
+    if (!state.submenu.empty()) {
+        out_w = 400.0f;
+        out_h = 374.0f;
+        return;
+    }
+    const bool show_media = state.has_media && !state.media_title.empty();
+    switch (style) {
+        case QuickSettingsStyle::Bento:
+            out_w = 368.0f;
+            out_h = show_media ? 438.0f : 354.0f;
+            return;
+        case QuickSettingsStyle::Compact:
+            out_w = 344.0f;
+            out_h = show_media ? 378.0f : 294.0f;
+            return;
+        case QuickSettingsStyle::Deck:
+            out_w = 396.0f;
+            out_h = show_media ? 370.0f : 286.0f;
+            return;
+        case QuickSettingsStyle::Classic:
+        default:
+            out_w = 400.0f;
+            out_h = show_media ? 548.0f : 374.0f;
+            return;
+    }
+}
+
+void qs_draw_compact_media_card(
+    FlyoutDrawCtx& ctx,
+    QuickSettingsFlyoutState& state,
+    float x0,
+    float y,
+    float width,
+    std::vector<FlyoutHitControl>& out_controls,
+    const std::function<void(const FlyoutActionEvent&)>& emit_action
+) {
+    const float card_h = 74.0f;
+    const float x1 = x0 + width;
+    flyout_draw_card(ctx, D2D1::RectF(x0, y, x1, y + card_h), 16.0f);
+
+    // Compact album tile on left
+    D2D1_RECT_F cov = D2D1::RectF(x0 + 10.0f, y + 12.0f, x0 + 58.0f, y + 60.0f);
+    D2D1_GRADIENT_STOP mstops[2] = { { 0.0f, flyout_rgb(0xfb7185) }, { 1.0f, flyout_rgb(0x9333ea) } };
+    winrt::com_ptr<ID2D1GradientStopCollection> gsc;
+    if (SUCCEEDED(ctx.dc->CreateGradientStopCollection(mstops, 2, gsc.put())) && gsc) {
+        winrt::com_ptr<ID2D1LinearGradientBrush> gbr;
+        if (SUCCEEDED(ctx.dc->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(D2D1::Point2F(cov.left, cov.top), D2D1::Point2F(cov.right, cov.bottom)), gsc.get(), gbr.put())) && gbr) {
+            ctx.dc->FillRoundedRectangle(D2D1::RoundedRect(cov, 10.0f, 10.0f), gbr.get());
+        }
+    }
+
+    const float ctrl_x = x1 - 108.0f;
+    flyout_draw_text(ctx, state.media_title, D2D1::RectF(x0 + 66.0f, y + 14.0f, ctrl_x - 6.0f, y + 34.0f), 12.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, ctx.pal.text);
+    flyout_draw_text(ctx, state.media_artist.empty() ? tr("Artis tidak diketahui", "Unknown artist") : state.media_artist, D2D1::RectF(x0 + 66.0f, y + 34.0f, ctrl_x - 6.0f, y + 50.0f), 10.8f, DWRITE_FONT_WEIGHT_REGULAR, ctx.pal.text_muted);
+
+    // Slim progress strip at bottom of card
+    const float py = y + card_h - 9.0f;
+    winrt::com_ptr<ID2D1SolidColorBrush> tr, fg;
+    ctx.dc->CreateSolidColorBrush(ctx.pal.separator, tr.put());
+    ctx.dc->CreateSolidColorBrush(ctx.pal.accent, fg.put());
+    const float pw = std::max(40.0f, ctrl_x - (x0 + 66.0f) - 10.0f);
+    if (tr) ctx.dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x0 + 66.0f, py, x0 + 66.0f + pw, py + 3.0f), 1.5f, 1.5f), tr.get());
+    if (fg) ctx.dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x0 + 66.0f, py, x0 + 66.0f + pw * mod_safe_clamp(state.media_progress, 0.05f, 1.0f, 0.35f), py + 3.0f), 1.5f, 1.5f), fg.get());
+
+    const float mcy = y + card_h * 0.5f;
+    ModuleDrawCtx md{};
+    md.dc = ctx.dc;
+    md.factory = ctx.factory;
+    md.round_stroke = ctx.round_stroke;
+
+    RectF prev_r{ ctrl_x, mcy - 15.0f, 30.0f, 30.0f };
+    RectF play_r{ ctrl_x + 33.0f, mcy - 17.0f, 34.0f, 34.0f };
+    RectF next_r{ ctrl_x + 70.0f, mcy - 15.0f, 30.0f, 30.0f };
+
+    if (ctx.hovered_id == "qs_media_prev") flyout_draw_chip(ctx, D2D1::RectF(prev_r.x, prev_r.y, prev_r.x + 30.0f, prev_r.y + 30.0f), 9.0f, true, false);
+    draw_ios_skip_glyph(md, prev_r.x + 15.0f, mcy, 12.5f, false, ctx.pal.text);
+
+    winrt::com_ptr<ID2D1SolidColorBrush> pbr;
+    ctx.dc->CreateSolidColorBrush(ctx.pal.accent, pbr.put());
+    if (pbr) ctx.dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(play_r.x, play_r.y, play_r.x + 34.0f, play_r.y + 34.0f), 11.0f, 11.0f), pbr.get());
+    draw_ios_play_pause_glyph(md, play_r.x + 17.0f + (state.media_playing ? 0.0f : 1.0f), mcy, 12.0f, state.media_playing, ctx.pal.accent_text);
+
+    if (ctx.hovered_id == "qs_media_next") flyout_draw_chip(ctx, D2D1::RectF(next_r.x, next_r.y, next_r.x + 30.0f, next_r.y + 30.0f), 9.0f, true, false);
+    draw_ios_skip_glyph(md, next_r.x + 15.0f, mcy, 12.5f, true, ctx.pal.text);
+
+    out_controls.push_back({ "qs_media_prev", prev_r, false, false, [emit_action]() { emit_action({ "quickSettings", "media_action", "prev", "", 0.0, false, 0, 0 }); }, nullptr, nullptr });
+    out_controls.push_back({ "qs_media_play", play_r, false, false, [&state, emit_action]() { state.media_playing = !state.media_playing; emit_action({ "quickSettings", "media_action", "play_pause", "", 0.0, state.media_playing, 0, 0 }); }, nullptr, nullptr });
+    out_controls.push_back({ "qs_media_next", next_r, false, false, [emit_action]() { emit_action({ "quickSettings", "media_action", "next", "", 0.0, false, 0, 0 }); }, nullptr, nullptr });
+}
+
+void qs_draw_footer_bar(
+    FlyoutDrawCtx& ctx,
+    QuickSettingsFlyoutState& state,
+    float x0,
+    float x1,
+    std::vector<FlyoutHitControl>& out_controls,
+    const std::function<void(const FlyoutActionEvent&)>& emit_action,
+    const std::function<void()>& close_flyout
+) {
+    const float footer_h = 44.0f;
+    const float footer_y = ctx.height - footer_h;
+    const float fcy = footer_y + footer_h * 0.5f;
+    flyout_draw_separator(ctx, 0.0f, ctx.width, footer_y);
+
+    D2D1_COLOR_F bat_col = flyout_rgb(ctx.pal.is_light ? 0x16a34a : 0x4ade80);
+    flyout_draw_battery_glyph(ctx, x0, fcy, state.battery_pct, state.battery_charging, bat_col);
+    char bat_buf[12]{};
+    std::snprintf(bat_buf, sizeof(bat_buf), "%d%%", state.battery_pct);
+    flyout_draw_text(ctx, bat_buf, D2D1::RectF(x0 + (state.battery_charging ? 36.0f : 26.0f), footer_y, x0 + 90.0f, ctx.height), 12.0f, DWRITE_FONT_WEIGHT_MEDIUM, bat_col);
+
+    const float fcx = ctx.width * 0.5f;
+    const float p0_w = (state.tile_page == 0) ? 16.0f : 8.0f;
+    const float p1_w = (state.tile_page == 1) ? 16.0f : 8.0f;
+    const float p_tot = p0_w + 6.0f + p1_w;
+    const float p0_x = fcx - p_tot * 0.5f;
+    const float p1_x = p0_x + p0_w + 6.0f;
+    winrt::com_ptr<ID2D1SolidColorBrush> act_br, inact_br;
+    ctx.dc->CreateSolidColorBrush(ctx.pal.accent, act_br.put());
+    ctx.dc->CreateSolidColorBrush(ctx.pal.text_muted, inact_br.put());
+    if (act_br && inact_br) {
+        ctx.dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(p0_x, fcy - 4.0f, p0_x + p0_w, fcy + 4.0f), 4.0f, 4.0f), (state.tile_page == 0) ? act_br.get() : inact_br.get());
+        ctx.dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(p1_x, fcy - 4.0f, p1_x + p1_w, fcy + 4.0f), 4.0f, 4.0f), (state.tile_page == 1) ? act_br.get() : inact_br.get());
+    }
+    out_controls.push_back({ "qs_page_0", RectF{ p0_x - 4.0f, fcy - 10.0f, p0_w + 8.0f, 20.0f }, false, false, [&state]() { state.tile_page = 0; }, nullptr, nullptr });
+    out_controls.push_back({ "qs_page_1", RectF{ p1_x - 4.0f, fcy - 10.0f, p1_w + 8.0f, 20.0f }, false, false, [&state]() { state.tile_page = 1; }, nullptr, nullptr });
+
+    const RectF set_r{ x1 - 34.0f, fcy - 17.0f, 34.0f, 34.0f };
+    const RectF edit_r{ set_r.x - 6.0f - 34.0f, fcy - 17.0f, 34.0f, 34.0f };
+    bool ehov = (ctx.hovered_id == "qs_edit");
+    bool shov = (ctx.hovered_id == "qs_settings");
+    flyout_draw_chip(ctx, D2D1::RectF(edit_r.x, edit_r.y, edit_r.x + 34.0f, edit_r.y + 34.0f), 11.0f, ehov, false);
+    flyout_draw_pencil_icon(ctx, edit_r.x + 17.0f, fcy, 15.0f, ehov ? ctx.pal.text : ctx.pal.text_2);
+    flyout_draw_chip(ctx, D2D1::RectF(set_r.x, set_r.y, set_r.x + 34.0f, set_r.y + 34.0f), 11.0f, shov, false);
+    flyout_draw_settings_icon(ctx, set_r.x + 17.0f, fcy, 16.0f, shov ? ctx.pal.text : ctx.pal.text_2);
+
+    out_controls.push_back({ "qs_edit", edit_r, false, false, [&state]() { state.tile_page = 1 - state.tile_page; }, nullptr, nullptr });
+    out_controls.push_back({ "qs_settings", set_r, false, false, [emit_action, close_flyout]() { emit_action({ "quickSettings", "open_windows_settings", "", "", 0.0, false, 0, 0 }); close_flyout(); }, nullptr, nullptr });
+}
+
 float draw_quick_settings_flyout(
     FlyoutDrawCtx& ctx,
     QuickSettingsFlyoutState& state,
+    QuickSettingsStyle style,
     std::vector<FlyoutHitControl>& out_controls,
     const std::function<void(const FlyoutActionEvent&)>& emit_action,
     const std::function<void()>& on_switch_to_volume,
@@ -191,6 +338,15 @@ float draw_quick_settings_flyout(
 ) {
     if (!state.submenu.empty()) {
         return draw_submenu_view(ctx, state, out_controls, emit_action, close_flyout);
+    }
+    if (style == QuickSettingsStyle::Bento) {
+        return draw_qs_bento_layout(ctx, state, out_controls, emit_action, on_switch_to_volume, close_flyout);
+    }
+    if (style == QuickSettingsStyle::Compact) {
+        return draw_qs_compact_layout(ctx, state, out_controls, emit_action, on_switch_to_volume, close_flyout);
+    }
+    if (style == QuickSettingsStyle::Deck) {
+        return draw_qs_deck_layout(ctx, state, out_controls, emit_action, on_switch_to_volume, close_flyout);
     }
 
     const float pad = 14.0f;
@@ -471,47 +627,7 @@ float draw_quick_settings_flyout(
         });
     }
 
-    // 4. Bottom Footer (Battery left, 2-dot page switcher center, Edit + Settings right)
-    const float footer_h = 44.0f;
-    const float footer_y = ctx.height - footer_h;
-    const float fcy = footer_y + footer_h * 0.5f;
-    flyout_draw_separator(ctx, 0.0f, ctx.width, footer_y);
-
-    D2D1_COLOR_F bat_col = flyout_rgb(ctx.pal.is_light ? 0x16a34a : 0x4ade80);
-    flyout_draw_battery_glyph(ctx, x0, fcy, state.battery_pct, state.battery_charging, bat_col);
-    char bat_buf[12]{};
-    std::snprintf(bat_buf, sizeof(bat_buf), "%d%%", state.battery_pct);
-    flyout_draw_text(ctx, bat_buf, D2D1::RectF(x0 + (state.battery_charging ? 36.0f : 26.0f), footer_y, x0 + 90.0f, ctx.height), 12.0f, DWRITE_FONT_WEIGHT_MEDIUM, bat_col);
-
-    // Center page indicator pills (Page 0 / Page 1)
-    const float fcx = ctx.width * 0.5f;
-    const float p0_w = (state.tile_page == 0) ? 16.0f : 8.0f;
-    const float p1_w = (state.tile_page == 1) ? 16.0f : 8.0f;
-    const float p_tot = p0_w + 6.0f + p1_w;
-    const float p0_x = fcx - p_tot * 0.5f;
-    const float p1_x = p0_x + p0_w + 6.0f;
-    winrt::com_ptr<ID2D1SolidColorBrush> act_br, inact_br;
-    ctx.dc->CreateSolidColorBrush(ctx.pal.accent, act_br.put());
-    ctx.dc->CreateSolidColorBrush(ctx.pal.text_muted, inact_br.put());
-    if (act_br && inact_br) {
-        ctx.dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(p0_x, fcy - 4.0f, p0_x + p0_w, fcy + 4.0f), 4.0f, 4.0f), (state.tile_page == 0) ? act_br.get() : inact_br.get());
-        ctx.dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(p1_x, fcy - 4.0f, p1_x + p1_w, fcy + 4.0f), 4.0f, 4.0f), (state.tile_page == 1) ? act_br.get() : inact_br.get());
-    }
-    out_controls.push_back({ "qs_page_0", RectF{ p0_x - 4.0f, fcy - 10.0f, p0_w + 8.0f, 20.0f }, false, false, [&state]() { state.tile_page = 0; }, nullptr, nullptr });
-    out_controls.push_back({ "qs_page_1", RectF{ p1_x - 4.0f, fcy - 10.0f, p1_w + 8.0f, 20.0f }, false, false, [&state]() { state.tile_page = 1; }, nullptr, nullptr });
-
-    // Right action buttons: Edit (34x34) + Settings (34x34)
-    const RectF set_r{ x1 - 34.0f, fcy - 17.0f, 34.0f, 34.0f };
-    const RectF edit_r{ set_r.x - 6.0f - 34.0f, fcy - 17.0f, 34.0f, 34.0f };
-    bool ehov = (ctx.hovered_id == "qs_edit");
-    bool shov = (ctx.hovered_id == "qs_settings");
-    flyout_draw_chip(ctx, D2D1::RectF(edit_r.x, edit_r.y, edit_r.x + 34.0f, edit_r.y + 34.0f), 11.0f, ehov, false);
-    flyout_draw_pencil_icon(ctx, edit_r.x + 17.0f, fcy, 15.0f, ehov ? ctx.pal.text : ctx.pal.text_2);
-    flyout_draw_chip(ctx, D2D1::RectF(set_r.x, set_r.y, set_r.x + 34.0f, set_r.y + 34.0f), 11.0f, shov, false);
-    flyout_draw_settings_icon(ctx, set_r.x + 17.0f, fcy, 16.0f, shov ? ctx.pal.text : ctx.pal.text_2);
-
-    out_controls.push_back({ "qs_edit", edit_r, false, false, [&state]() { state.tile_page = 1 - state.tile_page; }, nullptr, nullptr });
-    out_controls.push_back({ "qs_settings", set_r, false, false, [emit_action, close_flyout]() { emit_action({ "quickSettings", "open_windows_settings", "", "", 0.0, false, 0, 0 }); close_flyout(); }, nullptr, nullptr });
+    qs_draw_footer_bar(ctx, state, x0, x1, out_controls, emit_action, close_flyout);
 
     return 0.0f;
 }

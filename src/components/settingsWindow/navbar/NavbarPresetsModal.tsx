@@ -114,6 +114,15 @@ export const NavbarPresetsModal: React.FC<NavbarPresetsModalProps> = ({
         windowAnimation: config.windowAnimation,
         windowPreviews: config.windowPreviews,
         appLabels: config.appLabels,
+        startMenuStyle: config.startMenuStyle,
+        startIconStyle: config.startIconStyle,
+        searchButtonStyle: config.searchButtonStyle,
+        searchFlyoutStyle: config.searchFlyoutStyle,
+        quickSettingsStyle: config.quickSettingsStyle,
+        clockStyle: config.clockStyle,
+        clock24h: config.clock24h,
+        appIndicatorStyle: config.appIndicatorStyle,
+        groupSeparatorStyle: config.groupSeparatorStyle,
       },
     };
 
@@ -157,7 +166,8 @@ export const NavbarPresetsModal: React.FC<NavbarPresetsModalProps> = ({
         style: "solid",
         accent: "#3882F6",
         modules: [
-          { id: "startSearch", group: 1, enabled: true, view: "compact" },
+          { id: "start", group: 1, enabled: true, view: "compact" },
+          { id: "search", group: 1, enabled: true, view: "compact" },
           { id: "pinnedApps", group: 1, enabled: true, view: "compact" },
           { id: "runningApps", group: 1, enabled: true, view: "compact" },
           { id: "to_do_fokus", group: 2, enabled: true, view: "full" },
@@ -185,7 +195,8 @@ export const NavbarPresetsModal: React.FC<NavbarPresetsModalProps> = ({
         style: "solid",
         accent: "#34c3a0",
         modules: [
-          { id: "startSearch", group: 1, enabled: true, view: "compact" },
+          { id: "start", group: 1, enabled: true, view: "compact" },
+          { id: "search", group: 1, enabled: true, view: "compact" },
           { id: "pinnedApps", group: 1, enabled: true, view: "compact" },
           { id: "runningApps", group: 1, enabled: true, view: "compact" },
           { id: "pantau_sistem", group: 2, enabled: true, view: "full" },
@@ -213,7 +224,8 @@ export const NavbarPresetsModal: React.FC<NavbarPresetsModalProps> = ({
         style: "solid",
         accent: "#3882F6",
         modules: [
-          { id: "startSearch", group: 1, enabled: true, view: "compact" },
+          { id: "start", group: 1, enabled: true, view: "compact" },
+          { id: "search", group: 1, enabled: true, view: "compact" },
           { id: "pinnedApps", group: 1, enabled: true, view: "compact" },
           { id: "runningApps", group: 1, enabled: true, view: "compact" },
           { id: "sedang_diputar", group: 2, enabled: true, view: "full" },

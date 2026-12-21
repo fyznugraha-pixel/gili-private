@@ -78,6 +78,9 @@ public:
     bool has_live_countdown_snapshot() const {
         return popover_state_.live_snapshots.find("hitung_mundur") != popover_state_.live_snapshots.end();
     }
+    bool has_live_class_schedule_snapshot() const {
+        return popover_state_.live_snapshots.find("jadwal_kelas") != popover_state_.live_snapshots.end();
+    }
     void sync_audio_spectrum(const AudioSpectrumState& spec);
     void apply_app_audio_delta(uint32_t pid, const std::string& name, double volume_0_1, bool has_vol, bool muted, bool has_mute);
     void set_piped_mode(bool piped) { piped_mode_ = piped; }
@@ -122,6 +125,14 @@ private:
     bool visible_ = false;
     bool closing_ = false;
     bool animating_ = false;
+    bool morph_active_ = false;
+    bool morph_fade_content_ = false;
+    uint64_t morph_start_qpc_ = 0;
+    float morph_duration_ms_ = 240.0f;
+    RectF morph_from_css_{};
+    RectF morph_to_css_{};
+    RectF morph_union_css_{};
+    RectF morph_cur_css_{};
     bool piped_mode_ = false;
     bool mouse_was_down_ = false;
     bool notified_visible_ = false;
@@ -155,6 +166,7 @@ private:
     std::string pressed_id_;
     std::string dragging_slider_id_;
     RectF dragging_slider_rect_{};
+    bool dragging_slider_vertical_ = false;
     std::function<void(float)> dragging_slider_cb_;
     std::vector<FlyoutHitControl> controls_;
 
@@ -173,12 +185,24 @@ private:
     bool reattach_dcomp_visuals();
     void ensure_surface_and_backdrop();
     void compute_current_target_size(FlyoutTarget target, const std::string& module_id, float& out_w, float& out_h) const;
+    FlyoutPlacement compute_target_placement(
+        FlyoutTarget target,
+        float desired_w,
+        float desired_h,
+        const MonitorDescriptor& mon,
+        const RectF* trigger_screen_css
+    ) const;
     void sync_dynamic_flyout_size();
     void apply_backdrop_brushes();
     void render_edge_refraction_mask();
     void render_content();
     void apply_anim_frame();
     void start_anim(bool is_exit);
+    RectF current_visual_screen_rect_css() const;
+    void start_morph_from(const RectF& from_screen_css, bool fade_content);
+    void apply_morph_frame();
+    void finish_morph();
+    void client_to_content_css(LPARAM lp, float& out_x, float& out_y) const;
     void finish_hide();
     void notify_visibility(bool open, const std::string& target);
     void update_hover(float css_x, float css_y);
